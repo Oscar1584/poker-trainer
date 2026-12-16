@@ -19,6 +19,7 @@ import {
   type SyncCursor,
   type SyncRemote,
 } from '../src/data/sync';
+import { firebaseConfig } from '../src/data/firebase-config';
 
 let seq = 0;
 const opened: string[] = [];
@@ -168,9 +169,8 @@ describe('sync helpers', () => {
     expect(syncErrorMessage(new Error('boom'))).toBe('boom');
   });
 
-  it('is unavailable without IndexedDB, even with a Firebase config', () => {
-    // Node has no IndexedDB unless fake-indexeddb is loaded globally, so sync stays off here.
-    expect(syncAvailable()).toBe(typeof indexedDB !== 'undefined');
+  it('is available only with both a Firebase config and IndexedDB', () => {
+    expect(syncAvailable()).toBe(firebaseConfig !== null && typeof indexedDB !== 'undefined');
   });
 });
 
