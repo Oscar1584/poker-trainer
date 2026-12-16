@@ -1,0 +1,45 @@
+/// <reference types="vitest/config" />
+import { defineConfig } from 'vite';
+import preact from '@preact/preset-vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+// Served from https://oscar1584.github.io/poker-trainer/
+const base = process.env.BASE_PATH ?? '/poker-trainer/';
+
+export default defineConfig({
+  base,
+  plugins: [
+    preact(),
+    VitePWA({
+      registerType: 'prompt',
+      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      manifest: {
+        name: 'Poker Trainer',
+        short_name: 'Poker Trainer',
+        description: '30bb MTT strategy drills: preflop, flop and turn.',
+        theme_color: '#0f1419',
+        background_color: '#0f1419',
+        display: 'standalone',
+        orientation: 'any',
+        start_url: base,
+        scope: base,
+        icons: [
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,json,woff2}'],
+        navigateFallback: `${base}index.html`,
+      },
+    }),
+  ],
+  worker: { format: 'es' },
+  build: { target: 'es2022', sourcemap: false, reportCompressedSize: true },
+  test: {
+    environment: 'node',
+    include: ['tests/**/*.test.ts'],
+    testTimeout: 60000,
+  },
+});

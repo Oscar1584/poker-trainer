@@ -1,0 +1,276 @@
+{
+  "version": 1,
+  "about": "Flop board types used as learning units. Every flop belongs to exactly one type (see src/core/board.ts, classifyFlop). Notes assume a single-raised pot at 30bb: a 2.2bb open called by the big blind, pot 5.9bb, effective stack 26.8bb, so the stack-to-pot ratio (SPR) on the flop is about 4.5.",
+  "general": [
+    "Range advantage decides how often to bet: the player whose range has more equity on the board can bet more often.",
+    "Nut advantage decides how big to bet: the player with more of the very best hands (sets, two pair, straights) can use larger sizes and raise more.",
+    "With an SPR of about 4.5, one flop bet, one turn bet and a river shove are enough to get all the chips in. Strong hands and strong draws do not need fancy lines. On the turn the choice is often simply check, a large bet or all-in.",
+    "The raiser's range from UTG is tighter and full of big cards and big pairs. From the button it is wide and contains many more middling and suited hands. The same board can favour a UTG opener much more than a button opener."
+  ],
+  "types": [
+    {
+      "id": "ace_high_rainbow",
+      "name": "Ace-high, dry",
+      "examples": ["As7h2d", "AsKh5d", "Ad9c4h", "AhQs8c"],
+      "description": "An ace with two cards that cannot make a straight yet, all three of different suits. Example: A-7-2 rainbow.",
+      "notes": [
+        "The raiser has many more strong aces (AK, AQ, AJ). The big blind 3-bets most of its best aces before the flop. This is a big range advantage, so the raiser can bet small (about a third of the pot) with almost the whole range.",
+        "Very few draws exist, so the bet is not about protection. It makes weak aces and small pairs pay to continue, and it takes the pot from the many hands that missed.",
+        "From UTG the edge is even larger. From the button, keep betting small and often, but check a few medium hands like middle pairs that are happy to see a showdown.",
+        "As the big blind, keep any ace, most pairs and some backdoor draws. Check-raises are rare and mostly two pair or sets."
+      ]
+    },
+    {
+      "id": "ace_high_twotone",
+      "name": "Ace-high, two-tone",
+      "examples": ["Ah7h2c", "AhKs8h", "As9d4s", "AdJc5d"],
+      "description": "An ace with two cards that cannot make a straight yet, where two of the three cards share a suit. Example: A-7-2 with two hearts.",
+      "notes": [
+        "The raiser still has the range advantage, so small bets remain the main tool, but bet slightly less often than on the dry version.",
+        "Bet hands that like protection (second pair and weak top pair) and hands with a flush draw or backdoor draws. Check back some hands with no equity to improve.",
+        "The big blind check-raises more here, mostly with two pair, sets and flush draws. At 30bb a check-raise already puts about a fifth of the stack in, so decide early whether a hand can go all-in by the turn.",
+        "When the flush card comes on the turn, the player who bets will often be polar: strong hands and draws bet big, everything else checks."
+      ]
+    },
+    {
+      "id": "ace_wheel",
+      "name": "Ace-high with wheel cards",
+      "examples": ["As5h4d", "Ah3c2s", "As4d2h", "Ad5s3d"],
+      "description": "An ace with two cards from 2 to 5, so a small straight (A-2-3-4-5 or nearby) is already possible.",
+      "notes": [
+        "The raiser has more aces, but the big blind has many more straights and two pairs from small suited and connected hands. The raiser has range advantage without nut advantage.",
+        "Bet small, slightly less often than on other ace-high boards. Big bets are rarely needed because the raiser does not hold many of the best hands.",
+        "The big blind check-raises often with straights, two pair and good draws. Medium aces should usually call one raise rather than build a big pot.",
+        "Against a UTG opener the big blind's straights matter less, because UTG still holds many more strong aces and big pairs."
+      ]
+    },
+    {
+      "id": "king_high_rainbow",
+      "name": "King-high, dry",
+      "examples": ["Ks7h2d", "KsQh5d", "Kd9c4h", "Kh8s3c"],
+      "description": "A king with two cards that cannot make a straight yet, all of different suits. Example: K-7-2 rainbow.",
+      "notes": [
+        "This is a classic board for betting small with the whole range. The raiser has all the strong kings and the big pairs, and the big blind has few strong hands here.",
+        "Even hands like AQ or A5 with no pair can bet small. Many of the big blind's hands, such as small pairs and weak kings, will fold or just call.",
+        "Against UTG the range advantage is huge. From the button it is still large, so keep betting small and often.",
+        "With top pair or better, plan to keep betting on most turns. Three medium-sized bets get the stacks in at this SPR."
+      ]
+    },
+    {
+      "id": "king_high_twotone",
+      "name": "King-high, two-tone",
+      "examples": ["Kh7h2c", "KsQd8s", "Kd9c4d", "KhJc5h"],
+      "description": "A king with two cards that cannot make a straight yet, with two cards of the same suit.",
+      "notes": [
+        "The raiser keeps a clear range advantage. Bet small often, but check a bit more than on the dry version.",
+        "Flush draws and backdoor draws make good bets. Hands with no draw and weak showdown value can check back.",
+        "The big blind's check-raises are now a mix of two pair, sets and flush draws. Top pair with a good kicker should usually continue, and at this SPR the money often goes in by the turn.",
+        "Turns that complete the flush or bring an ace change a lot, so plan which hands keep betting before acting."
+      ]
+    },
+    {
+      "id": "queen_high_rainbow",
+      "name": "Queen-high, dry",
+      "examples": ["Qs8h3d", "QsJh4d", "Qd7c2h", "Qh9s5c"],
+      "description": "A queen with two cards that cannot make a straight yet, all of different suits.",
+      "notes": [
+        "The raiser still has the range advantage (AA, KK, QQ, AQ, KQ), but the big blind holds more queens and middling pairs than on K-high boards.",
+        "Bet small often. Ace-high and king-high hands with backdoor draws are good bluffs. Weak hands with no backdoors can check.",
+        "From UTG this board is very good for the raiser. From the button it is closer, so check somewhat more.",
+        "As the big blind, call with any pair and decent backdoor draws. Check-raise mostly with two pair and sets."
+      ]
+    },
+    {
+      "id": "queen_high_twotone",
+      "name": "Queen-high, two-tone",
+      "examples": ["Qh8h3c", "QsJd5s", "Qd7c2d", "Qc9h4c"],
+      "description": "A queen with two cards that cannot make a straight yet, with two cards of the same suit.",
+      "notes": [
+        "The range advantage is smaller and the board is dynamic, so the raiser bets less often than on dry high boards.",
+        "Bet top pair, overpairs and draws. Check more hands with no pair, especially those without a card of the flush suit.",
+        "The big blind check-raises more often with flush draws and two pair. With an overpair, at 30bb calling one raise and re-evaluating on the turn is usually fine.",
+        "Nut flush draws and combo draws are happy to get all-in at this SPR."
+      ]
+    },
+    {
+      "id": "jack_ten_high_rainbow",
+      "name": "Jack or ten high, dry",
+      "examples": ["Js7h2d", "Ts5h2c", "Jd8c3h", "Tc6s3d"],
+      "description": "A jack or ten as the top card, with no straight possible yet and three different suits. Example: J-7-2 or T-5-2 rainbow.",
+      "notes": [
+        "The raiser has every overpair (JJ+ or TT+) and many overcards. The big blind has more weak jacks, tens and small pairs. The raiser still has the edge, but less than on A or K boards.",
+        "Bet small often, especially from UTG. From the button, check more of the hands that rarely improve.",
+        "Two overcards like AK and AQ are fine small bets: they have six outs to top pair and can push out better small pairs.",
+        "The big blind can defend widely here, including overcards with a backdoor draw."
+      ]
+    },
+    {
+      "id": "jack_ten_high_twotone",
+      "name": "Jack or ten high, two-tone",
+      "examples": ["Jh7h2d", "Ts5s2c", "Jd8c3d", "Th6h3c"],
+      "description": "A jack or ten as the top card, no straight possible yet, with two cards of the same suit.",
+      "notes": [
+        "Middle-high boards with a flush draw are good for the big blind's suited hands. The raiser bets less often and checks more hands with no draw.",
+        "Overpairs and top pair want to bet for value and protection, because many turn cards are bad for them.",
+        "The big blind check-raises with two pair, sets and flush draws. At 30bb a check-raise followed by a turn shove is a common line, so strong draws should be willing to go all-in.",
+        "From the button, mix in checks with weak top pairs and medium pairs to keep the checking range strong enough."
+      ]
+    },
+    {
+      "id": "middle_gapped_rainbow",
+      "name": "Middle cards, gapped and dry",
+      "examples": ["9s6h2d", "9s8h3d", "8s4h2c", "7s3d2h"],
+      "description": "A 9, 8 or 7 as the top card, with gaps so that no straight is possible yet, all different suits. Example: 9-6-2 rainbow.",
+      "notes": [
+        "The raiser has all the overpairs (TT and higher), which is a real equity edge. The big blind has more two pairs and sets of small cards.",
+        "Small bets are common: overpairs bet for value, and overcards with backdoor draws bet as bluffs. Check some of the weak overcards.",
+        "From UTG the overpair advantage is large and betting often is fine. From the button the big blind's connected hands matter more.",
+        "An overpair facing a check-raise is a hard spot. At SPR 4.5, calling once and deciding on the turn is often better than shoving into two pair."
+      ]
+    },
+    {
+      "id": "middle_gapped_twotone",
+      "name": "Middle cards, gapped, two-tone",
+      "examples": ["9h6h2c", "9s8d3s", "8d4h2d", "7c3c2h"],
+      "description": "A 9, 8 or 7 as the top card, no straight possible yet, with two cards of the same suit.",
+      "notes": [
+        "The board hits the big blind's suited and connected hands, so the raiser has a smaller edge and checks more.",
+        "Bet overpairs, strong draws and some overcards that have a card of the suit. Give up on hands with no pair and no draw.",
+        "The big blind check-raises often with two pair, sets, flush draws and open-enders. Overpairs should continue but rarely want to stack off without improving.",
+        "Expect many turn cards to change the best hand, so value bets should be thinner on the flop and bigger on safe turns."
+      ]
+    },
+    {
+      "id": "three_broadway",
+      "name": "Three broadway cards",
+      "examples": ["AsKhQd", "AsKsJc", "KsQhJd", "QsJhTd", "AhQcTh"],
+      "description": "Three different cards from ten to ace, such as A-K-Q, A-K-J, K-Q-J or Q-J-T. A straight is already possible, and every high card hand has hit something.",
+      "notes": [
+        "These boards hit the raiser hard: AK, AQ, KQ, AJ, sets of the big pairs and broadway straights. The raiser has both more equity and more of the best hands, and the edge is largest from UTG.",
+        "On ace-high versions (A-K-Q, A-K-J, A-Q-T) the raiser can bet small very often. On K-Q-J, K-Q-T and Q-J-T the big blind holds more straights and two pairs (for example T9 on K-Q-J, or K9 and 98 on Q-J-T, plus hands like QJ and JT), so bet slightly less often and use a bigger size with strong hands and good draws.",
+        "Big hands and big draws are everywhere, so expect raises to mean a lot. At 30bb a check-raise here usually leads to an all-in on the turn. Top pair with a weak kicker rarely wants to play that big pot.",
+        "As the big blind, defend with any pair, gutshots and good ace or king high hands. Hands like a weak queen or jack are bluff catchers, not hands to raise."
+      ]
+    },
+    {
+      "id": "high_connected",
+      "name": "High and connected",
+      "examples": ["KsQh9d", "Ks9hTd", "Qs9h8d", "QsJh8d", "KhJh9c"],
+      "description": "A queen, king or ace on top with a middle card, where a straight is already possible with two cards. Examples: K-Q-9, K-T-9, Q-J-8 or Q-9-8.",
+      "notes": [
+        "The raiser has the high cards (AK, AQ, KQ) and the big pairs, but the middle card connects with the big blind's suited and connected hands, which make two pairs, straights and open-enders.",
+        "Bet less often than on dry high boards. When betting, a bigger size works well, because a range of strong hands and good draws benefits most from building the pot.",
+        "One-pair hands with a weak kicker usually check. Sets, two pair, straights and strong draws drive the action, and at SPR 4.5 they are happy to get all-in by the turn.",
+        "From UTG the raiser's range still does well here. From the button, checking more is normal, and the big blind check-raises more often."
+      ]
+    },
+    {
+      "id": "middle_connected_rainbow",
+      "name": "Middle connected, rainbow",
+      "examples": ["9s8h7d", "Ts9h8d", "8s6h5d", "Js9hTd"],
+      "description": "A jack down to a 7 as the top card, where a straight is already possible with two cards, and all three suits differ. Example: 9-8-7 or 8-6-5 rainbow.",
+      "notes": [
+        "The big blind has the nut advantage: more straights, two pairs and sets of middle cards. The raiser has more overpairs and overcards, but those are vulnerable.",
+        "Check often as the raiser. When betting, prefer larger sizes with strong hands and good draws rather than small bets with the whole range.",
+        "The big blind check-raises a lot on these boards. At 30bb a check-raise plus one more bet is close to all-in, so decide on the flop which hands will go all the way.",
+        "Overpairs are good but not great: they can bet or check, and often call a check-raise once without improving."
+      ]
+    },
+    {
+      "id": "middle_connected_twotone",
+      "name": "Middle connected, two-tone",
+      "examples": ["7s6s5c", "9h8h7c", "Ts9d8d", "Jh9cTh"],
+      "description": "A jack down to a 7 as the top card, a straight already possible, and two cards of the same suit. These are the most dynamic boards.",
+      "notes": [
+        "This is the best kind of board for the big blind. It has the most straights, two pairs, sets and strong combo draws.",
+        "The raiser checks a large part of the range. Bets are bigger and come from strong made hands and strong draws.",
+        "The big blind check-raises most often here. Combo draws and nut draws are happy to get all-in at this SPR.",
+        "Few turn cards are blanks. Plan for the flush card, the straight card and the board pair before betting the flop."
+      ]
+    },
+    {
+      "id": "low_connected",
+      "name": "Low and connected",
+      "examples": ["5s4h3d", "6s5h4d", "6s4h2c", "6h3h2c"],
+      "description": "A 6 or lower as the top card. A straight is always possible on these boards. Example: 5-4-3 or 6-4-2.",
+      "notes": [
+        "The raiser has every overpair, but the big blind has many more straights, two pairs and sets of small cards. The raiser has more equity and the big blind has the nut advantage.",
+        "Bet overpairs and strong draws, and check many unpaired hands. Small bets are fine, but expect many check-raises.",
+        "From UTG the overpair edge is huge and betting small often works. From the button, check more.",
+        "Facing a check-raise with an overpair at SPR 4.5, decide based on blockers and draws. Hands like AA with a card of the flush suit continue more easily than bare pairs."
+      ]
+    },
+    {
+      "id": "paired_high",
+      "name": "Paired, with an ace or king",
+      "examples": ["KsKh5d", "AsAh7d", "As3h3d", "Ks7h7d"],
+      "description": "A paired board with an ace or king on it, either as the pair or the single card. Example: K-K-5 or A-3-3.",
+      "notes": [
+        "The raiser has more aces, kings and big pairs, and almost nobody has trips. This is a board for betting small with the whole range.",
+        "Bluffs are cheap and effective: most of the big blind's hands are weak pairs or nothing.",
+        "The big blind should call with pairs and good ace-high hands, and rarely check-raise unless holding trips or a full house.",
+        "On the turn, keep betting strong hands. Many weak hands that bet the flop should now check."
+      ]
+    },
+    {
+      "id": "paired_middle",
+      "name": "Paired, queen to ten high",
+      "examples": ["QsQh4d", "JsJh3c", "Ts7h7d", "Qs5h5c"],
+      "description": "A paired board whose top card is a queen, jack or ten, with no ace or king. Example: Q-Q-4 or T-7-7.",
+      "notes": [
+        "The raiser has more overpairs and more of the high cards, so small bets with a wide range work well.",
+        "The big blind has a few more trips when the lower card is paired (like the 7s on T-7-7), so the raiser bets slightly less often there.",
+        "Overcards like AK and AJ are good small bets: they can win the pot right away and have outs.",
+        "Big pots on paired boards usually mean trips or better. One-pair hands should keep the pot controlled."
+      ]
+    },
+    {
+      "id": "paired_low",
+      "name": "Paired, low",
+      "examples": ["7s7h2d", "5s5h3c", "9s9h8d", "6s4h4d"],
+      "description": "A paired board whose top card is a 9 or lower. Example: 7-7-2, 5-5-3 or 9-9-8.",
+      "notes": [
+        "The raiser has every overpair, so small bets with most of the range are standard.",
+        "The big blind defends more small and connected hands, so it holds more trips here. On connected ones like 9-9-8 or 7-6-6 it also has straight draws and check-raises more.",
+        "Overpairs are strong but not the nuts. At SPR 4.5 they can usually call one check-raise and decide on the turn.",
+        "As the big blind, float with overcards and backdoor draws. Many of the raiser's small bets are made with nothing."
+      ]
+    },
+    {
+      "id": "monotone_high",
+      "name": "Monotone, high",
+      "examples": ["AhTh4h", "KhJh6h", "Qh8h3h", "AsKsQs"],
+      "description": "Three cards of the same suit with a queen, king or ace on top.",
+      "notes": [
+        "Made flushes are already possible, and both players have some. Bet small and less often than on other high boards.",
+        "Holding the ace or king of the suit matters a lot: it blocks the nut flush and gives a strong draw. Hands without a card of the suit lose value when a fourth one comes.",
+        "Raises are rarer. Players need flushes, sets or strong draws to raise, and at 30bb those hands are glad to get all-in.",
+        "On the turn, a fourth card of the suit freezes most of the action. Hands without a card of the suit should rarely put more money in."
+      ]
+    },
+    {
+      "id": "monotone_low",
+      "name": "Monotone, low or middle",
+      "examples": ["9h6h2h", "Jh7h4h", "8s5s4s", "Tc9c3c"],
+      "description": "Three cards of the same suit with a jack or lower on top.",
+      "notes": [
+        "The big blind defends many suited connectors and gappers, so it has more flushes here than on high monotone boards. The raiser's overpairs are weaker than they look.",
+        "As the raiser, check a large share of the range. Bet small with overpairs that hold a high card of the suit and with nut flush draws.",
+        "Without a card of the suit, even an overpair is mostly a bluff catcher. Keep the pot small.",
+        "The big blind can probe and check-raise more on these boards, especially with made flushes and high flush draws."
+      ]
+    },
+    {
+      "id": "trips",
+      "name": "Trips on board",
+      "examples": ["7s7h7d", "KsKhKd", "2s2h2d", "TsTdTc"],
+      "description": "All three cards are the same rank. Example: 7-7-7.",
+      "notes": [
+        "Quads and full houses are very rare, so the best hand is usually the highest pocket pair or the highest unpaired cards.",
+        "The raiser has more big pairs and big cards, so betting small with a wide range works. Many hands check to reach showdown cheaply.",
+        "Any pocket pair is a full house, which is a very strong hand here. Ace-high is often the best hand.",
+        "Bluffs work well because the other player rarely holds anything, but do not overdo them with hands that win at showdown anyway."
+      ]
+    }
+  ]
+}

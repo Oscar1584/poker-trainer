@@ -1,0 +1,29 @@
+{
+  "$comment": "Game settings for the 30bb set-up. Amounts are in big blinds. Edit freely; the content version must be bumped in content/version.json when strategy-relevant values change.",
+  "depth": 30,
+  "tableSize": 8,
+  "seats": ["UTG", "UTG+1", "LJ", "HJ", "CO", "BTN", "SB", "BB"],
+  "startingStack": 30,
+  "blinds": { "sb": 0.5, "bb": 1 },
+  "ante": { "kind": "big-blind-ante", "amount": 1, "paidBy": "BB", "fromStack": true },
+  "openSize": { "UTG": 2.2, "UTG+1": 2.2, "LJ": 2.2, "HJ": 2.2, "CO": 2.2, "BTN": 2.2, "SB": 2.2 },
+  "bbVsOpen": { "threeBetTo": 8, "jam": true },
+  "openerVs3bet": { "fourBetIsJam": true },
+  "trainedOpeners": ["UTG", "HJ", "BTN"],
+  "postflop": {
+    "betSizes": {
+      "flop": [
+        { "id": "small", "label": "Small (33%)", "potFraction": 0.33 },
+        { "id": "medium", "label": "Medium (55%)", "potFraction": 0.55 },
+        { "id": "large", "label": "Large (75%)", "potFraction": 0.75 }
+      ],
+      "turn": [
+        { "id": "medium", "label": "Medium (60%)", "potFraction": 0.6 },
+        { "id": "large", "label": "Large (85%)", "potFraction": 0.85 }
+      ]
+    },
+    "raiseMultiplier": 3,
+    "jamWhenRaiseCommitsFraction": 0.45,
+    "offerAllInWhenSprBelow": 3.2
+  }
+}

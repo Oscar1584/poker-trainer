@@ -1,0 +1,32 @@
+{
+  "name": "poker-trainer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Poker strategy trainer for 8-max MTTs at 30bb: preflop, flop and turn drills with spaced repetition, a skill rating and EV-loss tracking.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "firebase": "13.5.1",
+    "idb": "8.0.4",
+    "preact": "10.29.8",
+    "ts-fsrs": "5.4.2"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "@types/node": "22.20.8",
+    "fake-indexeddb": "6.2.9",
+    "phe": "0.6.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.2",
+    "workbox-window": "7.4.1"
+  }
+}
