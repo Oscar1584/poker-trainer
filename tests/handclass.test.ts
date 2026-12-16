@@ -4,6 +4,7 @@ import { cardToString, parseCards } from '../src/core/cards';
 import { categoryOf, classifyHand, type HandClass, handValue } from '../src/core/handclass';
 import { mulberry32, randInt } from '../src/core/rng';
 import { COMBO_CARDS, NUM_COMBOS } from '../src/core/hands';
+import { SLOW } from './timing';
 
 const require = createRequire(import.meta.url);
 const phe = require('phe') as { evaluateCards: (cards: string[]) => number; handRank: (v: number) => number };
@@ -323,6 +324,6 @@ describe('performance', () => {
     }
     const ms = performance.now() - t0;
     console.log(`classifyHand: ${count} hands in ${ms.toFixed(0)} ms (${((ms / count) * 1000).toFixed(1)} µs/hand, ${(ms / boards.length).toFixed(1)} ms per board)`);
-    expect(ms / boards.length).toBeLessThan(100);
+    expect(ms / boards.length).toBeLessThan(100 * SLOW);
   });
 });

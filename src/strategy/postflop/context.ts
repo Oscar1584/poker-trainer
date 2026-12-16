@@ -1,6 +1,6 @@
 import type { Card } from '../../core/cards';
 import type { Range } from '../../core/range';
-import type { ActionId, HistoryItem, NodeId, Seat } from '../types';
+import type { ActionId, HandGroup, HistoryItem, NodeId, Seat } from '../types';
 
 /**
  * What the spot generator needs from the postflop model to deal realistic spots: the ranges that
@@ -23,4 +23,13 @@ export interface NodeContext {
   villainRange: Range;
   /** For the node itself: aggregate frequency of each hero action across the hero's range. */
   heroActionFreqs: Record<ActionId, number>;
+  /** Hand group per combo index (1326) for combos in the hero's range ('' where weight 0).
+   * Groups follow the model's definition (equity percentile within the range + hand class). */
+  heroGroups: (HandGroup | '')[];
+}
+
+/** The model functions the spot generator and session use (implemented by the postflop model,
+ * run in a worker in the app; tests may pass an in-process implementation or a mock). */
+export interface PostflopModelApi {
+  nodeContext(req: NodeContextRequest): Promise<NodeContext>;
 }

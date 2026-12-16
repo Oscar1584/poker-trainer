@@ -20,6 +20,7 @@ import {
   rfiChart,
   rfiWeight,
 } from '../src/core/rangedata';
+import { SLOW } from './timing';
 
 const read = (name: string) => readFileSync(new URL(`../content/ranges/30bb/${name}`, import.meta.url), 'utf8');
 const RFI_TEXT = read('rfi.csv');
@@ -210,7 +211,7 @@ describe('performance', () => {
     for (let i = 0; i < 1000; i++) openingRange('BTN');
     const copyUs = ((performance.now() - t1) / 1000) * 1000;
     console.log(`parse both CSVs: ${parseMs.toFixed(2)} ms; cached range copy: ${copyUs.toFixed(1)} us`);
-    expect(parseMs).toBeLessThan(50);
+    expect(parseMs).toBeLessThan(50 * SLOW);
     expect(copyUs).toBeLessThan(200);
   });
 });

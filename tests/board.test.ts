@@ -19,6 +19,7 @@ import {
 import { type Card, cardsToString, makeCard, parseCard, parseCards, rankOf, suitOf } from '../src/core/cards';
 import { mulberry32 } from '../src/core/rng';
 import boardTypes from '../content/boards/board-types.json';
+import { SLOW } from './timing';
 
 /** "A72r" style shorthand: r = rainbow, t = two-tone (first two cards suited), m = monotone. */
 function flop(s: string): Card[] {
@@ -254,7 +255,7 @@ describe('board types', () => {
     const ms = (performance.now() - t0) / 5;
     console.log(`classifyFlop over 22100 raw flops: ${ms.toFixed(1)} ms`);
     expect(n).toBeGreaterThan(0);
-    expect(ms).toBeLessThan(200);
+    expect(ms).toBeLessThan(200 * SLOW);
   });
 });
 

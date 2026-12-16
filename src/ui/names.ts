@@ -1,0 +1,140 @@
+/**
+ * Human-readable names for ids used across the app (nodes, hand groups, confidence levels, ...).
+ * Board type names live in content/boards/board-types.json and are loaded on demand, so the
+ * 20 KB file stays out of the first-load bundle.
+ */
+import type { Confidence, Grade, HandGroup, Module, NodeId, Seat, StrategyResult } from '../strategy/types';
+import { humanize } from './format';
+
+export const MODULES: { id: Module; label: string }[] = [
+  { id: 'preflop', label: 'Preflop' },
+  { id: 'flop', label: 'Flop' },
+  { id: 'turn', label: 'Turn' },
+  { id: 'hand', label: 'Full hand' },
+];
+
+/** Hero seats that can be trained: the three openers and the BB. */
+export const TRAINED_SEATS: Seat[] = ['UTG', 'HJ', 'BTN', 'BB'];
+
+export const NODE_NAMES: Record<NodeId, string> = {
+  pf_rfi: 'Open or fold',
+  pf_bb_vs_open: 'BB vs open',
+  flop_cbet: 'Flop c-bet',
+  flop_bb_vs_cbet: 'BB vs flop c-bet',
+  flop_ip_vs_xr: 'Facing a check-raise',
+  turn_barrel: 'Turn barrel',
+  turn_bb_vs_barrel: 'BB vs turn barrel',
+  turn_delay: 'Turn delayed c-bet',
+  turn_bb_probe: 'BB turn probe',
+  turn_ip_vs_probe: 'Facing a turn probe',
+};
+
+export const nodeName = (id: string): string => (NODE_NAMES as Record<string, string>)[id] ?? humanize(id);
+
+export const MODULE_NAMES: Record<string, string> = { preflop: 'Preflop', flop: 'Flop', turn: 'Turn', hand: 'Full hand' };
+export const moduleName = (id: string): string => MODULE_NAMES[id] ?? humanize(id);
+
+export const HAND_GROUPS: { id: HandGroup; label: string; color: string }[] = [
+  { id: 'value', label: 'Strong value', color: '#2fae6e' },
+  { id: 'medium', label: 'Medium made hand', color: '#7fb3e8' },
+  { id: 'weak', label: 'Weak showdown', color: '#c9a548' },
+  { id: 'draw', label: 'Draw', color: '#b07ce0' },
+  { id: 'air', label: 'Air', color: '#5b6672' },
+];
+export const handGroupName = (id: string): string => HAND_GROUPS.find((g) => g.id === id)?.label ?? humanize(id);
+
+/** "BTNvBB" -> "BTN vs BB". */
+export const matchupName = (m: string): string => m.replace(/v(?=[A-Z])/, ' vs ');
+
+export const GRADE_LABEL: Record<Grade, string> = { best: 'Best', acceptable: 'Acceptable', mistake: 'Mistake' };
+
+export const CONFIDENCE: Record<Confidence, { label: string; help: string }> = {
+  clear: {
+    label: 'Clear-cut',
+    help: 'Clear-cut: the best action is well ahead of every alternative. Learn this one as a rule.',
+  },
+  standard: {
+    label: 'Standard',
+    help: 'Standard: a well-established answer. The best action is ahead by a meaningful margin, but not by a lot.',
+  },
+  close: {
+    label: 'Close',
+    help: 'Close: the top options are within a small margin of each other. Either is fine; focus on the reasoning.',
+  },
+  uncertain: {
+    label: 'Uncertain',
+    help: 'Uncertain: the model is extrapolating here (an unusual board or very low SPR). Treat the answer as a rough guide.',
+  },
+};
+
+/** Honest label for where an answer comes from. Estimates are never presented as solver output. */
+export function sourceLabel(result: Pick<StrategyResult, 'source' | 'node'>): string {
+  switch (result.source) {
+    case 'chart':
+      return result.node === 'pf_bb_vs_open' ? 'Chart answer (BB ranges unverified); bb loss is a rough estimate' : 'Chart answer; bb loss is a rough estimate';
+    case 'solver':
+      return 'Solver output';
+    default:
+      return 'Estimate (model v1)';
+  }
+}
+
+/** Colour for an action id, used by the action table and the "by action" range grid. */
+export function actionColor(id: string): string {
+  if (id === 'fold') return '#55626f';
+  if (id === 'check' || id === 'call') return '#3a7bd5';
+  if (id === 'allin') return '#8b1e1e';
+  if (id.endsWith(':small') || id === 'raise:open') return '#e0864a';
+  if (id.endsWith(':medium') || id === 'raise:3bet') return '#d9603f';
+  if (id.endsWith(':large') || id === 'raise:3x') return '#c23b3b';
+  return '#d0503d';
+}
+
+/** Readable action id when no label is at hand: "bet:small" -> "Bet small", "raise:3bet" -> "3-bet". */
+export function actionIdLabel(id: string): string {
+  const [kind, size] = id.split(':');
+  if (kind === 'allin') return 'All-in';
+  if (kind === 'raise' && size === 'open') return 'Open';
+  if (kind === 'raise' && size === '3bet') return '3-bet';
+  if (kind === 'raise' && size === '3x') return 'Raise 3x';
+  return humanize(size ? `${kind} ${size}` : kind);
+}
+
+// ---- board type names (lazy) ----
+
+interface BoardTypeInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+let boardTypes: BoardTypeInfo[] | null = null;
+let boardTypesPromise: Promise<BoardTypeInfo[]> | null = null;
+
+/** Loads the board type list (id, name, description) once. */
+export function loadBoardTypes(): Promise<BoardTypeInfo[]> {
+  if (boardTypes) return Promise.resolve(boardTypes);
+  boardTypesPromise ??= import('../../content/boards/board-types.json').then((m) => {
+    const data = (m.default ?? m) as { types: BoardTypeInfo[] };
+    boardTypes = data.types.map((t) => ({ id: t.id, name: t.name, description: t.description }));
+    return boardTypes;
+  });
+  return boardTypesPromise;
+}
+
+/** Board type name if loaded, otherwise a readable form of the id. */
+export function boardTypeName(id: string | undefined): string {
+  if (!id) return '';
+  return boardTypes?.find((t) => t.id === id)?.name ?? humanize(id);
+}
+
+/** Readable concept label from decision dimensions, used where no concept name was stored. */
+export function conceptLabelFromDims(dims: { module?: string; node?: string; position?: string; matchup?: string; boardType?: string; handGroup?: string }): string {
+  const parts: string[] = [];
+  if (dims.matchup) parts.push(matchupName(dims.matchup));
+  else if (dims.position) parts.push(dims.position);
+  if (dims.node) parts.push(nodeName(dims.node));
+  if (dims.boardType) parts.push(boardTypeName(dims.boardType));
+  if (dims.handGroup) parts.push(handGroupName(dims.handGroup).toLowerCase());
+  return parts.join(' · ');
+}

@@ -6,6 +6,7 @@ import { emptyRange, rangeFromClasses, rangeSize, type Range } from '../src/core
 import { mulberry32, type Rng } from '../src/core/rng';
 import * as client from '../src/equity/client';
 import { equityRangeVsRange, handVsRange } from '../src/equity/sweep';
+import { SLOW } from './timing';
 
 // Independent reference: a different evaluator (lower = better) and a naive triple loop.
 const phe = createRequire(import.meta.url)('phe') as { evaluateCardCodes(codes: number[]): number };
@@ -261,6 +262,6 @@ describe('exact equity: speed', () => {
       `range vs range: flop ${flopMs.toFixed(1)} ms, turn ${turnMs.toFixed(2)} ms; hand vs range flop ${hvrMs.toFixed(1)} ms`,
     );
     expect(eq).toBeGreaterThan(0);
-    expect(flopMs).toBeLessThan(1000); // loose: the real number is logged above
+    expect(flopMs).toBeLessThan(1000 * SLOW); // loose: the real number is logged above
   });
 });

@@ -52,6 +52,19 @@ export function confidenceFromGap(actions: readonly ActionEval[], pot: number): 
 }
 
 /**
+ * Confidence to show next to a graded answer. result.confidence describes the gap between the top
+ * two options; for a model mistake the gap that matters is best vs the chosen action, so that is
+ * used instead. 'uncertain' always wins, and chart answers keep their own confidence.
+ */
+export function confidenceForChoice(result: StrategyResult, g: GradeResult, pot: number): Confidence {
+  if (result.confidence === 'uncertain' || result.source === 'chart' || g.grade !== 'mistake') return result.confidence;
+  const gap = g.evLoss;
+  if (gap >= Math.max(GRADE_RULES.clearGapBB, GRADE_RULES.clearGapPotShare * pot)) return 'clear';
+  if (gap >= Math.max(GRADE_RULES.standardGapBB, GRADE_RULES.standardGapPotShare * pot)) return 'standard';
+  return 'close';
+}
+
+/**
  * Grade a chosen action. Chart-sourced (preflop) results carry an explicit accepted list
  * (facts.accepted) which is authoritative; the model rules apply otherwise.
  */

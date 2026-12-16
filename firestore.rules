@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Firestore rules for Poker Trainer sync.
+//
+// Only the owner's account may read or write, and only its own logs:
+//   users/{uid}/logs/{yyyy-mm-dd}_{deviceId}[_{part}]
+// Each document holds one device's events for one day:
+//   { device, day, events: { [eventId]: eventJson }, updatedAt, count }
+//
+// OWNER_UID_HERE is a placeholder. Replace it with your account's uid (Firebase console >
+// Authentication > Users) when publishing these rules in the Firebase console. Do not commit the
+// real uid to the repo.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && uid == 'OWNER_UID_HERE';
+    }
+
+    function validLog(docId) {
+      let d = request.resource.data;
+      return docId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_[A-Za-z0-9-]{1,64}(_[0-9]{1,4})?$')
+        && d.keys().hasOnly(['device', 'day', 'events', 'updatedAt', 'count'])
+        && d.keys().hasAll(['device', 'day', 'events', 'updatedAt'])
+        && d.device is string && d.device.size() <= 64
+        && d.day is string && d.day.size() == 10
+        && docId.matches('^' + d.day + '_.*')
+        && d.events is map && d.events.size() <= 2500
+        && (!('count' in d) || (d.count is int && d.count >= 0))
+        // updatedAt must be the server's time: the pull cursor relies on it.
+        && d.updatedAt == request.time;
+    }
+
+    match /users/{uid}/logs/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validLog(docId);
+      // The log is append-only: the app never deletes. (The console can still delete.)
+      allow delete: if false;
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,85 @@
+import type { NodeContext, NodeContextRequest } from './postflop/context';
+import type { Spot, StrategyResult } from './types';
+
+/** Messages between the strategy client and its worker (postflop model). */
+export type StrategyRequest =
+  | { id: number; fn: 'strategy'; spot: Spot }
+  | { id: number; fn: 'nodeContext'; req: NodeContextRequest };
+
+export type StrategyResponse =
+  | { id: number; ok: true; result: StrategyResult | NodeContext }
+  | { id: number; ok: false; error: string };
+
+/**
+ * Promise-based access to the postflop model. In the browser it runs in one shared module worker
+ * (which keeps the solved boards cached); where Worker does not exist (Node, tests) the model is
+ * loaded and run in-process. The model is imported lazily either way, so it stays out of the
+ * main bundle and never runs on the main thread in the app.
+ */
+
+type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
+type Pending = { resolve: (v: StrategyResult | NodeContext) => void; reject: (e: Error) => void };
+
+let worker: Worker | null = null;
+let nextId = 1;
+const pending = new Map<number, Pending>();
+
+function failAll(err: Error): void {
+  for (const p of pending.values()) p.reject(err);
+  pending.clear();
+}
+
+function getWorker(): Worker | null {
+  if (typeof Worker === 'undefined') return null;
+  if (!worker) {
+    const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<StrategyResponse>) => {
+      const res = e.data;
+      const p = pending.get(res.id);
+      if (!p) return;
+      pending.delete(res.id);
+      if (res.ok) p.resolve(res.result);
+      else p.reject(new Error(res.error));
+    };
+    w.onerror = (e) => {
+      failAll(new Error(e.message || 'Strategy worker failed'));
+      w.terminate();
+      worker = null;
+    };
+    worker = w;
+  }
+  return worker;
+}
+
+function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyResult | NodeContext> {
+  const w = getWorker()!;
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    w.postMessage({ ...req, id });
+  });
+}
+
+/** Postflop answer for a spot (model v1). */
+export async function postflopStrategy(spot: Spot): Promise<StrategyResult> {
+  if (!getWorker()) return (await import('./postflop/engine')).postflopStrategyLocal(spot);
+  return (await call({ fn: 'strategy', spot })) as StrategyResult;
+}
+
+/** Ranges and frequencies reaching a postflop node (for the spot generator). */
+export async function nodeContext(req: NodeContextRequest): Promise<NodeContext> {
+  if (!getWorker()) return (await import('./postflop/engine')).nodeContextLocal(req);
+  return (await call({ fn: 'nodeContext', req })) as NodeContext;
+}
+
+/** Starts the worker early (it loads the model code and tables on start), so the first spot is quicker. */
+export function warmStrategyWorker(): void {
+  getWorker();
+}
+
+/** Stop the worker (it restarts on the next call, with an empty cache). */
+export function terminateStrategyWorker(): void {
+  failAll(new Error('Strategy worker terminated'));
+  worker?.terminate();
+  worker = null;
+}

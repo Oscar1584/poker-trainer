@@ -1,0 +1,233 @@
+/**
+ * Tiny observable stores (no state library): settings, toasts and the active session.
+ */
+import { useEffect, useState } from 'preact/hooks';
+import type { Mode, SessionOptions, SessionSummary, Style } from '../session/types';
+import type { SessionController } from '../session/types';
+
+export interface Store<T> {
+  get(): T;
+  set(next: T | ((prev: T) => T)): void;
+  subscribe(fn: (v: T) => void): () => void;
+}
+
+export function createStore<T>(initial: T): Store<T> {
+  let value = initial;
+  const subs = new Set<(v: T) => void>();
+  return {
+    get: () => value,
+    set(next) {
+      const v = typeof next === 'function' ? (next as (p: T) => T)(value) : next;
+      if (Object.is(v, value)) return;
+      value = v;
+      for (const fn of [...subs]) fn(value);
+    },
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+  };
+}
+
+export function useStore<T>(store: Store<T>): T {
+  const [v, setV] = useState(store.get());
+  useEffect(() => {
+    setV(store.get());
+    return store.subscribe(setV);
+  }, [store]);
+  return v;
+}
+
+// ---- settings ----
+
+export type LengthKind = '30' | '45' | 'spots';
+
+export interface Settings {
+  theme: 'dark' | 'light';
+  fourColor: boolean;
+  newPerDay: number;
+  defaultMode: Mode;
+  defaultStyle: Style;
+  /** Last session set-up on Home (remembered between visits). */
+  lengthKind: LengthKind;
+  spots: number;
+  modules: string[];
+  positions: string[];
+  boardTypes: string[];
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'dark',
+  fourColor: false,
+  newPerDay: 10,
+  defaultMode: 'practice',
+  defaultStyle: 'guided',
+  lengthKind: '30',
+  spots: 25,
+  modules: ['flop'],
+  positions: [],
+  boardTypes: [],
+};
+
+export const LS_SETTINGS = 'pt.settings';
+
+/** Settings from the localStorage mirror (instant at boot), validated against the defaults. */
+export function readLocalSettings(): Settings {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_SETTINGS) : null;
+    return sanitizeSettings(raw ? JSON.parse(raw) : {});
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+/** Keeps known keys with values of the right type; anything else falls back to the default. */
+export function sanitizeSettings(x: unknown): Settings {
+  const o = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
+  const d = DEFAULT_SETTINGS;
+  const strArr = (v: unknown, def: string[]) => (Array.isArray(v) && v.every((s) => typeof s === 'string') ? (v as string[]) : def);
+  const n = Number(o.newPerDay);
+  const spots = Number(o.spots);
+  return {
+    theme: o.theme === 'light' ? 'light' : o.theme === 'dark' ? 'dark' : d.theme,
+    fourColor: typeof o.fourColor === 'boolean' ? o.fourColor : d.fourColor,
+    newPerDay: Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : d.newPerDay,
+    defaultMode: o.defaultMode === 'rated' || o.defaultMode === 'practice' ? o.defaultMode : d.defaultMode,
+    defaultStyle: o.defaultStyle === 'quick' || o.defaultStyle === 'guided' ? o.defaultStyle : d.defaultStyle,
+    lengthKind: o.lengthKind === '45' || o.lengthKind === 'spots' || o.lengthKind === '30' ? o.lengthKind : d.lengthKind,
+    spots: Number.isFinite(spots) && spots >= 1 && spots <= 500 ? Math.round(spots) : d.spots,
+    modules: strArr(o.modules, d.modules),
+    positions: strArr(o.positions, d.positions),
+    boardTypes: strArr(o.boardTypes, d.boardTypes),
+  };
+}
+
+export const settingsStore = createStore<Settings>(readLocalSettings());
+
+/** Applies theme and deck classes on <html>. */
+export function applyAppearance(s: Pick<Settings, 'theme' | 'fourColor'>): void {
+  const el = document.documentElement;
+  el.classList.toggle('light', s.theme === 'light');
+  el.classList.toggle('four-color', s.fourColor);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', s.theme === 'light' ? '#f4f6f8' : '#0f1419');
+}
+
+/** Keys that are synced as setting events (the Home set-up stays local to the device). */
+const SYNCED_KEYS: (keyof Settings)[] = ['theme', 'fourColor', 'newPerDay', 'defaultMode', 'defaultStyle'];
+
+/**
+ * Updates settings: mirrors to localStorage at once, and records synced keys as setting events in
+ * the log (so they follow the user to other devices).
+ */
+export function updateSettings(patch: Partial<Settings>, opts: { record?: boolean } = {}): void {
+  const prev = settingsStore.get();
+  const next = sanitizeSettings({ ...prev, ...patch });
+  settingsStore.set(next);
+  try {
+    localStorage.setItem(LS_SETTINGS, JSON.stringify(next));
+  } catch {
+    /* private mode: settings live for this visit only */
+  }
+  applyAppearance(next);
+  if (opts.record === false) return;
+  const changed = SYNCED_KEYS.filter((k) => k in patch && JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
+  if (!changed.length) return;
+  // Noted as pending first (synchronously), so a change is not lost, nor overwritten by the older
+  // logged value, when the page closes before the event reaches the log.
+  const t = Date.now();
+  const pending = readPendingSettings();
+  for (const k of changed) pending[k] = { value: next[k], t };
+  writePendingSettings(pending);
+  void recordSettings(changed.map((k) => [k, next[k], t]));
+}
+
+export const LS_PENDING = 'pt.settingsPending';
+type PendingSettings = Record<string, { value: unknown; t: number }>;
+
+function readPendingSettings(): PendingSettings {
+  try {
+    const raw = localStorage.getItem(LS_PENDING);
+    const o = raw ? JSON.parse(raw) : {};
+    return typeof o === 'object' && o !== null ? (o as PendingSettings) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePendingSettings(p: PendingSettings): void {
+  try {
+    if (Object.keys(p).length) localStorage.setItem(LS_PENDING, JSON.stringify(p));
+    else localStorage.removeItem(LS_PENDING);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+async function recordSettings(entries: [string, unknown, number][]): Promise<void> {
+  try {
+    const [{ createEvent }, db, version] = await Promise.all([import('../data/events'), import('../data/db'), import('../../content/version.json')]);
+    const device = await db.getDeviceId();
+    const ctx = { device, sessionId: 'settings', contentVersion: (version.default ?? version).contentVersion };
+    await db.appendEvents(entries.map(([key, value, t]) => createEvent({ kind: 'setting', key, value }, ctx, t)));
+    // Recorded: drop the pending entries (unless the key changed again meanwhile).
+    const pending = readPendingSettings();
+    for (const [key, , t] of entries) if (pending[key]?.t === t) delete pending[key];
+    writePendingSettings(pending);
+  } catch (err) {
+    console.warn('Could not record settings', err);
+  }
+}
+
+/** Records setting changes that did not reach the log before the page closed (called at boot). */
+export function flushPendingSettings(): void {
+  const pending = readPendingSettings();
+  const entries = Object.entries(pending)
+    .filter(([k]) => (SYNCED_KEYS as string[]).includes(k))
+    .map(([k, v]) => [k, v.value, Number(v.t) || Date.now()] as [string, unknown, number]);
+  if (entries.length) void recordSettings(entries);
+  else writePendingSettings({});
+}
+
+/** Applies settings resolved from the event log (e.g. after a sync) without re-recording them. */
+export function adoptLoggedSettings(logged: Record<string, unknown>): void {
+  // A local change still on its way to the log is newer than what the log says.
+  const pending = readPendingSettings();
+  const patch: Partial<Settings> = {};
+  for (const k of SYNCED_KEYS) if (k in logged && !(k in pending)) (patch as Record<string, unknown>)[k] = logged[k];
+  if (Object.keys(patch).length) updateSettings(patch, { record: false });
+}
+
+// ---- toasts ----
+
+export interface Toast {
+  id: number;
+  text: string;
+  action?: { label: string; run: () => void };
+  /** ms; 0 = stays until dismissed. */
+  timeout: number;
+}
+
+export const toastStore = createStore<Toast[]>([]);
+let toastId = 0;
+
+export function toast(text: string, opts: { action?: Toast['action']; timeout?: number } = {}): void {
+  const t: Toast = { id: ++toastId, text, action: opts.action, timeout: opts.timeout ?? 2600 };
+  toastStore.set((list) => [...list.slice(-2), t]);
+  if (t.timeout > 0) setTimeout(() => dismissToast(t.id), t.timeout);
+}
+
+export const dismissToast = (id: number): void => toastStore.set((list) => list.filter((t) => t.id !== id));
+
+// ---- active session ----
+
+export interface ActiveSession {
+  controller: SessionController;
+  demo: boolean;
+  options: SessionOptions;
+  startedAt: number;
+  /** Set when the session is over. */
+  summary?: SessionSummary;
+}
+
+export const sessionStore = createStore<ActiveSession | null>(null);

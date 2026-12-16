@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import { bandPath, downsample, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
+import {
+  accuracy,
+  bucketLabel,
+  dateRange,
+  fmtAgo,
+  fmtBB,
+  fmtClock,
+  fmtLoss,
+  fmtPct,
+  fmtSigned,
+  humanize,
+  lossTrendDirection,
+  toDateInput,
+} from '../src/ui/format';
+import { conceptLabelFromDims, matchupName, sourceLabel } from '../src/ui/names';
+import { parseHash } from '../src/ui/router';
+import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/ui/store';
+
+describe('format', () => {
+  it('formats bb amounts without trailing zeros', () => {
+    expect(fmtBB(5.9)).toBe('5.9');
+    expect(fmtBB(27.8)).toBe('27.8');
+    expect(fmtBB(2)).toBe('2');
+    expect(fmtBB(1.95)).toBe('2');
+    expect(fmtBB(-0.04)).toBe('0');
+    expect(fmtBB(NaN)).toBe('–');
+  });
+  it('formats signed EVs with a real minus sign', () => {
+    expect(fmtSigned(1.234)).toBe('+1.23');
+    expect(fmtSigned(-0.4)).toBe('\u22120.40');
+    expect(fmtSigned(0.001)).toBe('0.00');
+    expect(fmtSigned(-0.001)).toBe('0.00');
+  });
+  it('formats EV loss', () => {
+    expect(fmtLoss(0)).toBe('0bb');
+    expect(fmtLoss(0.004)).toBe('0bb');
+    expect(fmtLoss(0.42)).toBe('\u22120.42bb');
+  });
+  it('formats percentages', () => {
+    expect(fmtPct(0.62)).toBe('62%');
+    expect(fmtPct(0.001)).toBe('<1%');
+    expect(fmtPct(0)).toBe('0%');
+    expect(fmtPct(0.1234, 1)).toBe('12.3%');
+  });
+  it('formats clocks', () => {
+    expect(fmtClock(0)).toBe('0:00');
+    expect(fmtClock(65_000)).toBe('1:05');
+    expect(fmtClock(3_725_000)).toBe('1:02:05');
+    expect(fmtClock(-5000)).toBe('0:00');
+  });
+  it('formats relative times', () => {
+    const now = 1_000_000_000_000;
+    expect(fmtAgo(now - 10_000, now)).toBe('just now');
+    expect(fmtAgo(now - 5 * 60_000, now)).toBe('5 min ago');
+    expect(fmtAgo(now - 3 * 3_600_000, now)).toBe('3 h ago');
+    expect(fmtAgo(now - 3 * 86_400_000, now)).toBe('3 days ago');
+  });
+  it('builds inclusive local date ranges and swaps reversed inputs', () => {
+    const r = dateRange('2026-12-01', '2026-12-03')!;
+    expect(new Date(r.from).getHours()).toBe(0);
+    expect(new Date(r.from).getDate()).toBe(1);
+    expect(new Date(r.to).getDate()).toBe(3);
+    expect(new Date(r.to).getHours()).toBe(23);
+    expect(new Date(r.to).getMilliseconds()).toBe(999);
+    const s = dateRange('2026-12-03', '2026-12-01')!;
+    expect(s).toEqual(r);
+    expect(dateRange('', '2026-12-01')).toBeNull();
+    expect(toDateInput(r.from)).toBe('2026-12-01');
+  });
+  it('computes accuracy and trend direction', () => {
+    expect(accuracy(5, 3, 10)).toBe(0.8);
+    expect(accuracy(0, 0, 0)).toBeNull();
+    expect(lossTrendDirection(20, 12)).toBe('down');
+    expect(lossTrendDirection(12, 20)).toBe('up');
+    expect(lossTrendDirection(12, 12.2)).toBe('flat');
+  });
+  it('labels stats buckets', () => {
+    expect(bucketLabel('2026-12-16', 'day')).toBe('16 Dec');
+    expect(bucketLabel('2026-12-14', 'week')).toBe('w 14 Dec');
+    expect(bucketLabel('2026-12', 'month')).toBe('Dec 26');
+  });
+  it('humanizes ids and matchups', () => {
+    expect(humanize('middle_connected_twotone')).toBe('Middle connected twotone');
+    expect(matchupName('BTNvBB')).toBe('BTN vs BB');
+    expect(conceptLabelFromDims({ matchup: 'UTGvBB', node: 'flop_cbet', boardType: 'ace_high_rainbow', handGroup: 'air' })).toBe(
+      'UTG vs BB · Flop c-bet · Ace high rainbow · air',
+    );
+  });
+  it('labels answer sources honestly', () => {
+    expect(sourceLabel({ source: 'model-v1', node: 'flop_cbet' })).toBe('Estimate (model v1)');
+    expect(sourceLabel({ source: 'chart', node: 'pf_bb_vs_open' })).toMatch(/unverified/);
+    expect(sourceLabel({ source: 'chart', node: 'pf_rfi' })).toMatch(/^Chart answer/);
+    expect(sourceLabel({ source: 'solver', node: 'flop_cbet' })).toBe('Solver output');
+  });
+});
+
+describe('chart maths', () => {
+  it('maps linearly and handles a zero-width domain', () => {
+    const s = linearScale([0, 10], [100, 200]);
+    expect(s(0)).toBe(100);
+    expect(s(5)).toBe(150);
+    expect(s(10)).toBe(200);
+    expect(linearScale([3, 3], [0, 100])(3)).toBe(50);
+    const inv = linearScale([0, 1], [200, 0]); // SVG y grows downwards
+    expect(inv(1)).toBe(0);
+  });
+  it('picks nice steps', () => {
+    expect(niceStep(100, 5)).toBe(20);
+    expect(niceStep(1, 4)).toBe(0.25);
+    expect(niceStep(37, 5)).toBe(10);
+    expect(niceStep(0, 5)).toBe(1);
+  });
+  it('expands axes to nice ticks that cover the data', () => {
+    const a = niceTicks(1432, 1611, 5);
+    expect(a.min).toBeLessThanOrEqual(1432);
+    expect(a.max).toBeGreaterThanOrEqual(1611);
+    expect(a.ticks[0]).toBe(a.min);
+    expect(a.ticks[a.ticks.length - 1]).toBe(a.max);
+    for (let i = 1; i < a.ticks.length; i++) expect(a.ticks[i] - a.ticks[i - 1]).toBeCloseTo(a.step);
+    const flat = niceTicks(1500, 1500);
+    expect(flat.min).toBeLessThan(1500);
+    expect(flat.max).toBeGreaterThan(1500);
+    const zero = niceTicks(0, 0);
+    expect(zero.min).toBeLessThan(0);
+    const bad = niceTicks(NaN, 3);
+    expect(bad.ticks).toEqual([0, 1]);
+  });
+  it('labels ticks with just enough decimals', () => {
+    expect(tickLabel(1500, 50)).toBe('1500');
+    expect(tickLabel(2.5, 2.5)).toBe('2.5');
+    expect(tickLabel(0.25, 0.25)).toBe('0.25');
+    expect(tickLabel(-0, 1)).toBe('0');
+  });
+  it('builds paths and breaks lines at gaps', () => {
+    expect(linePath([{ x: 0, y: 0 }, { x: 10, y: 5 }])).toBe('M0 0L10 5');
+    expect(linePath([{ x: 0, y: 0 }, { x: 5, y: NaN }, { x: 10, y: 5 }])).toBe('M0 0M10 5');
+    expect(bandPath([0, 10], [1, 2], [5, 6])).toBe('M0 1L10 2L10 6L0 5Z');
+    expect(bandPath([], [], [])).toBe('');
+  });
+  it('spreads label indices and downsamples keeping both ends', () => {
+    expect(spreadIndices(3, 5)).toEqual([0, 1, 2]);
+    const idx = spreadIndices(100, 5);
+    expect(idx[0]).toBe(0);
+    expect(idx[idx.length - 1]).toBe(99);
+    expect(idx.length).toBe(5);
+    const xs = Array.from({ length: 1000 }, (_, i) => i);
+    const ds = downsample(xs, 240);
+    expect(ds.length).toBeLessThanOrEqual(240);
+    expect(ds[0]).toBe(0);
+    expect(ds[ds.length - 1]).toBe(999);
+  });
+});
+
+describe('router and settings', () => {
+  it('parses hash routes with queries', () => {
+    expect(parseHash('').name).toBe('home');
+    expect(parseHash('#/').name).toBe('home');
+    expect(parseHash('#/stats?tab=ev').name).toBe('stats');
+    expect(parseHash('#/stats?tab=ev').query.get('tab')).toBe('ev');
+    expect(parseHash('#/help?s=sync').query.get('s')).toBe('sync');
+    expect(parseHash('#/nope').name).toBe('home');
+  });
+  it('sanitizes stored settings', () => {
+    expect(sanitizeSettings(null)).toEqual(DEFAULT_SETTINGS);
+    const s = sanitizeSettings({ theme: 'light', fourColor: true, newPerDay: '12', defaultMode: 'rated', spots: 9999, modules: ['preflop', 3] });
+    expect(s.theme).toBe('light');
+    expect(s.fourColor).toBe(true);
+    expect(s.newPerDay).toBe(12);
+    expect(s.defaultMode).toBe('rated');
+    expect(s.spots).toBe(DEFAULT_SETTINGS.spots);
+    expect(s.modules).toEqual(DEFAULT_SETTINGS.modules);
+    expect(sanitizeSettings({ theme: 'pink', newPerDay: -1 }).theme).toBe('dark');
+    expect(sanitizeSettings({ newPerDay: -1 }).newPerDay).toBe(10);
+  });
+});

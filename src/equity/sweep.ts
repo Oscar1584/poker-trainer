@@ -35,7 +35,8 @@ export interface HandEquity {
   tie: number;
 }
 
-function checkCards(board: readonly Card[], extra: readonly Card[] = []): void {
+/** Validates a 3- to 5-card board plus extra cards (shared with prepared.ts). */
+export function checkCards(board: readonly Card[], extra: readonly Card[] = []): void {
   if (board.length < 3 || board.length > 5) throw new Error(`Board needs 3 to 5 cards, got ${board.length}`);
   const all = [...board, ...extra];
   const seen = new Set<number>();
@@ -46,8 +47,11 @@ function checkCards(board: readonly Card[], extra: readonly Card[] = []): void {
   }
 }
 
-/** Unseen cards after the board, and every way to complete the board to five cards. */
-function runouts(board: readonly Card[]): { first: Int32Array; second: Int32Array; count: number } {
+/**
+ * Unseen cards after the board, and every way to complete the board to five cards, in a fixed
+ * order (shared with prepared.ts). Unused slots hold -1.
+ */
+export function runouts(board: readonly Card[]): { first: Int32Array; second: Int32Array; count: number } {
   const deck: number[] = [];
   for (let c = 0; c < 52; c++) if (!board.includes(c)) deck.push(c);
   const need = 5 - board.length;
@@ -67,7 +71,7 @@ function runouts(board: readonly Card[]): { first: Int32Array; second: Int32Arra
 }
 
 /** Runouts that avoid four given distinct cards: C(unseen - 4, cards to come). */
-function runoutsPerPair(boardLen: number): number {
+export function runoutsPerPair(boardLen: number): number {
   const unseen = 52 - boardLen - 4;
   return boardLen === 3 ? (unseen * (unseen - 1)) / 2 : boardLen === 4 ? unseen : 1;
 }
@@ -187,8 +191,26 @@ export function equityRangeVsRange(board: readonly Card[], hero: Range, villain:
     }
   }
 
+  return finishEquity(n, idx, ca, cb, wH, wV, scoreH, scoreV, runoutsPerPair(board.length));
+}
+
+/**
+ * Turns summed sweep scores into equities (shared with prepared.ts). Entries 0..n-1 are the live
+ * combos in ascending global index: idx maps them to global indices, ca/cb are their cards, wH/wV
+ * their weights and scoreH/scoreV the weight beaten plus half the weight tied, summed over runouts.
+ */
+export function finishEquity(
+  n: number,
+  idx: ArrayLike<number>,
+  ca: ArrayLike<number>,
+  cb: ArrayLike<number>,
+  wH: ArrayLike<number>,
+  wV: ArrayLike<number>,
+  scoreH: ArrayLike<number>,
+  scoreV: ArrayLike<number>,
+  perPair: number,
+): RangeEquity {
   // Compatible weight, summed over runouts: each compatible pair sees the same number of runouts.
-  const perPair = runoutsPerPair(board.length);
   const cardH = new Float64Array(52);
   const cardV = new Float64Array(52);
   let allH = 0;

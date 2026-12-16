@@ -27,6 +27,7 @@ import {
 import { DIFFICULTY_CAP } from '../src/learn/difficulty';
 import { mulberry32, shuffle, type Rng } from '../src/core/rng';
 import type { Grade, Spot } from '../src/strategy/types';
+import { SLOW } from './timing';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -453,6 +454,6 @@ describe('performance', () => {
     }
     console.log(`deriveState: 50,000 decisions, 500 concepts in ${ms.toFixed(0)} ms`);
     expect(s.decisions.length).toBe(50_000);
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(1500 * SLOW);
   });
 });
