@@ -27,6 +27,7 @@ export const NODE_NAMES: Record<NodeId, string> = {
   turn_delay: 'Turn delayed c-bet',
   turn_bb_probe: 'BB turn probe',
   turn_ip_vs_probe: 'Facing a turn probe',
+  turn_ip_vs_xr: 'Facing a turn check-raise',
 };
 
 export const nodeName = (id: string): string => (NODE_NAMES as Record<string, string>)[id] ?? humanize(id);

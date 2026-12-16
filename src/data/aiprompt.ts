@@ -25,6 +25,7 @@ export const NODE_NAMES: Record<NodeId, string> = {
   turn_delay: 'turn delayed c-bet (flop checked through)',
   turn_bb_probe: 'BB turn probe (flop checked through)',
   turn_ip_vs_probe: 'raiser facing a turn probe',
+  turn_ip_vs_xr: 'raiser facing a turn check-raise',
 };
 
 export const CONFIDENCE_TEXT: Record<Confidence, string> = {

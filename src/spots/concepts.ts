@@ -215,6 +215,7 @@ const NODE_PHRASE: Record<NodeId, (opener: Seat) => string> = {
   turn_delay: (o) => `${o} delayed c-bet`,
   turn_bb_probe: (o) => `BB turn probe vs ${o}`,
   turn_ip_vs_probe: (o) => `${o} vs turn probe`,
+  turn_ip_vs_xr: (o) => `${o} vs turn check-raise`,
 };
 
 /** Human-readable concept name, e.g. "BTN c-bet · Ace-high, dry · strong value". */

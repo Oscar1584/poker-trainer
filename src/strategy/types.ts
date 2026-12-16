@@ -19,7 +19,8 @@ export type NodeId =
   | 'turn_bb_vs_barrel' // BB facing a turn bet: fold / call / all-in
   | 'turn_delay' // raiser after flop checked through, BB checks again: check / bet / all-in
   | 'turn_bb_probe' // BB first to act on the turn after flop checked through: check / bet
-  | 'turn_ip_vs_probe'; // raiser facing a turn probe: fold / call / all-in
+  | 'turn_ip_vs_probe' // raiser facing a turn probe: fold / call / all-in
+  | 'turn_ip_vs_xr'; // raiser facing a turn check-raise (usually all-in): fold / call / all-in
 
 /** An action in a spot. Bets/raises carry a size id from the config ("small", "medium", ...)
  * plus the exact amount (total chips put in on this street by the actor after the action). */
