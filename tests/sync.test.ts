@@ -69,6 +69,17 @@ class FakeRemote implements SyncRemote {
     });
   }
 
+  async deleteAllLogs(uid: string): Promise<number> {
+    let n = 0;
+    for (const k of [...this.docs.keys()]) {
+      if (k.startsWith(uid + '/')) {
+        this.docs.delete(k);
+        n++;
+      }
+    }
+    return n;
+  }
+
   async queryLogsSince(uid: string, cursor: SyncCursor | null, limit: number): Promise<RemoteLogDoc[]> {
     this.queries++;
     const all: RemoteLogDoc[] = [];

@@ -36,8 +36,8 @@ service cloud.firestore {
     match /users/{uid}/logs/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid) && validLog(docId);
-      // The log is append-only: the app never deletes. (The console can still delete.)
-      allow delete: if false;
+      // The app deletes only when you reset your data (Settings > Reset).
+      allow delete: if isOwner(uid);
     }
 
     // Everything else is closed.

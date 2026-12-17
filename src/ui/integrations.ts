@@ -29,6 +29,9 @@ export interface SyncModule {
   signOut(): Promise<void>;
   currentUser(): { email: string; uid: string } | null;
   syncNow(): Promise<{ pushed: number; pulled: number }>;
+  pauseSync(): Promise<void>;
+  resumeSync(): void;
+  deleteRemoteLogs(): Promise<number>;
   onSyncStatus(cb: (s: SyncStatus) => void): () => void;
   /** Optional: starts background sync (idempotent). */
   startAutoSync?: () => void;

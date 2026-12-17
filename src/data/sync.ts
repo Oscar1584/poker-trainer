@@ -59,6 +59,8 @@ export interface SyncRemote {
   writeDayDoc(uid: string, docId: string, payload: DayDocPayload): Promise<void>;
   /** Up to `limit` log documents after `cursor` (all from the start when null), ordered by (updatedAt, id). */
   queryLogsSince(uid: string, cursor: SyncCursor | null, limit: number): Promise<RemoteLogDoc[]>;
+  /** Deletes every log document of the account (used only by the reset). Resolves with how many went. */
+  deleteAllLogs(uid: string): Promise<number>;
 }
 
 export interface SyncLimits {
@@ -261,6 +263,7 @@ interface Fb {
   documentId: typeof import('firebase/firestore/lite').documentId;
   startAfter: typeof import('firebase/firestore/lite').startAfter;
   limit: typeof import('firebase/firestore/lite').limit;
+  writeBatch: typeof import('firebase/firestore/lite').writeBatch;
   getDocs: typeof import('firebase/firestore/lite').getDocs;
   Timestamp: typeof import('firebase/firestore/lite').Timestamp;
 }
@@ -280,9 +283,9 @@ async function importAuth() {
 }
 
 async function importFirestore() {
-  const { getFirestore, doc, setDoc, serverTimestamp, collection, query, orderBy, documentId, startAfter, limit, getDocs, Timestamp } =
+  const { getFirestore, doc, setDoc, serverTimestamp, collection, query, orderBy, documentId, startAfter, limit, getDocs, Timestamp, writeBatch } =
     await import('firebase/firestore/lite');
-  return { getFirestore, doc, setDoc, serverTimestamp, collection, query, orderBy, documentId, startAfter, limit, getDocs, Timestamp };
+  return { getFirestore, doc, setDoc, serverTimestamp, collection, query, orderBy, documentId, startAfter, limit, getDocs, Timestamp, writeBatch };
 }
 
 async function importFirebase(config: FirebaseOptions): Promise<Fb> {
@@ -313,6 +316,19 @@ function firestoreRemote(fb: Fb): SyncRemote {
   return {
     async writeDayDoc(uid, docId, payload) {
       await fb.setDoc(fb.doc(db, 'users', uid, 'logs', docId), { ...payload, updatedAt: fb.serverTimestamp() }, { merge: true });
+    },
+    async deleteAllLogs(uid) {
+      let total = 0;
+      // Each round deletes up to 400 documents; the loop ends when the collection is empty.
+      for (let round = 0; round < 1000; round++) {
+        const snap = await fb.getDocs(fb.query(fb.collection(db, 'users', uid, 'logs'), fb.limit(400)));
+        if (snap.empty) break;
+        const batch = fb.writeBatch(db);
+        for (const d of snap.docs) batch.delete(d.ref);
+        await batch.commit();
+        total += snap.size;
+      }
+      return total;
     },
     async queryLogsSince(uid, cursor, limit) {
       const constraints: QueryConstraint[] = [fb.orderBy('updatedAt'), fb.orderBy(fb.documentId())];
@@ -352,7 +368,7 @@ export function syncErrorMessage(e: unknown): string {
     case 'deadline-exceeded':
       return 'Cannot reach the sync server. Check the connection.';
     case 'permission-denied':
-      return 'The sync server refused access. Check that the Firestore rules contain your account id.';
+      return 'The sync server refused access. Check that the Firestore rules contain your account id (and, to reset synced data, that they allow deleting).';
     case 'resource-exhausted':
       return "Today's free sync quota is used up. Sync resumes tomorrow.";
     case 'unauthenticated':
@@ -413,6 +429,7 @@ let failures = 0;
 let nextAllowedAt = 0;
 let lastAttemptAt = 0;
 let autoStarted = false;
+let paused = false;
 
 function setUser(u: SyncUser | null): void {
   user = u;
@@ -511,6 +528,7 @@ export function syncNow(): Promise<SyncResult> {
 }
 
 async function runSync(): Promise<SyncResult> {
+  if (paused) return ZERO;
   if (!syncAvailable() || !user) {
     setStatus({ state: 'off' });
     return ZERO;
@@ -548,11 +566,43 @@ async function runSync(): Promise<SyncResult> {
   }
 }
 
+/** Stops all syncing (and waits for a running sync to finish), so the local data can be deleted safely. */
+export async function pauseSync(): Promise<void> {
+  paused = true;
+  try {
+    await inFlight;
+  } catch {
+    // A failed run is over all the same.
+  }
+}
+
+export function resumeSync(): void {
+  paused = false;
+}
+
+/**
+ * Deletes every synced log of the signed-in account from the server. Call pauseSync() first.
+ * Needs the Firestore rules that allow the owner to delete. Resolves with the number of documents deleted.
+ */
+export async function deleteRemoteLogs(): Promise<number> {
+  if (!syncAvailable() || !user) return 0;
+  if (isOffline()) throw new Error('Cannot reach the sync server. Check the connection.');
+  try {
+    const fb = await loadFirebase();
+    await fb.auth.authStateReady();
+    const u = fb.auth.currentUser;
+    if (!u) throw Object.assign(new Error('Signed out'), { code: 'unauthenticated' });
+    return await firestoreRemote(fb).deleteAllLogs(u.uid);
+  } catch (e) {
+    throw new Error(syncErrorMessage(e));
+  }
+}
+
 type SyncReason = 'start' | 'timer' | 'visible' | 'hidden' | 'online' | 'manual';
 
 /** Decides whether an automatic trigger should sync now (debounce, backoff, nothing to do). */
 async function requestSync(reason: SyncReason): Promise<void> {
-  if (!syncAvailable() || !user || inFlight) return;
+  if (!syncAvailable() || !user || inFlight || paused) return;
   const now = Date.now();
   if (reason !== 'manual' && reason !== 'online' && now < nextAllowedAt) return;
   if (reason === 'timer' || reason === 'visible' || reason === 'hidden') {

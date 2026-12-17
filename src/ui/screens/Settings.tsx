@@ -354,46 +354,91 @@ function ResetSection() {
   const [confirm, setConfirm] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [mod, setMod] = useState<SyncModule | null>(null);
+  const [alsoServer, setAlsoServer] = useState(true);
+  useEffect(() => {
+    void loadSync().then((m) => setMod(m));
+  }, []);
+  const syncUser = mod && safe(() => mod.syncAvailable(), false) ? safe(() => mod.currentUser(), null) : null;
   const reset = async () => {
     setBusy(true);
+    let paused = false;
     try {
+      if (mod && syncUser) {
+        // Stop syncing first, or a sync could refill this device (or hold the database open) while it is deleted.
+        await mod.pauseSync();
+        paused = true;
+        if (alsoServer) {
+          try {
+            await mod.deleteRemoteLogs();
+          } catch (err) {
+            // Nothing has been deleted on this device yet, so a failed server delete changes nothing.
+            mod.resumeSync();
+            paused = false;
+            toast(`Could not delete the synced copy: ${(err as Error)?.message ?? err}. Nothing was deleted.`, { timeout: 9000 });
+            setBusy(false);
+            return;
+          }
+        }
+      }
       const db = await import('../../data/db');
       await db.closeDb();
       await new Promise<void>((res, rej) => {
         const req = indexedDB.deleteDatabase(db.DB_NAME);
-        req.onsuccess = () => res();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        req.onsuccess = () => {
+          if (timer) clearTimeout(timer);
+          res();
+        };
         req.onerror = () => rej(req.error);
-        req.onblocked = () => rej(new Error('Close the app in other tabs and try again'));
+        // Another open copy of the app holds the database: it closes itself when asked, so give it a moment.
+        req.onblocked = () => {
+          timer = setTimeout(() => rej(new Error('Close the app in other tabs and try again')), 8000);
+        };
       });
       for (const k of Object.keys(localStorage)) if (k.startsWith('pt.')) localStorage.removeItem(k);
       sessionStore.set(null);
       location.hash = '#/';
       location.reload();
     } catch (err) {
+      if (paused) mod?.resumeSync();
       toast(`Reset failed: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
       setBusy(false);
     }
   };
   return (
     <section class="panel danger">
-      <h2>Reset local data</h2>
-      <p class="note">Deletes every decision, flag and setting stored on this device. Export a backup first if you might want it back.</p>
+      <h2>Reset data</h2>
+      <p class="note">
+        Deletes every decision, flag and setting stored on this device
+        {syncUser ? ', and (if you leave the box ticked) the copy in your sync account' : ''}. Export a backup first if you might want it back.
+      </p>
       <button class="btn danger-btn" onClick={() => setConfirm(true)}>
-        Reset local data…
+        Reset data…
       </button>
       {confirm && (
-        <Modal title="Delete all local data?" onClose={() => setConfirm(false)}>
-          <p>
-            This permanently deletes your history on this device: ratings, EV-loss stats, schedules and flags. It cannot be undone here. If you use sync,
-            the copy on the server is not deleted and comes back the next time this device syncs.
-          </p>
+        <Modal title="Delete all data?" onClose={() => (busy ? undefined : setConfirm(false))}>
+          <p>This permanently deletes your history on this device: ratings, EV-loss stats, schedules and flags. It cannot be undone here.</p>
+          {syncUser ? (
+            <>
+              <label class="row">
+                <input type="checkbox" checked={alsoServer} onChange={(e) => setAlsoServer((e.target as HTMLInputElement).checked)} />
+                <span>Also delete the synced copy in your account ({syncUser.email})</span>
+              </label>
+              <p class="note">
+                {alsoServer
+                  ? 'Your other devices keep their own copy until you reset them too. Reset each of them, otherwise their old history stays there.'
+                  : 'The synced copy stays and comes back the next time this device syncs.'}
+              </p>
+            </>
+          ) : null}
           <label>
             Type RESET to confirm
             <input type="text" value={text} autocomplete="off" onInput={(e) => setText((e.target as HTMLInputElement).value)} />
           </label>
           <div class="row modal-actions">
             <span class="spacer" />
-            <button class="btn ghost" onClick={() => setConfirm(false)}>
+            <button class="btn ghost" disabled={busy} onClick={() => setConfirm(false)}>
               Cancel
             </button>
             <button class="btn danger-btn" disabled={text.trim().toUpperCase() !== 'RESET' || busy} onClick={() => void reset()}>
