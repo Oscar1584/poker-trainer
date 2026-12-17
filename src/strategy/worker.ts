@@ -1,8 +1,8 @@
 /// <reference lib="webworker" />
-import { nodeContextLocal, postflopStrategyLocal } from './postflop/engine';
+import { nodeContextLocal, postflopActionsLocal, postflopStrategyLocal } from './postflop/engine';
 import type { StrategyRequest, StrategyResponse } from './client';
 
-/** Strategy worker: solves flops (cached per board) and answers spots off the main thread. */
+/** Strategy worker: solves flops and turns (cached) and answers spots off the main thread. */
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
 ctx.onmessage = (e: MessageEvent<StrategyRequest>) => {
@@ -12,6 +12,8 @@ ctx.onmessage = (e: MessageEvent<StrategyRequest>) => {
   try {
     if (req.fn === 'strategy') {
       res = { id: req.id, ok: true, result: postflopStrategyLocal(req.spot) };
+    } else if (req.fn === 'actions') {
+      res = { id: req.id, ok: true, result: postflopActionsLocal(req.spot) };
     } else {
       const result = nodeContextLocal(req.req);
       res = { id: req.id, ok: true, result };

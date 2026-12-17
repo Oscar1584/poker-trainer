@@ -22,7 +22,7 @@ export function fmtSigned(x: number, digits = 2): string {
 export function fmtLoss(evLoss: number): string {
   if (!Number.isFinite(evLoss)) return '–';
   if (evLoss < 0.005) return '0bb';
-  return `−${evLoss.toFixed(2)}bb`;
+  return `−${(Math.round(evLoss * 100) / 100).toFixed(2)}bb`;
 }
 
 /** Share 0..1 as a whole percentage: "62%". Values between 0 and 0.5% show as "<1%". */

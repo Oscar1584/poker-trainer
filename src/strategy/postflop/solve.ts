@@ -1,4 +1,4 @@
-import { classifyFlop, flopFeatures } from '../../core/board';
+import { classifyFlop, flopFeatures, turnBoardFeatures } from '../../core/board';
 import type { Card } from '../../core/cards';
 import { type HandClass, classifyHand } from '../../core/handclass';
 import { COMBO_CARDS, NUM_COMBOS } from '../../core/hands';
@@ -153,30 +153,45 @@ export interface Flags {
   oscXr: number[][]; // [bet][bb action]
 }
 
-export interface FlopSolution {
-  key: string;
-  opener: RfiSeat;
+/**
+ * One solved betting tree (the flop, or one turn line). `ip` is the bettor's side and `bb` the
+ * responder's (the raiser and the BB, except in the turn probe tree where the BB bets first).
+ */
+export interface TreeSolution {
   board: Card[];
   tree: StreetTree;
   plan: Plan;
   ip: SideData;
   bb: SideData;
   facts: BoardFacts;
-  /** Made-hand strength of every combo on the flop (prepared board), 0 if board-dead. */
+  /** Made-hand strength of every combo on the board (prepared board), 0 if board-dead. */
   strengthNow: Uint16Array;
-  /** Opponent models used for the final EVs: the BB's average strategy (for raiser nodes) and the raiser's (for BB nodes). */
+  /** Opponent models used for the final EVs: the responder's average strategy (for bettor nodes) and the bettor's (for responder nodes). */
   bbModel: BbTables;
   ipModel: IpTables;
   /** Final answers. */
   cbet: NodeArrays;
-  /** [bet] BB answers; null for check. */
+  /** [bet] responder answers; null for check. */
   bbVs: (NodeArrays | null)[];
-  /** [bet][bb action] raiser answers to a raise / all-in. */
+  /** [bet][responder action] bettor answers to a raise / all-in. */
   ipVsXr: (NodeArrays | null)[][];
-  /** [bet][bb action] BB answers to the raiser's all-in over its raise (fold / call). */
+  /** [bet][responder action] responder answers to the bettor's all-in over its raise (fold / call). */
   bbVsJam: (NodeArrays | null)[][];
   flags: Flags;
   params: PostflopParams;
+  /**
+   * Per responder bucket: the averaged share of the responder's range that reaches the root (null =
+   * all of it). Set in the turn delay tree: the BB's check share at the probe node. The responder
+   * model's tables are then joint (reach x answer).
+   */
+  respReach: Float64Array | null;
+  /** Where the bettor's root check leads (the turn probe tree's check leads into the delay tree, where the BB responds); null = the check closes the street. */
+  checkInto: TreeSolution | null;
+}
+
+export interface FlopSolution extends TreeSolution {
+  key: string;
+  opener: RfiSeat;
   timings: Record<string, number>;
 }
 
@@ -200,6 +215,8 @@ export function realisation(p: PostflopParams, oop: boolean, rClass: number, chi
   const bonus = group === G_WEAK || group === G_AIR ? (wd === 1 ? p.realisation.backdoorBonus : wd === 2 ? p.realisation.weakDrawBonus : 0) : 0;
   const base = (tab[GROUPS[group]] + bonus) * mult;
   const spr = typeof chips === 'number' ? chips : chips.pot > 0 ? chips.behind / chips.pot : 0;
+  // All-in: nothing is left to bet on later streets, so every hand realises its equity in full.
+  if (p.realisation.allInFull && spr <= 1e-9) return 1;
   const t = Math.max(0, Math.min(1, spr / p.realisation.sprFull));
   // A low SPR pulls R towards 1 fully for hands that get the money in (value, draws); weak hands
   // and air still face a bet on the next street and often fold, so they keep part or all of their discount.
@@ -210,7 +227,7 @@ export function realisation(p: PostflopParams, oop: boolean, rClass: number, chi
 // ---------------------------------------------------------------------------------------------
 // Side data
 
-const now = (): number => (typeof performance !== 'undefined' ? performance.now() : 0);
+export const now = (): number => (typeof performance !== 'undefined' ? performance.now() : 0);
 
 function weightedPercentiles(w: Float64Array, eq: Float64Array): Float64Array {
   const n = w.length;
@@ -237,7 +254,11 @@ export function groupOf(p: PostflopParams, hc: HandClass, pct: number, eq: numbe
   const g = p.groups;
   if (hc.outs >= g.drawMinOuts && !STRONG_MADE.has(hc.made)) return G_DRAW;
   if (pct >= g.valuePct && eq >= g.valueMinEq) return G_VALUE;
+  // Absolute floors (turn): in a narrow range the percentile alone can call a hand with 80% equity weak.
+  const made = !NO_PAIR.has(hc.made) && hc.made !== 'board_plays';
+  if (g.valueAbsEq !== undefined && made && eq >= g.valueAbsEq) return G_VALUE;
   if (pct >= g.mediumPct && eq >= g.mediumMinEq) return G_MEDIUM;
+  if (g.mediumAbsEq !== undefined && made && eq >= g.mediumAbsEq) return G_MEDIUM;
   if (NO_PAIR.has(hc.made)) return G_AIR;
   return eq >= g.weakMinEq || hc.made !== 'board_plays' ? G_WEAK : G_AIR;
 }
@@ -290,13 +311,13 @@ function makeBuckets(w: Float64Array, eq: Float64Array, group: Uint8Array, targe
   return { bucket, G: next };
 }
 
-interface Built {
+export interface Built {
   ip: SideData;
   bb: SideData;
   prep: PreparedBoard;
 }
 
-function emptySide(seat: Seat, range: Float64Array, prep: PreparedBoard): SideData {
+function emptySide(seat: Seat, range: ArrayLike<number>, prep: PreparedBoard): SideData {
   const list: number[] = [];
   for (let c = 0; c < NUM_COMBOS; c++) if (range[c] > 0 && prep.strengthNow[c] !== 0) list.push(c);
   const n = list.length;
@@ -401,9 +422,21 @@ function scatter(side: SideData): Float64Array {
   return r;
 }
 
-function buildSides(opener: RfiSeat, board: Card[], prep: PreparedBoard, p: PostflopParams, timings: Record<string, number>): Built {
-  const ip = emptySide(opener, openingRange(opener), prep);
-  const bb = emptySide('BB', bbCallingRange(opener), prep);
+/**
+ * Both sides on a board from the ranges entering the street (weights per combo; board-dead combos
+ * are dropped): exact equity of every combo, percentiles, hand groups, buckets and the bucket matrices.
+ */
+export function buildSides(
+  ipSeat: Seat,
+  ipRange: ArrayLike<number>,
+  bbRange: ArrayLike<number>,
+  board: Card[],
+  prep: PreparedBoard,
+  p: PostflopParams,
+  timings: Record<string, number>,
+): Built {
+  const ip = emptySide(ipSeat, ipRange, prep);
+  const bb = emptySide('BB', bbRange, prep);
   // Phase 1: one bucket per side -> exact equity of every combo vs the other side's whole range.
   ip.bucket.fill(0);
   bb.bucket.fill(0);
@@ -456,9 +489,22 @@ function shares<K extends string>(side: SideData, keys: readonly K[], of: (i: nu
   return out;
 }
 
-function boardFacts(tree: StreetTree, ip: SideData, bb: SideData, prep: PreparedBoard, p: PostflopParams): BoardFacts {
+/** Texture of the board for the prior: the flop's on the flop; on the turn, dynamic when a flush or straight can still come or is already there. */
+function textureOf(board: readonly Card[]): { texture: 'static' | 'dynamic'; suitPattern: string } {
+  const ff = flopFeatures(board.slice(0, 3));
+  if (board.length === 3) return { texture: ff.texture, suitPattern: ff.suitPattern };
+  const tf = turnBoardFeatures(board);
+  const dynamic = tf.flushPossible || tf.flushDraws > 0 || tf.straightsPossible > 0 || tf.straightDrawPairs >= 6;
+  return { texture: dynamic ? 'dynamic' : 'static', suitPattern: ff.suitPattern };
+}
+
+/**
+ * Board facts and the prior's targets for a tree, from the bettor's side (`ip`) against the
+ * responder (`bb`). The board type is always the flop's type.
+ */
+export function boardFacts(tree: StreetTree, ip: SideData, bb: SideData, prep: PreparedBoard, p: PostflopParams): BoardFacts {
   const board = tree.board;
-  const ff = flopFeatures(board);
+  const ff = textureOf(board);
   // Range equity from the bucket matrices (sum over all buckets).
   let wins = 0;
   let comp = 0;
@@ -512,7 +558,7 @@ function boardFacts(tree: StreetTree, ip: SideData, bb: SideData, prep: Prepared
     else targetSizes[id] = (1 - small - large) / Math.max(1, sizeIds.length - 2);
   });
   return {
-    boardType: classifyFlop(board),
+    boardType: classifyFlop(board.slice(0, 3)),
     texture: ff.texture,
     suitPattern: ff.suitPattern,
     rangeEquityIp,
@@ -542,13 +588,23 @@ const K_AGGR = 2;
 
 const kindOf = (a: LegalAction): number => (a.action.kind === 'fold' ? K_FOLD : a.action.kind === 'call' ? K_CALL : a.action.kind === 'check' ? -1 : K_AGGR);
 
-/** The tree with every constant of the EV formulas precomputed (R per hand group where it applies). */
+/**
+ * The tree with every constant of the EV formulas precomputed (R per hand group where it applies).
+ * `ip*` = the bettor, `bb*` = the responder (see tree.ts); `firstOop` is true when the bettor is
+ * out of position (the BB in the turn probe tree).
+ */
 export interface Plan {
   tree: StreetTree;
   P0: number;
   A0: number;
+  firstOop: boolean;
+  /** Bettor's R when it checks behind (the raiser's check-back; unused where the check leads to another tree). */
   rCheck: Float64Array;
+  /** Responder's R when the bettor checks behind (the BB's share of a checked-through turn). */
+  rCheckResp: Float64Array;
   bets: (BetPlan | null)[];
+  /** Which pots split the realised equity relatively (zero-sum); see relativeShare(). */
+  rel: { called: boolean; raised: boolean };
 }
 interface BetPlan {
   B: BetNode;
@@ -557,6 +613,9 @@ interface BetPlan {
   rIp: Float64Array; // raiser's R in the called pot
   rBb: Float64Array; // BB's R in the called pot
   xr: (XrPlan | null)[];
+  /** Per BB bucket: the BB's R in the called pot (for the raiser's EVs); per raiser bucket: the raiser's (for the BB's). */
+  oppBb: Float64Array | null;
+  oppIp: Float64Array | null;
 }
 interface XrPlan {
   X: XrNode;
@@ -564,30 +623,100 @@ interface XrPlan {
   kinds: Int8Array;
   rIp: Float64Array;
   rBb: Float64Array;
+  oppBb: Float64Array | null;
+  oppIp: Float64Array | null;
 }
 
-export function makePlan(tree: StreetTree, p: PostflopParams): Plan {
+export function makePlan(tree: StreetTree, p: PostflopParams, sides?: { ip: SideData; bb: SideData }): Plan {
   const gr = (oop: boolean, chips: Chips | number, mult: number) => Float64Array.from({ length: R_CLASSES }, (_, c) => realisation(p, oop, c, chips, mult));
-  return {
+  const rel = p.realisation.relative ?? {};
+  const firstOop = tree.first === 'BB';
+  const calledFirst = firstOop ? p.realisation.calledBetOop : p.realisation.calledBetIp;
+  const calledResp = firstOop ? p.realisation.calledBetIp : p.realisation.calledBetOop;
+  const plan: Plan = {
     tree,
     P0: tree.pot0,
     A0: tree.ipActs.length,
-    rCheck: gr(false, tree.behind0 / tree.pot0, p.realisation.ipCheckBack),
+    firstOop,
+    rCheck: gr(firstOop, tree.behind0 / tree.pot0, p.realisation.ipCheckBack),
+    rCheckResp: gr(!firstOop, tree.behind0 / tree.pot0, p.realisation.oopCheckBack ?? 1),
+    rel: { called: !!rel.called, raised: !!rel.raised },
     bets: tree.bets.map((B) =>
       B
         ? {
             B,
             L: B.bbActs.length,
             kinds: Int8Array.from(B.bbActs, kindOf),
-            rIp: gr(false, B.called, p.realisation.calledBetIp),
-            rBb: gr(true, B.called, p.realisation.calledBetOop),
+            rIp: gr(firstOop, B.called, calledFirst),
+            rBb: gr(!firstOop, B.called, calledResp),
+            oppBb: null,
+            oppIp: null,
             xr: B.xr.map((X) =>
-              X ? { X, L: X.ipActs.length, kinds: Int8Array.from(X.ipActs, kindOf), rIp: gr(false, X.called, p.realisation.raisedPot), rBb: gr(true, X.called, p.realisation.raisedPot) } : null,
+              X
+                ? {
+                    X,
+                    L: X.ipActs.length,
+                    kinds: Int8Array.from(X.ipActs, kindOf),
+                    rIp: gr(firstOop, X.called, p.realisation.raisedPot),
+                    rBb: gr(!firstOop, X.called, p.realisation.raisedPot),
+                    oppBb: null,
+                    oppIp: null,
+                  }
+                : null,
             ),
           }
         : null,
     ),
   };
+  if (sides) attachBucketR(plan, sides.ip, sides.bb);
+  return plan;
+}
+
+/** R of one side averaged per bucket of that side (weights = range weights). */
+function bucketR(side: SideData, r: Float64Array): Float64Array {
+  const out = new Float64Array(side.G);
+  for (let i = 0; i < side.n; i++) out[side.bucket[i]] += side.w[i] * r[side.rc[i]];
+  for (let g = 0; g < side.G; g++) out[g] = side.bucketW[g] > 0 ? out[g] / side.bucketW[g] : 1;
+  return out;
+}
+
+/** Fill the per-bucket opponent R the relative realisation needs. */
+export function attachBucketR(plan: Plan, ip: SideData, bb: SideData): void {
+  for (const bp of plan.bets) {
+    if (!bp) continue;
+    bp.oppBb = bucketR(bb, bp.rBb);
+    bp.oppIp = bucketR(ip, bp.rIp);
+    for (const xp of bp.xr) {
+      if (!xp) continue;
+      xp.oppBb = bucketR(bb, xp.rBb);
+      xp.oppIp = bucketR(ip, xp.rIp);
+    }
+  }
+}
+
+/**
+ * Realised share of the pot for a hand with realisation factor rh against the opponent's buckets
+ * (weighted by x, null = whole range), when the pot's realisation is split relatively: against an
+ * opponent bucket with equity e and opponent factor ro, the hand realises e*rh / (e*rh + (1-e)*ro).
+ * The two sides' shares of every pot then add up to the whole pot: one player's realisation
+ * discount (being out of position, having a weak hand) goes to the other player instead of
+ * disappearing. With rh = ro this is the plain equity. NaN when no opponent weight is left.
+ */
+export function relativeShare(E: Float64Array, C: Float64Array, off: number, G: number, x: Float64Array | null, rh: number, ro: Float64Array): number {
+  let num = 0;
+  let den = 0;
+  for (let g = 0; g < G; g++) {
+    const c = C[off + g];
+    if (c <= TINY) continue;
+    const wg = x ? x[g] * c : c;
+    if (wg === 0) continue;
+    const e = E[off + g] / c;
+    const a = e * rh;
+    const t = a + (1 - e) * ro[g];
+    num += wg * (t > TINY ? a / t : e);
+    den += wg;
+  }
+  return den > TINY ? num / den : NaN;
 }
 
 /** A combo's row: wins / compatible weight against the opponent's buckets, plus its realisation class. */
@@ -605,6 +734,8 @@ export interface IpDetail {
   resp: (number[] | null)[];
   /** [bet]: equity vs the BB's calling range. */
   eqCall: number[];
+  /** [bet]: equity vs every hand that does not fold (calls and raises). */
+  eqCont: number[];
   /** [bet][bb action]: equity vs the BB's raising range and vs the part of it that calls an all-in. */
   eqXr: (number | null)[][];
   eqXrJam: (number | null)[][];
@@ -616,6 +747,8 @@ export interface BbDetail {
   eqAll: number;
   /** [bet]: equity vs the raiser's betting range. */
   eqBet: number[];
+  /** [bet]: share of the called pot the hand realises when it calls (equity x realisation). */
+  realBet: number[];
   /** [bet][bb action]: the raiser's answer shares to this raise (card removal), over its actions. */
   ipResp: (number[] | null)[][];
   /** [bet][bb action]: equity vs the raiser's calling range and its all-in range. */
@@ -644,17 +777,26 @@ export function newBbOut(plan: Plan): BbOut {
 }
 
 /**
- * The raiser's EVs for one combo against the BB's (bucket-averaged) strategy.
- * Street frame: chips won from the start of the street; the BB folding gives the raiser the pot
- * plus the BB's chips in, the raiser folding loses its own chips in.
+ * The bettor's EVs for one combo against the responder's (bucket-averaged) strategy.
+ * Street frame: chips won from the start of the street; the responder folding gives the bettor the
+ * pot plus the responder's chips in, the bettor folding loses its own chips in.
+ * `reach` (per responder bucket, null = 1) is the share of each responder bucket that reaches the
+ * root (the BB's check share in the turn delay tree); the responder tables are then joint (reach x answer).
  */
-export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpOut, detail?: IpDetail): void {
+export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpOut, detail?: IpDetail, reach?: Float64Array | null): void {
   const { E, C, off, rc } = row;
   let winsAll = 0;
   let compAll = 0;
-  for (let g = 0; g < Gb; g++) {
-    winsAll += E[off + g];
-    compAll += C[off + g];
+  if (reach) {
+    for (let g = 0; g < Gb; g++) {
+      winsAll += reach[g] * E[off + g];
+      compAll += reach[g] * C[off + g];
+    }
+  } else {
+    for (let g = 0; g < Gb; g++) {
+      winsAll += E[off + g];
+      compAll += C[off + g];
+    }
   }
   const eqAll = compAll > TINY ? winsAll / compAll : 0;
   const P0 = plan.P0;
@@ -662,10 +804,14 @@ export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpO
   for (let k = 0; k < plan.A0; k++) {
     const bp = plan.bets[k];
     if (!bp) {
+      // The checked-back pot is not split relatively: the BB makes no decision in it on this
+      // street, and a relative split would cap a strong hand's share at the pot (R > 1 for value
+      // hands stands for the bets they still win on later streets).
       out.cbet[k] = P0 * eqAll * plan.rCheck[rc];
       if (detail) {
         detail.resp[k] = null;
         detail.eqCall[k] = NaN;
+        detail.eqCont[k] = NaN;
         detail.eqXr[k] = [];
         detail.eqXrJam[k] = [];
         detail.jamCall[k] = [];
@@ -680,6 +826,8 @@ export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpO
     const dXrJ: (number | null)[] | null = detail ? [] : null;
     const dQ: (number | null)[] | null = detail ? [] : null;
     let eqCall = NaN;
+    let contW = 0;
+    let contC = 0;
     for (let ai = 0; ai < bp.L; ai++) {
       const f = acts[ai];
       let w = 0;
@@ -694,6 +842,10 @@ export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpO
       const share = compAll > TINY ? cmp / compAll : 0;
       if (resp) resp[ai] = share;
       const kind = bp.kinds[ai];
+      if (kind !== K_FOLD) {
+        contW += w;
+        contC += cmp;
+      }
       let v: number;
       if (kind === K_FOLD) {
         v = P0;
@@ -702,7 +854,12 @@ export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpO
         dQ?.push(null);
       } else if (kind === K_CALL) {
         eqCall = cmp > TINY ? w / cmp : eqAll;
-        v = B.called.pot * eqCall * bp.rIp[rc] - B.called.ip;
+        let real = eqCall * bp.rIp[rc];
+        if (plan.rel.called && bp.oppBb) {
+          const r = relativeShare(E, C, off, Gb, f, bp.rIp[rc], bp.oppBb);
+          if (r === r) real = r;
+        }
+        v = B.called.pot * real - B.called.ip;
         dXr?.push(null);
         dXrJ?.push(null);
         dQ?.push(null);
@@ -718,7 +875,14 @@ export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpO
           const ko = xp.kinds[o];
           let sv: number;
           if (ko === K_FOLD) sv = -X.ipIn;
-          else if (ko === K_CALL) sv = X.called.pot * eqx * xp.rIp[rc] - X.called.ip;
+          else if (ko === K_CALL) {
+            let real = eqx * xp.rIp[rc];
+            if (plan.rel.raised && xp.oppBb) {
+              const r = relativeShare(E, C, off, Gb, f, xp.rIp[rc], xp.oppBb);
+              if (r === r) real = r;
+            }
+            sv = X.called.pot * real - X.called.ip;
+          }
           else {
             const J = X.jam!;
             const cj = bbT.callJam[k][ai];
@@ -755,6 +919,7 @@ export function evalIp(plan: Plan, row: Row, Gb: number, bbT: BbTables, out: IpO
     if (detail) {
       detail.resp[k] = resp;
       detail.eqCall[k] = eqCall;
+      detail.eqCont[k] = contC > TINY ? contW / contC : NaN;
       detail.eqXr[k] = dXr!;
       detail.eqXrJam[k] = dXrJ!;
       detail.jamCall[k] = dQ!;
@@ -779,6 +944,7 @@ export function evalBb(plan: Plan, row: Row, Gi: number, ipT: IpTables, out: BbO
     if (!bp) {
       if (detail) {
         detail.eqBet[k] = NaN;
+        detail.realBet[k] = NaN;
         detail.ipResp[k] = [];
         detail.eqCont[k] = [];
         detail.eqJam[k] = [];
@@ -803,6 +969,7 @@ export function evalBb(plan: Plan, row: Row, Gi: number, ipT: IpTables, out: BbO
       compB = compAll;
     }
     const eqB = compB > TINY ? winsB / compB : eqAll;
+    let realB = NaN;
     const evs = out.vs[k]!;
     const dResp: (number[] | null)[] | null = detail ? [] : null;
     const dCont: (number | null)[] | null = detail ? [] : null;
@@ -812,7 +979,13 @@ export function evalBb(plan: Plan, row: Row, Gi: number, ipT: IpTables, out: BbO
       if (kind === K_FOLD) {
         evs[ai] = 0;
       } else if (kind === K_CALL) {
-        evs[ai] = B.called.pot * eqB * bp.rBb[rc] - B.called.bb;
+        let real = eqB * bp.rBb[rc];
+        if (plan.rel.called && bp.oppIp) {
+          const r = relativeShare(E, C, off, Gi, fallback ? null : beta, bp.rBb[rc], bp.oppIp);
+          if (r === r) real = r;
+        }
+        realB = real;
+        evs[ai] = B.called.pot * real - B.called.bb;
       } else {
         const xp = bp.xr[ai]!;
         const X = xp.X;
@@ -850,7 +1023,12 @@ export function evalBb(plan: Plan, row: Row, Gi: number, ipT: IpTables, out: BbO
           if (ko === K_FOLD) sv = P0 + X.ipIn;
           else if (ko === K_CALL) {
             eqc = eqo;
-            sv = X.called.pot * eqo * xp.rBb[rc] - X.called.bb;
+            let real = eqo * xp.rBb[rc];
+            if (plan.rel.raised && xp.oppIp) {
+              const r = relativeShare(E, C, off, Gi, fallback || !tabs ? (fallback ? null : beta) : tabs[o], xp.rBb[rc], xp.oppIp);
+              if (r === r) real = r;
+            }
+            sv = X.called.pot * real - X.called.bb;
           } else {
             const J = X.jam!;
             eqj = eqo;
@@ -879,6 +1057,7 @@ export function evalBb(plan: Plan, row: Row, Gi: number, ipT: IpTables, out: BbO
     }
     if (detail) {
       detail.eqBet[k] = eqB;
+      detail.realBet[k] = realB;
       detail.ipResp[k] = dResp!;
       detail.eqCont[k] = dCont!;
       detail.eqJam[k] = dJam!;
@@ -886,8 +1065,54 @@ export function evalBb(plan: Plan, row: Row, Gi: number, ipT: IpTables, out: BbO
   }
 }
 
-export const newIpDetail = (): IpDetail => ({ eqAll: 0, resp: [], eqCall: [], eqXr: [], eqXrJam: [], jamCall: [] });
-export const newBbDetail = (): BbDetail => ({ eqAll: 0, eqBet: [], ipResp: [], eqCont: [], eqJam: [] });
+/**
+ * The responder's value of the whole tree for one combo when the bettor's root action is still to
+ * come (the BB's EV of checking the turn after a flop check-check, valued in the delay tree): over
+ * the bettor's averaged root actions, with card removal, the checked-through pot (P0 x equity
+ * against the checking range x R) or the best answer to each bet (`best[k]`: the highest of the
+ * row's evalBb EVs against bettor action k).
+ * Street frame, like every responder EV here.
+ */
+export function respRootValue(plan: Plan, row: Row, Gi: number, ipT: IpTables, best: ArrayLike<number>): number {
+  const { E, C, off, rc } = row;
+  let winsAll = 0;
+  let compAll = 0;
+  for (let g = 0; g < Gi; g++) {
+    winsAll += E[off + g];
+    compAll += C[off + g];
+  }
+  if (compAll <= TINY) return 0;
+  let v = 0;
+  let winsBet = 0;
+  let compBet = 0;
+  for (let k = 0; k < plan.A0; k++) {
+    const bp = plan.bets[k];
+    if (!bp) continue;
+    const beta = ipT.bet[k];
+    let wk = 0;
+    let ck = 0;
+    for (let g = 0; g < Gi; g++) {
+      const x = beta[g];
+      if (x !== 0) {
+        wk += x * E[off + g];
+        ck += x * C[off + g];
+      }
+    }
+    if (ck <= TINY) continue;
+    v += (ck / compAll) * best[k];
+    winsBet += wk;
+    compBet += ck;
+  }
+  const compCheck = compAll - compBet;
+  if (compCheck > TINY) {
+    const eqCheck = Math.max(0, Math.min(1, (winsAll - winsBet) / compCheck));
+    v += (compCheck / compAll) * plan.P0 * eqCheck * plan.rCheckResp[rc];
+  }
+  return v;
+}
+
+export const newIpDetail = (): IpDetail => ({ eqAll: 0, resp: [], eqCall: [], eqCont: [], eqXr: [], eqXrJam: [], jamCall: [] });
+export const newBbDetail = (): BbDetail => ({ eqAll: 0, eqBet: [], realBet: [], ipResp: [], eqCont: [], eqJam: [] });
 
 
 /**
@@ -911,7 +1136,7 @@ export function freqsInto(evs: ArrayLike<number>, n: number, pot: number, out: F
 // ---------------------------------------------------------------------------------------------
 // Strategies for a whole side
 
-interface IpIter {
+export interface IpIter {
   sigma: Float64Array; // ni x A0
   cbetEv: Float64Array;
   tau: (Float64Array | null)[][]; // [bet][bb action] ni x Ax
@@ -919,7 +1144,7 @@ interface IpIter {
   tables: IpTables;
 }
 
-interface BbIter {
+export interface BbIter {
   rho: (Float64Array | null)[]; // [bet] nb x Ab
   rhoEv: (Float64Array | null)[];
   kappa: (Float64Array | null)[][]; // [bet][bb action] nb x 2 (fold, call)
@@ -927,7 +1152,11 @@ interface BbIter {
   tables: BbTables;
 }
 
-function ipIterate(plan: Plan, ip: SideData, bbT: BbTables, widen = 1): IpIter {
+/**
+ * The bettor's smoothed answers for every entry. `reach`: see evalIp. `checkValue` (per entry)
+ * replaces the EV of the root check where the check leads into another tree (the turn probe tree).
+ */
+export function ipIterate(plan: Plan, ip: SideData, bbT: BbTables, widen = 1, reach: Float64Array | null = null, checkValue: Float64Array | null = null): IpIter {
   const tree = plan.tree;
   const A0 = plan.A0;
   const sigma = new Float64Array(ip.n * A0);
@@ -936,10 +1165,12 @@ function ipIterate(plan: Plan, ip: SideData, bbT: BbTables, widen = 1): IpIter {
   const tauEv = plan.bets.map((b) => (b ? b.xr.map((x) => (x ? new Float64Array(ip.n * x.L) : null)) : []));
   const out = newIpOut(plan);
   const row: Row = { E: ip.E, C: ip.C, off: 0, rc: 0 };
+  const checkIdx = tree.ipActs.findIndex((a) => a.action.kind === 'check');
   for (let i = 0; i < ip.n; i++) {
     row.off = i * ip.Gopp;
     row.rc = ip.rc[i];
-    evalIp(plan, row, ip.Gopp, bbT, out);
+    evalIp(plan, row, ip.Gopp, bbT, out, undefined, reach);
+    if (checkValue && checkIdx >= 0) out.cbet[checkIdx] = checkValue[i];
     freqsInto(out.cbet, A0, tree.pot0, sigma, i * A0, widen);
     for (let a = 0; a < A0; a++) cbetEv[i * A0 + a] = out.cbet[a];
     for (let k = 0; k < A0; k++) {
@@ -958,7 +1189,7 @@ function ipIterate(plan: Plan, ip: SideData, bbT: BbTables, widen = 1): IpIter {
   return { sigma, tau, tauEv, cbetEv, tables: ipTablesFrom(plan, ip, sigma, tau) };
 }
 
-function ipTablesFrom(plan: Plan, ip: SideData, sigma: Float64Array, tau: (Float64Array | null)[][]): IpTables {
+export function ipTablesFrom(plan: Plan, ip: SideData, sigma: Float64Array, tau: (Float64Array | null)[][]): IpTables {
   const G = ip.G;
   const A0 = plan.A0;
   const bet = plan.tree.ipActs.map(() => new Float64Array(G));
@@ -988,7 +1219,7 @@ function ipTablesFrom(plan: Plan, ip: SideData, sigma: Float64Array, tau: (Float
   return { bet, xr };
 }
 
-function bbIterate(plan: Plan, bb: SideData, ipT: IpTables, widen = 1): BbIter {
+export function bbIterate(plan: Plan, bb: SideData, ipT: IpTables, widen = 1): BbIter {
   const A0 = plan.A0;
   const rho = plan.bets.map((b) => (b ? new Float64Array(bb.n * b.L) : null));
   const rhoEv = plan.bets.map((b) => (b ? new Float64Array(bb.n * b.L) : null));
@@ -1020,13 +1251,14 @@ function bbIterate(plan: Plan, bb: SideData, ipT: IpTables, widen = 1): BbIter {
   return { rho, rhoEv, kappa, kappaEv, tables: bbTablesFrom(plan, bb, rho, kappa) };
 }
 
-function bbTablesFrom(plan: Plan, bb: SideData, rho: (Float64Array | null)[], kappa: (Float64Array | null)[][]): BbTables {
+/** Responder tables per bucket; `reach` (per entry, null = 1) makes them joint with the share that reaches the root. */
+export function bbTablesFrom(plan: Plan, bb: SideData, rho: (Float64Array | null)[], kappa: (Float64Array | null)[][], reach?: Float64Array | null): BbTables {
   const G = bb.G;
   const act = plan.bets.map((b) => (b ? Array.from({ length: b.L }, () => new Float64Array(G)) : null));
   const callJam = plan.bets.map((b) => (b ? b.xr.map((x) => (x && x.X.jam ? new Float64Array(G) : null)) : []));
   for (let j = 0; j < bb.n; j++) {
     const g = bb.bucket[j];
-    const w = bb.w[j];
+    const w = reach ? bb.w[j] * reach[j] : bb.w[j];
     for (let k = 0; k < plan.A0; k++) {
       const bp = plan.bets[k];
       if (!bp) continue;
@@ -1052,23 +1284,23 @@ function averageInto(avg: Float64Array, x: Float64Array, wk: number, Wk: number)
   const f = wk / Wk;
   for (let g = 0; g < avg.length; g++) avg[g] += (x[g] - avg[g]) * f;
 }
-function avgIp(avg: IpTables, x: IpTables, wk: number, Wk: number): IpTables {
+export function avgIp(avg: IpTables, x: IpTables, wk: number, Wk: number): IpTables {
   avg.bet.forEach((f, i) => averageInto(f, x.bet[i], wk, Wk));
   avg.xr.forEach((r, i) => r.forEach((t, j) => t?.forEach((f, o) => averageInto(f, x.xr[i][j]![o], wk, Wk))));
   return avg;
 }
-function avgBb(avg: BbTables, x: BbTables, wk: number, Wk: number): BbTables {
+export function avgBb(avg: BbTables, x: BbTables, wk: number, Wk: number): BbTables {
   avg.act.forEach((r, i) => r?.forEach((f, a) => averageInto(f, x.act[i]![a], wk, Wk)));
   avg.callJam.forEach((r, i) => r.forEach((f, j) => f && averageInto(f, x.callJam[i][j]!, wk, Wk)));
   return avg;
 }
-const cloneIp = (x: IpTables): IpTables => ({ bet: x.bet.map((f) => f.slice()), xr: x.xr.map((r) => r.map((t) => (t ? t.map((f) => f.slice()) : null))) });
-const cloneBb = (x: BbTables): BbTables => ({ act: x.act.map((r) => (r ? r.map((f) => f.slice()) : null)), callJam: x.callJam.map((r) => r.map((f) => (f ? f.slice() : null))) });
+export const cloneIp = (x: IpTables): IpTables => ({ bet: x.bet.map((f) => f.slice()), xr: x.xr.map((r) => r.map((t) => (t ? t.map((f) => f.slice()) : null))) });
+export const cloneBb = (x: BbTables): BbTables => ({ act: x.act.map((r) => (r ? r.map((f) => f.slice()) : null)), callJam: x.callJam.map((r) => r.map((f) => (f ? f.slice() : null))) });
 
 // ---------------------------------------------------------------------------------------------
 // Prior (pass 0): theory targets
 
-function priorIp(plan: Plan, ip: SideData, facts: BoardFacts): IpTables {
+export function priorIp(plan: Plan, ip: SideData, facts: BoardFacts): IpTables {
   const tree = plan.tree;
   const A0 = tree.ipActs.length;
   const sigma = new Float64Array(ip.n * A0);
@@ -1113,7 +1345,7 @@ function priorIp(plan: Plan, ip: SideData, facts: BoardFacts): IpTables {
 // ---------------------------------------------------------------------------------------------
 // Aggregates
 
-function aggIp(tree: StreetTree, ip: SideData, sigma: Float64Array): number[] {
+export function aggIp(tree: StreetTree, ip: SideData, sigma: Float64Array): number[] {
   const A0 = tree.ipActs.length;
   const out = new Array(A0).fill(0);
   let tot = 0;
@@ -1124,7 +1356,7 @@ function aggIp(tree: StreetTree, ip: SideData, sigma: Float64Array): number[] {
   return out.map((x) => x / tot);
 }
 
-function aggRows(w: Float64Array, reach: Float64Array | null, f: Float64Array, L: number): number[] {
+export function aggRows(w: Float64Array, reach: Float64Array | null, f: Float64Array, L: number): number[] {
   const out = new Array(L).fill(0);
   let tot = 0;
   for (let i = 0; i < w.length; i++) {
@@ -1135,16 +1367,17 @@ function aggRows(w: Float64Array, reach: Float64Array | null, f: Float64Array, L
   return tot > 0 ? out.map((x) => x / tot) : out;
 }
 
-const maxDiff = (a: number[], b: number[]): number => a.reduce((m, x, i) => Math.max(m, Math.abs(x - b[i])), 0);
+export const maxDiff = (a: number[], b: number[]): number => a.reduce((m, x, i) => Math.max(m, Math.abs(x - b[i])), 0);
 
 // ---------------------------------------------------------------------------------------------
 // Solve
 
-let prepCache: { key: string; prep: PreparedBoard }[] = [];
-const PREP_KEEP = 2;
+let prepCache: { key: string; len: number; prep: PreparedBoard }[] = [];
+/** Prepared boards kept per board length: flops are about 2.5MB each, turns about 0.1MB. */
+const PREP_KEEP: Record<number, number> = { 3: 2, 4: 12 };
 
-/** Prepared board, kept for the last couple of boards (each is about 2.5MB). */
-export function preparedFor(board: Card[]): PreparedBoard {
+/** Prepared board, kept for the last few boards of each length (so turn boards never evict the flop's). */
+export function preparedFor(board: readonly Card[]): PreparedBoard {
   const key = board.join(',');
   const hit = prepCache.find((e) => e.key === key);
   if (hit) {
@@ -1152,7 +1385,10 @@ export function preparedFor(board: Card[]): PreparedBoard {
     return hit.prep;
   }
   const prep = prepareBoard(board);
-  prepCache = [{ key, prep }, ...prepCache].slice(0, PREP_KEEP);
+  const len = board.length;
+  const keep = PREP_KEEP[len] ?? 1;
+  let same = 0;
+  prepCache = [{ key, len, prep }, ...prepCache].filter((e) => e.len !== len || ++same <= keep);
   return prep;
 }
 
@@ -1160,18 +1396,21 @@ export function solutionKey(opener: string, board: readonly Card[], depth: numbe
   return `${depth}|${opener}|${board.join(',')}`;
 }
 
-/** Solve the flop for one matchup: all three nodes, every size. Deterministic. */
-export function solveFlop(opener: RfiSeat, board: Card[], depth = 30, p: PostflopParams = DEFAULT_PARAMS): FlopSolution {
-  if (board.length !== 3) throw new Error('solveFlop needs a 3-card flop');
-  const timings: Record<string, number> = {};
-  const t0 = now();
-  const tree = buildStreetTree(depth, opener, board);
-  const prep = preparedFor(board);
-  timings.prepare = now() - t0;
-  const { ip, bb } = buildSides(opener, board, prep, p, timings);
-  const facts = boardFacts(tree, ip, bb, prep, p);
-  const t1 = now();
-  const plan = makePlan(tree, p);
+/** Averaged models, final answers and oscillation flags of one tree's passes. */
+export interface PassResult {
+  ipAvg: IpTables;
+  bbAvg: BbTables;
+  ipFinal: IpIter;
+  bbFinal: BbIter;
+  flags: Flags;
+}
+
+/**
+ * Damped fictitious play on one tree (see the header): pass k, the responder answers the bettor's
+ * average strategy, then the bettor answers the responder's average. Pass 0 is the prior.
+ */
+export function runPasses(plan: Plan, ip: SideData, bb: SideData, facts: BoardFacts, p: PostflopParams): PassResult {
+  const tree = plan.tree;
   const K = Math.max(1, Math.round(p.passes));
   const power = p.averagingPower ?? 0;
   const widen = p.passSmoothing ?? 1;
@@ -1201,29 +1440,71 @@ export function solveFlop(opener: RfiSeat, board: Card[], depth = 30, p: Postflo
     }
     lastIp = ipIt;
   }
-  // Final BB answers to the raiser's average strategy.
+  // Final responder answers to the bettor's average strategy.
   const bbFinal = bbIterate(plan, bb, ipAvg);
-  // Final raiser answers to the BB's average (the last pass already is one unless the passes used wider smoothing).
+  // Final bettor answers to the responder's average (the last pass already is one unless the passes used wider smoothing).
   const ipFinal = widen === 1 ? lastIp! : ipIterate(plan, ip, bbAvg!);
-  timings.passes = now() - t1;
+  const flags = oscillationFlags(tree, ip, bb, ipAvg, widen === 1 ? bbFinal : lastBb, widen === 1 ? lastBb : prevBb, lastIp, prevIp, oscCbet);
+  return { ipAvg, bbAvg: bbAvg!, ipFinal, bbFinal, flags };
+}
 
-  // Oscillation per node: change of the aggregates between the last two answers (the final BB
-  // answer to the raiser's last average and the pass before it, when the passes are not widened).
-  const bbLast = widen === 1 ? bbFinal : lastBb;
-  const bbPrev = widen === 1 ? lastBb : prevBb;
+/**
+ * Oscillation per node: change of the aggregates between the last two answers (the final responder
+ * answer to the bettor's last average and the pass before it, when the passes are not widened).
+ */
+export function oscillationFlags(
+  tree: StreetTree,
+  ip: SideData,
+  bb: SideData,
+  ipAvg: IpTables,
+  bbLast: BbIter | null,
+  bbPrev: BbIter | null,
+  lastIp: IpIter | null,
+  prevIp: IpIter | null,
+  oscCbet: number,
+  bbReach?: Float64Array | null,
+): Flags {
   const oscBb = tree.bets.map((B, k) => {
     if (!B || !bbLast || !bbPrev) return 0;
     const L = B.bbActs.length;
-    return maxDiff(aggRows(bb.w, null, bbLast.rho[k]!, L), aggRows(bb.w, null, bbPrev.rho[k]!, L));
+    return maxDiff(aggRows(bb.w, bbReach ?? null, bbLast.rho[k]!, L), aggRows(bb.w, bbReach ?? null, bbPrev.rho[k]!, L));
   });
-  // Raise nodes: both answers weighted by the same reach (the raiser's average betting range), so
+  // Raise nodes: both answers weighted by the same reach (the bettor's average betting range), so
   // hands that switch between near-equal bet sizes do not count as oscillation.
   const oscXr = tree.bets.map((B, k) => {
     if (!B) return [];
     const reach = Float64Array.from(ip.bucket, (g) => ipAvg.bet[k][g]);
-    return B.xr.map((X, ai) => (X && prevIp ? maxDiff(aggRows(ip.w, reach, lastIp!.tau[k][ai]!, X.ipActs.length), aggRows(ip.w, reach, prevIp.tau[k][ai]!, X.ipActs.length)) : 0));
+    return B.xr.map((X, ai) => (X && prevIp && lastIp ? maxDiff(aggRows(ip.w, reach, lastIp.tau[k][ai]!, X.ipActs.length), aggRows(ip.w, reach, prevIp.tau[k][ai]!, X.ipActs.length)) : 0));
   });
+  return { oscCbet, oscBb, oscXr };
+}
 
+/** Node arrays of a tree from its final answers. */
+export function treeArrays(tree: StreetTree, ipFinal: IpIter, bbFinal: BbIter): Pick<TreeSolution, 'cbet' | 'bbVs' | 'ipVsXr' | 'bbVsJam'> {
+  return {
+    cbet: { acts: tree.ipActs, ev: ipFinal.cbetEv, freq: ipFinal.sigma },
+    bbVs: tree.bets.map((B, k) => (B ? { acts: B.bbActs, ev: bbFinal.rhoEv[k]!, freq: bbFinal.rho[k]! } : null)),
+    ipVsXr: tree.bets.map((B, k) => (B ? B.xr.map((X, ai) => (X ? { acts: X.ipActs, ev: ipFinal.tauEv[k][ai]!, freq: ipFinal.tau[k][ai]! } : null)) : [])),
+    bbVsJam: tree.bets.map((B, k) =>
+      B ? B.xr.map((X, ai) => (X && X.jam ? { acts: X.jam.bbActs, ev: bbFinal.kappaEv[k][ai]!, freq: bbFinal.kappa[k][ai]! } : null)) : [],
+    ),
+  };
+}
+
+/** Solve the flop for one matchup: all three nodes, every size. Deterministic. */
+export function solveFlop(opener: RfiSeat, board: Card[], depth = 30, p: PostflopParams = DEFAULT_PARAMS): FlopSolution {
+  if (board.length !== 3) throw new Error('solveFlop needs a 3-card flop');
+  const timings: Record<string, number> = {};
+  const t0 = now();
+  const tree = buildStreetTree(depth, opener, board);
+  const prep = preparedFor(board);
+  timings.prepare = now() - t0;
+  const { ip, bb } = buildSides(opener, openingRange(opener), bbCallingRange(opener), board, prep, p, timings);
+  const facts = boardFacts(tree, ip, bb, prep, p);
+  const t1 = now();
+  const plan = makePlan(tree, p, { ip, bb });
+  const r = runPasses(plan, ip, bb, facts, p);
+  timings.passes = now() - t1;
   const sol: FlopSolution = {
     key: solutionKey(opener, board, depth),
     opener,
@@ -1234,16 +1515,13 @@ export function solveFlop(opener: RfiSeat, board: Card[], depth = 30, p: Postflo
     facts,
     plan,
     strengthNow: prep.strengthNow.slice(),
-    bbModel: bbAvg!,
-    ipModel: ipAvg,
-    cbet: { acts: tree.ipActs, ev: ipFinal.cbetEv, freq: ipFinal.sigma },
-    bbVs: tree.bets.map((B, k) => (B ? { acts: B.bbActs, ev: bbFinal.rhoEv[k]!, freq: bbFinal.rho[k]! } : null)),
-    ipVsXr: tree.bets.map((B, k) => (B ? B.xr.map((X, ai) => (X ? { acts: X.ipActs, ev: ipFinal.tauEv[k][ai]!, freq: ipFinal.tau[k][ai]! } : null)) : [])),
-    bbVsJam: tree.bets.map((B, k) =>
-      B ? B.xr.map((X, ai) => (X && X.jam ? { acts: X.jam.bbActs, ev: bbFinal.kappaEv[k][ai]!, freq: bbFinal.kappa[k][ai]! } : null)) : [],
-    ),
-    flags: { oscCbet, oscBb, oscXr },
+    bbModel: r.bbAvg,
+    ipModel: r.ipAvg,
+    ...treeArrays(tree, r.ipFinal, r.bbFinal),
+    flags: r.flags,
     params: p,
+    respReach: null,
+    checkInto: null,
     timings,
   };
   timings.total = now() - t0;
@@ -1260,7 +1538,7 @@ export interface ExtraRow extends Row {
   hc: HandClass;
 }
 
-export function extraRow(sol: FlopSolution, side: 'ip' | 'bb', combo: number): ExtraRow {
+export function extraRow(sol: TreeSolution, side: 'ip' | 'bb', combo: number): ExtraRow {
   const me = sol[side];
   const opp = side === 'ip' ? sol.bb : sol.ip;
   const prep = preparedFor(sol.board);

@@ -1,5 +1,6 @@
+import type { Card } from '../core/cards';
 import type { LegalAction } from '../strategy/actions';
-import type { ActionId, GradeResult, Module, Seat, Spot, StrategyResult } from '../strategy/types';
+import type { ActionId, Grade, GradeResult, Module, NodeId, Seat, Spot, StrategyResult } from '../strategy/types';
 import type { TableView } from '../ui/components/Table';
 
 export type Mode = 'practice' | 'rated';
@@ -48,8 +49,8 @@ export interface PresentedSpot {
   /** Lines describing the action so far, e.g. ["Folds to BTN, opens 2.2", "BB calls", "Flop: BB checks"]. */
   historyText: string[];
   guided: GuidedQuestion[]; // empty in quick mode
-  /** Full-hand mode: id of the hand and which decision of it this is (1-based). */
-  fullHand?: { id: string; step: number };
+  /** Full-hand mode: id of the hand and which decision of it this is (1-based); `number` = hand number in the session. */
+  fullHand?: { id: string; step: number; number?: number };
   /** Position in the session queue, for the header. */
   index: number;
 }
@@ -73,6 +74,49 @@ export interface Feedback {
   guidedAnswers?: Record<string, string>;
   /** Full-hand mode: whether the hand continues on the hero's line or on the best line. */
   continuation?: 'yours' | 'best' | 'ended';
+  /** Full-hand mode: the action the hand went on with, and the end of the hand when it is over. */
+  hand?: HandFeedback;
+}
+
+/** Full-hand mode: what happened to the hand after a graded decision. */
+export interface HandFeedback {
+  id: string;
+  /** Hand number in the session (1-based). */
+  number: number;
+  /** The action applied to the hand: the hero's own ('yours') or, after a mistake, the best one. */
+  applied: { id: ActionId; label: string; by: 'yours' | 'best' };
+  /** Set when the hand is over after this decision (whoever ended it). */
+  end?: HandEnd;
+}
+
+export interface HandEnd {
+  reason: 'hero_fold' | 'villain_fold' | 'threebet' | 'preflop_allin' | 'allin' | 'xr_called' | 'turn_closed' | 'unsupported';
+  /** One sentence on why the hand stops here. */
+  message: string;
+  villain: Seat;
+  villainCards: [Card, Card];
+  /** Final table: the board so far and the villain's cards face up. */
+  table: TableView;
+  /** The whole line in plain English. */
+  lines: string[];
+  /** Decisions the trainer played for the hero (not graded). */
+  notes: string[];
+  /** The graded decisions of the hand, in order. */
+  decisions: HandDecisionRow[];
+  /** bb lost in this hand (sum of the decisions' EV loss). */
+  evLoss: number;
+}
+
+export interface HandDecisionRow {
+  step: number;
+  node: NodeId;
+  conceptName: string;
+  chosen: string; // label of the chosen action
+  best: string; // label of the best action
+  grade: Grade;
+  evLoss: number;
+  /** The line went on with the hero's action ('yours') or the best one ('best'). */
+  by: 'yours' | 'best';
 }
 
 export interface SessionSummary {
@@ -91,6 +135,8 @@ export interface SessionSummary {
   flagged: number;
   dueTomorrow: number;
   newIntroduced: number;
+  /** Full-hand mode: hands dealt in the session. */
+  hands?: number;
 }
 
 export interface SessionController {

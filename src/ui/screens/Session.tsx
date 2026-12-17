@@ -10,6 +10,7 @@ import { navigate } from '../router';
 import { extras } from '../session-adapter';
 import { type ActiveSession, sessionStore, toast, useStore } from '../store';
 import { FeedbackPanel } from './Feedback';
+import { continuationNote, HandEndPanel } from './HandEnd';
 import { SummaryView } from './Summary';
 
 /** What was on screen per session, so leaving the session screen and coming back resumes the same spot. */
@@ -254,7 +255,7 @@ function Running({ active }: { active: ActiveSession }) {
 
   return (
     <div class="session">
-      <SessionHeader active={active} index={presented?.index ?? 0} onEnd={() => void finish()} ending={ending} />
+      <SessionHeader active={active} index={presented?.index ?? 0} hand={presented?.fullHand} onEnd={() => void finish()} ending={ending} />
       {active.demo && <p class="demo-banner">Demo session: these spots and numbers are made up, and nothing is saved.</p>}
       {error && (
         <div class="page">
@@ -303,11 +304,11 @@ function Running({ active }: { active: ActiveSession }) {
               <span class="chip">{ctx!.matchup}</span>
               {showConcept ? <span class="concept">{feedback || ctx!.module === 'preflop' ? ctx!.conceptName : ctx!.conceptName.split(' · ').slice(0, -1).join(' · ')}</span> : <span class="concept dim">Concept hidden until you answer</span>}
               {presented.variant === 'relearn_exact' && <span class="chip close">Same spot again</span>}
-              {presented.fullHand && <span class="chip">Hand step {presented.fullHand.step}</span>}
             </div>
-            <Table view={presented.table} />
+            {/* At the end of a full hand: the final table with the villain's cards, and the whole line. */}
+            <Table view={feedback?.hand?.end?.table ?? presented.table} />
             <ol class="history">
-              {presented.historyText.map((l, i) => (
+              {(feedback?.hand?.end?.lines ?? presented.historyText).map((l, i) => (
                 <li key={i}>{l}</li>
               ))}
             </ol>
@@ -354,7 +355,7 @@ function Running({ active }: { active: ActiveSession }) {
                 {strategyState === 'failed' && !chosen && <p class="note wrong">The answer for this spot could not be computed. You can still answer or skip it.</p>}
                 {strategyState === 'failed' && !chosen && (
                   <button class="btn small ghost" onClick={() => void loadNext()}>
-                    Skip this spot
+                    {presented.fullHand ? 'Skip the rest of this hand' : 'Skip this spot'}
                   </button>
                 )}
               </section>
@@ -363,11 +364,8 @@ function Running({ active }: { active: ActiveSession }) {
             {feedback && (
               <>
                 <FeedbackPanel fb={feedback} showDetail={showDetail} setShowDetail={setShowDetail} showRanges={showRanges} setShowRanges={setShowRanges} />
-                {feedback.continuation && feedback.continuation !== 'ended' && (
-                  <p class="note">
-                    {feedback.continuation === 'yours' ? 'The hand continues on your line.' : 'The hand continues on the best line.'}
-                  </p>
-                )}
+                {continuationNote(feedback) && <p class={`hand-continue ${feedback.continuation}`}>{continuationNote(feedback)}</p>}
+                {feedback.hand?.end && <HandEndPanel end={feedback.hand.end} number={feedback.hand.number} />}
                 <div class="fb-actions">
                   <button class="btn small" onClick={() => setFlagOpen(true)}>
                     Flag / I disagree <span class="kbd">F</span>
@@ -377,7 +375,7 @@ function Running({ active }: { active: ActiveSession }) {
                   </button>
                   <span class="spacer" />
                   <button class="btn primary next-btn" onClick={() => void loadNext()} disabled={loading}>
-                    {loading ? <span class="spinner light" /> : 'Next'} <span class="kbd">Space</span>
+                    {loading ? <span class="spinner light" /> : nextLabel(feedback)} <span class="kbd">Space</span>
                   </button>
                 </div>
               </>
@@ -464,7 +462,25 @@ function EmptyQueue({
   );
 }
 
-function SessionHeader({ active, index, onEnd, ending }: { active: ActiveSession; index: number; onEnd: () => void; ending: boolean }) {
+/** Label of the button after feedback: full hands continue or deal the next hand. */
+function nextLabel(fb: Feedback): string {
+  if (!fb.continuation) return 'Next';
+  return fb.continuation === 'ended' ? 'Next hand' : 'Continue hand';
+}
+
+function SessionHeader({
+  active,
+  index,
+  hand,
+  onEnd,
+  ending,
+}: {
+  active: ActiveSession;
+  index: number;
+  hand?: PresentedSpot['fullHand'];
+  onEnd: () => void;
+  ending: boolean;
+}) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -480,7 +496,11 @@ function SessionHeader({ active, index, onEnd, ending }: { active: ActiveSession
         ‹ Train
       </button>
       <span class="sb-progress">
-        {index > 0 ? `Spot ${index}${o.maxSpots ? ` / ${o.maxSpots}` : ''}` : 'Session'}
+        {hand?.number
+          ? `Hand ${hand.number} · decision ${hand.step}`
+          : index > 0
+            ? `Spot ${index}${o.maxSpots ? ` / ${o.maxSpots}` : ''}`
+            : 'Session'}
       </span>
       <span class="sb-time" title={limitMs ? 'Time left' : 'Time in session'}>
         {limitMs ? `${fmtClock(limitMs - elapsed)} left` : fmtClock(elapsed)}

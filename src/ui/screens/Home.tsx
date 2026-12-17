@@ -12,6 +12,14 @@ import { type LengthKind, sessionStore, settingsStore, toast, updateSettings, us
 
 const POSTFLOP: Module[] = ['flop', 'turn', 'hand'];
 
+/** Full hand is a mode of its own: choosing it clears the other modules, and choosing another module clears it. */
+export function exclusiveHand(before: readonly string[], after: string[]): string[] {
+  const added = after.filter((m) => !before.includes(m));
+  if (added.includes('hand')) return ['hand'];
+  if (added.length && after.includes('hand')) return after.filter((m) => m !== 'hand');
+  return after;
+}
+
 export function Home() {
   const settings = useStore(settingsStore);
   const active = useStore(sessionStore);
@@ -183,7 +191,7 @@ export function Home() {
               <ChipSelect
                 label="Module"
                 selected={modules}
-                onChange={(v) => updateSettings({ modules: v })}
+                onChange={(v) => updateSettings({ modules: exclusiveHand(modules, v) })}
                 options={MODULES.map((m) => ({
                   id: m.id,
                   label: m.label,
@@ -192,6 +200,7 @@ export function Home() {
                 }))}
               />
             </div>
+            {effectiveModules.includes('hand') && <p class="note">Full hand plays whole hands from your seat: preflop, flop and turn, with every decision graded.</p>}
             <div>
               <h3>Position</h3>
               <ChipSelect label="Position" anyLabel="Any" selected={settings.positions} onChange={(v) => updateSettings({ positions: v })} options={TRAINED_SEATS.map((s) => ({ id: s, label: s }))} />

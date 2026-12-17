@@ -192,7 +192,8 @@ describe('practice session (preflop, real charts)', () => {
   });
 
   it('modules that cannot be dealt yet give an empty session, not everything', async () => {
-    const s = createSession(practice({ modules: ['hand'] }), harness().deps);
+    // Full hands need the turn: without it (here forced off) the session has nothing to deal.
+    const s = createSession(practice({ modules: ['hand'] }), { ...harness().deps, modelStreets: ['preflop', 'flop'] });
     expect(await s.next()).toBeNull();
     expect(s.moreNewAvailable()).toBe(0);
     const r = createSession({ mode: 'rated', style: 'quick', modules: ['turn'], newPerDay: 10 }, harness().deps);

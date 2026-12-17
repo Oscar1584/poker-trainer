@@ -406,3 +406,19 @@ td.spots { min-width: 6rem; }
 .tabs { scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .seat.hero { top: 96% !important; }
+
+/* Full-hand mode */
+.hand-continue { margin: 0.6rem 0 0; padding: 0.5rem 0.7rem; border-radius: 10px; background: var(--bg-3); font-size: 0.9rem; color: var(--text-2); }
+.hand-continue.best { color: var(--text); border-left: 3px solid var(--warn); }
+.hand-end { margin-top: 0.75rem; }
+.hand-end h2 { margin: 0; }
+.hand-end h3 { margin: 0.8rem 0 0.3rem; font-size: 0.95rem; }
+.hand-notes { list-style: none; padding: 0; margin: 0.4rem 0 0; }
+.hand-decisions { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem; }
+.hand-decisions li { display: grid; grid-template-columns: 1fr auto auto; gap: 0.1rem 0.6rem; align-items: baseline; padding: 0.4rem 0.55rem; background: var(--bg-3); border-radius: 8px; font-size: 0.86rem; }
+.hand-decisions .hd-concept { grid-column: 1 / -1; color: var(--text-2); font-size: 0.78rem; }
+.hand-decisions .hd-choice { min-width: 0; }
+.hand-decisions .hd-loss { font-variant-numeric: tabular-nums; text-align: right; min-width: 4.2em; }
+.hand-decisions .hd-line { grid-column: 1 / -1; }
+.seat .backs.shown { font-size: 0.5em; }
+.seat .backs.shown .pcard { width: 2.6em; height: 3.6em; }

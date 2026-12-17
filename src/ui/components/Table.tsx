@@ -1,6 +1,6 @@
 import type { Card } from '../../core/cards';
 import type { Seat } from '../../strategy/types';
-import { Cards } from './PlayingCard';
+import { Cards, PlayingCard } from './PlayingCard';
 
 export interface SeatView {
   seat: Seat;
@@ -63,6 +63,13 @@ export function Table({ view, compact }: { view: TableView; compact?: boolean })
               <span class="backs" aria-hidden="true">
                 <span class="pcard back" />
                 <span class="pcard back" />
+              </span>
+            )}
+            {!s.isHero && Array.isArray(s.cards) && (
+              <span class="backs shown" aria-label={`${s.seat} shows`}>
+                {(s.cards as readonly Card[]).map((c) => (
+                  <PlayingCard key={c} card={c} />
+                ))}
               </span>
             )}
             <div class="name">

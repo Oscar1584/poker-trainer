@@ -287,8 +287,14 @@ export async function generatePostflopSpot(
     let turn: Card | null = null;
     if (p.module === 'flop') flop = randomFlop(rng, p.boardType as BoardTypeId);
     else {
+      // Re-draw flops that can't take a turn of this tag (e.g. a two-tone flop for "flush draw
+      // appears"): that costs no solve, so it doesn't use up a board try.
       flop = randomFlop(rng);
       turn = pickTurn(flop, p.turnTag!, rng);
+      for (let redraw = 0; turn === null && redraw < 50; redraw++) {
+        flop = randomFlop(rng);
+        turn = pickTurn(flop, p.turnTag!, rng);
+      }
       if (turn === null) continue;
     }
     const line = await buildLine(model, depth, p.opener, p.node, flop, turn, rng);

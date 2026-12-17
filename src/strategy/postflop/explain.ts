@@ -4,7 +4,7 @@ import { confidenceForChoice } from '../grade';
 import type { ActionEval, ActionId, GradeResult, Spot, StrategyResult } from '../types';
 
 /*
- * Explanations for graded flop decisions. Everything is rendered from the StrategyResult that
+ * Explanations for graded flop and turn decisions. Everything is rendered from the StrategyResult that
  * produced the grade (reasons, facts, EVs), so the text can never disagree with the grade.
  * Light module: templates only, no model code (it runs on the main thread).
  */
@@ -28,7 +28,7 @@ const sizeWord = (label: string): string => label.match(/(\d+)%/)?.[1].concat('%
 const isBet = (id: ActionId): boolean => id.startsWith('bet:');
 const isAggr = (id: ActionId): boolean => id.startsWith('bet:') || id.startsWith('raise:') || id === 'allin';
 
-/** Explanation for a graded flop decision. */
+/** Explanation for a graded flop or turn decision. */
 export function explainPostflop(result: StrategyResult, grade: GradeResult, spot: Spot): Explanation {
   const byId = new Map(result.actions.map((a) => [a.id, a]));
   const best = byId.get(grade.bestId)!;
@@ -52,7 +52,13 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
   const short = advantage ? [advantage, ...shortParts] : shortParts;
 
   const yourChoice = yourChoiceText(result, grade, spot, best, chosen);
-  const caveats = [T.caveats.model, T.caveats[`conf_${confidenceForChoice(result, grade, spot.pot)}`], T.caveats.unverified, T.caveats.buckets].filter(Boolean);
+  const caveats = [
+    T.caveats.model,
+    T.caveats[`conf_${confidenceForChoice(result, grade, spot.pot)}`],
+    spot.board.length === 4 ? T.caveats.river : '',
+    T.caveats.unverified,
+    T.caveats.buckets,
+  ].filter(Boolean);
   return { headline, short: short.slice(0, 4), detail: [...short.slice(4), ...detail], yourChoice, caveats };
 }
 
@@ -93,9 +99,15 @@ function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, 
     key = f.handPlan === 'bluff' ? 'check_should_bluff' : 'check_should_bet';
     vars.fold = pct(vr[b]?.fold ?? 0);
   } else if (isAggr(c) && b === 'check') {
-    key = 'bet_should_check';
     vars.fold = pct(vr[c]?.fold ?? 0);
-    vars.eqC = pct(eqVsCall[c] ?? (f.heroEquity as number) ?? 0);
+    const eqVsCont = f.eqVsCont as Record<string, number> | undefined;
+    if (eqVsCont && eqVsCont[c] !== undefined) {
+      key = 'bet_should_check_cont';
+      vars.eqC = pct(eqVsCont[c]);
+    } else {
+      key = 'bet_should_check';
+      vars.eqC = pct(eqVsCall[c] ?? (f.heroEquity as number) ?? 0);
+    }
   } else if (isBet(c) && isBet(b)) {
     key = 'wrong_size';
     vars.foldChosen = pct(vr[c]?.fold ?? 0);

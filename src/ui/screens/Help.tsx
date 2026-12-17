@@ -3,6 +3,7 @@ import { CONFIDENCE } from '../names';
 
 const SECTIONS = [
   { id: 'how', title: 'How the trainer works' },
+  { id: 'turn', title: 'Turn and Full hand' },
   { id: 'grades', title: 'Grades and confidence' },
   { id: 'ev', title: 'How EV is estimated' },
   { id: 'install', title: 'Install the app' },
@@ -51,6 +52,34 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
           </li>
           <li>
             Your history is stored on this device as a log of decisions. Your rating, EV-loss charts, leaks and review schedule are all worked out from it.
+          </li>
+        </ul>
+      </section>
+
+      <section class="panel" id="help-turn">
+        <h2>Turn and Full hand</h2>
+        <ul class="bullets">
+          <li>
+            <b>Turn</b> spots follow a flop line: the raiser's second barrel after a called c-bet and the big blind facing it, a delayed c-bet after the flop
+            was checked through, the big blind's probe bet, and the raiser facing that probe. Turn concepts are named by what the turn card changes (a blank,
+            an overcard, a paired board, a flush or straight that completes, a new flush draw) and come after the flop concepts they build on. Bets are 60% or
+            85% of the pot, plus all-in once the stack-to-pot ratio is below 3.2.
+          </li>
+          <li>
+            <b>Full hand</b> plays one hand from your seat, from preflop to the turn (the river isn't trained). Choose positions in the filters: UTG, HJ or the
+            button as the opener, or the big blind against them. Every decision is graded and scheduled like a normal spot.
+          </li>
+          <li>
+            <b>Best or acceptable</b>: the hand goes on with your action. <b>Mistake</b>: the feedback explains it and the hand goes on with the best action
+            instead, so you always see the line a good player would reach.
+          </li>
+          <li>
+            Some lines aren't trained yet: a 3-bet pot ends after preflop, and a called flop check-raise ends after the flop. Decisions that aren't trained
+            spots (for example calling an all-in over your own check-raise) are played by the trainer, shown in the history and not graded.
+          </li>
+          <li>
+            At the end you see the opponent's cards, the whole line and the EV lost in that hand. The board isn't run out after an all-in: judge the
+            decisions, not the cards that come. A hand in progress always finishes, even when the session time is up.
           </li>
         </ul>
       </section>
@@ -152,7 +181,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
               <td>
                 <span class="kbd">Space</span> / <span class="kbd">Enter</span>
               </td>
-              <td>Next spot / next question; Enter on the Train screen starts a session</td>
+              <td>Next spot / next question (in a full hand: continue the hand, or the next hand); Enter on the Train screen starts a session</td>
             </tr>
             <tr>
               <td>

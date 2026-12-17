@@ -80,7 +80,8 @@ export function legalActions(spot: Spot): LegalAction[] {
   if (canReraise && !raiseCommits && raiseTo < heroIn + effBehind) {
     out.push({ id: 'raise:3x', action: { kind: 'raise', size: '3x', to: raiseTo }, label: `Raise to ${fmt(raiseTo)}bb`, style: 'aggr' });
   }
-  if (effBehind > toCall) out.push(allin());
+  // Rounded like toCall: facing a shorter all-in, a float tail must not offer "All-in" next to "Call".
+  if (round2(effBehind) > toCall) out.push(allin());
   return out;
 }
 

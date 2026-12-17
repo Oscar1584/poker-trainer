@@ -444,15 +444,20 @@ describe('performance', () => {
     const log = randomLog(rng, 50_000, 500);
     const shuffled = shuffle(mulberry32(1), log.slice());
     deriveState(shuffled.slice(0, 2000)); // warm-up
-    // Best of 3 so a busy machine (other test files running in parallel) does not fail the budget.
+    // Best of 3, timed in CPU time of this process: other test files running in parallel (the
+    // real-model tests use every core) stretch wall-clock time but not the work done here.
     let ms = Infinity;
+    let wall = Infinity;
     let s = deriveState([]);
     for (let k = 0; k < 3 && ms >= 1500; k++) {
       const t0 = performance.now();
+      const c0 = process.cpuUsage();
       s = deriveState(shuffled);
-      ms = Math.min(ms, performance.now() - t0);
+      const c = process.cpuUsage(c0);
+      wall = Math.min(wall, performance.now() - t0);
+      ms = Math.min(ms, (c.user + c.system) / 1000);
     }
-    console.log(`deriveState: 50,000 decisions, 500 concepts in ${ms.toFixed(0)} ms`);
+    console.log(`deriveState: 50,000 decisions, 500 concepts in ${ms.toFixed(0)} ms CPU (${wall.toFixed(0)} ms wall)`);
     expect(s.decisions.length).toBe(50_000);
     expect(ms).toBeLessThan(1500 * SLOW);
   });

@@ -1,13 +1,20 @@
 import type { NodeContext, NodeContextRequest } from './postflop/context';
-import type { Spot, StrategyResult } from './types';
+import type { ActionEval, ActionId, Spot, StrategyResult } from './types';
+
+/** The acting player's options at a spot without facts or explanations (see postflopActions). */
+export interface SpotActions {
+  actions: ActionEval[];
+  bestId: ActionId;
+}
 
 /** Messages between the strategy client and its worker (postflop model). */
 export type StrategyRequest =
   | { id: number; fn: 'strategy'; spot: Spot }
+  | { id: number; fn: 'actions'; spot: Spot }
   | { id: number; fn: 'nodeContext'; req: NodeContextRequest };
 
 export type StrategyResponse =
-  | { id: number; ok: true; result: StrategyResult | NodeContext }
+  | { id: number; ok: true; result: StrategyResult | NodeContext | SpotActions }
   | { id: number; ok: false; error: string };
 
 /**
@@ -18,7 +25,7 @@ export type StrategyResponse =
  */
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
-type Pending = { resolve: (v: StrategyResult | NodeContext) => void; reject: (e: Error) => void };
+type Pending = { resolve: (v: StrategyResult | NodeContext | SpotActions) => void; reject: (e: Error) => void };
 
 let worker: Worker | null = null;
 let nextId = 1;
@@ -51,7 +58,7 @@ function getWorker(): Worker | null {
   return worker;
 }
 
-function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyResult | NodeContext> {
+function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyResult | NodeContext | SpotActions> {
   const w = getWorker()!;
   const id = nextId++;
   return new Promise((resolve, reject) => {
@@ -60,10 +67,25 @@ function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyRes
   });
 }
 
-/** Postflop answer for a spot (model v1). */
+/**
+ * Postflop answer for a flop or turn spot (model v1), from the acting player's point of view: the
+ * spot's hero can be either player, at any modelled node (also the untrained follow-ups such as the
+ * BB facing an all-in over its check-raise). result.actions[].freq is the model's frequency for
+ * the hero's exact combo.
+ */
 export async function postflopStrategy(spot: Spot): Promise<StrategyResult> {
   if (!getWorker()) return (await import('./postflop/engine')).postflopStrategyLocal(spot);
   return (await call({ fn: 'strategy', spot })) as StrategyResult;
+}
+
+/**
+ * Only the acting player's options for a spot (EVs and EV-derived frequencies for its exact combo,
+ * best first): the same numbers as postflopStrategy(spot).actions, without facts, reasons or range
+ * grids. Cheaper; meant for sampling the villain's action in a full hand.
+ */
+export async function postflopActions(spot: Spot): Promise<SpotActions> {
+  if (!getWorker()) return (await import('./postflop/engine')).postflopActionsLocal(spot);
+  return (await call({ fn: 'actions', spot })) as SpotActions;
 }
 
 /** Ranges and frequencies reaching a postflop node (for the spot generator). */

@@ -10,6 +10,10 @@ export interface UncertainRule {
   facing?: string;
   /** Only for these hero hand groups. */
   groups?: string[];
+  /** Turn spots only: the flop line ('x' or the raiser's flop bet id, called). */
+  flopLine?: string;
+  /** Turn spots only: the turn concept tag (see turnConceptTag). */
+  turnTag?: string;
   why: string;
 }
 
@@ -28,11 +32,21 @@ export interface PostflopParams {
     ip: Record<HandGroup, number>;
     oop: Record<HandGroup, number>;
     ipCheckBack: number;
+    /** R = 1 in a pot where a player is all-in (no later betting), for every hand group (default off). */
+    allInFull?: boolean;
+    /** Scales R for the BB's hands when the raiser checks behind (the BB's value of checking the turn after a flop check-check; default 1). */
+    oopCheckBack?: number;
     calledBetIp: number;
     calledBetOop: number;
     raisedPot: number;
     backdoorBonus: number;
     weakDrawBonus: number;
+    /**
+     * Pots whose realisation is split relatively (zero-sum) instead of each side's equity x R on
+     * its own: called = a called bet, raised = a called check-raise. With the split, one player's
+     * realisation discount goes to the other player instead of leaving the pot (default off).
+     */
+    relative?: { called?: boolean; raised?: boolean };
   };
   groups: {
     drawMinOuts: number;
@@ -41,6 +55,13 @@ export interface PostflopParams {
     mediumPct: number;
     mediumMinEq: number;
     weakMinEq: number;
+    /**
+     * Optional absolute floors: a made hand (a pair or better) with at least this equity against the
+     * other range is value / medium whatever its percentile in its own range. Used on the turn, where
+     * ranges are narrow and many near-equal hands would otherwise be split across groups.
+     */
+    valueAbsEq?: number;
+    mediumAbsEq?: number;
   };
   nutFraction: number;
   prior: {
@@ -57,6 +78,12 @@ export interface PostflopParams {
     smallPerRangeEquityPoint: number;
     staticSmall: number;
   };
+  /**
+   * Overrides for turn solves, merged over the values above, so turn tuning never moves the flop.
+   * Also turn-only settings: `minLineShare` (below this share of a side's flop range taking the flop
+   * line, the entering range falls back to the averaged flop model; see turn.ts).
+   */
+  turn?: DeepPartial<Omit<PostflopParams, 'turn' | 'version'>> & { minLineShare?: number };
   confidence: {
     oscillation: number;
     baselineDeviation: number;
@@ -67,6 +94,18 @@ export interface PostflopParams {
 }
 
 export const DEFAULT_PARAMS: PostflopParams = paramsJson as unknown as PostflopParams;
+
+const turnCache = new WeakMap<PostflopParams, PostflopParams>();
+
+/** Parameters for turn solves: the `turn` overrides merged over the rest. */
+export function turnParams(p: PostflopParams): PostflopParams {
+  let t = turnCache.get(p);
+  if (!t) {
+    t = (p.turn ? merge(p, p.turn) : p) as PostflopParams;
+    turnCache.set(p, t);
+  }
+  return t;
+}
 
 /** Deep merge of a partial override into the defaults (used by tuning scripts and tests). */
 export function withParams(over: DeepPartial<PostflopParams>): PostflopParams {

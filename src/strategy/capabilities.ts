@@ -5,6 +5,6 @@ import type { Street } from './types';
  * modules (Turn, Full hand) are offered, so a street is switched on in one place once its model
  * nodes exist and pass their tests.
  */
-export const MODEL_STREETS: readonly Street[] = ['preflop', 'flop'];
+export const MODEL_STREETS: readonly Street[] = ['preflop', 'flop', 'turn'];
 
 export const modelSupports = (street: Street): boolean => MODEL_STREETS.includes(street);

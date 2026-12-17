@@ -64,7 +64,13 @@ export function SummaryView({ summary: s, demo, onHome }: { summary: SessionSumm
             <div class="k">Rating{ratingDelta === null ? ' (rated spots only)' : ''}</div>
           </div>
         </div>
-        {duration !== null && <p class="note">Time: {fmtClock(duration)}</p>}
+        {(duration !== null || s.hands !== undefined) && (
+          <p class="note">
+            {s.hands !== undefined ? `Full hands: ${s.hands}` : ''}
+            {s.hands !== undefined && duration !== null ? ' · ' : ''}
+            {duration !== null ? `Time: ${fmtClock(duration)}` : ''}
+          </p>
+        )}
       </section>
 
       <section class="panel">

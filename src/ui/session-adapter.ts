@@ -28,6 +28,8 @@ const useEngine = (): boolean => hasSessionEngine() && !forceMockSession();
 
 /** Modules that can be dealt right now (the others are shown as "coming soon"). */
 export async function availableModules(): Promise<Module[]> {
+  // Dev demo: full hands run on the real engine with the stand-in model (see createSessionController).
+  if (import.meta.env.DEV && forceMockSession()) return ['preflop', 'flop', 'hand'];
   if (!useEngine()) return ['preflop', 'flop'];
   try {
     const cur = await import('../spots/curriculum');
@@ -123,10 +125,20 @@ export async function buildSessionDeps(overrides: Partial<SessionDeps> = {}): Pr
     utcOffsetMinutes: localUtcOffset,
   };
   if (explain) deps.explainPostflop = explain;
+  if (model) {
+    // Full hands: villain answers and trainer-played follow-ups need only the actions.
+    const client = await import('../strategy/client');
+    deps.actions = client.postflopActions;
+    deps.untrainedStrategy = client.postflopActions;
+  }
   return { ...deps, ...overrides };
 }
 
 export async function createSessionController(options: SessionOptions): Promise<CreatedSession> {
+  if (import.meta.env.DEV && forceMockSession() && options.modules.includes('hand')) {
+    const { createStandInHandSession } = await import('./mock/standInSession');
+    return { controller: createStandInHandSession(options, sessionSeed()), demo: true };
+  }
   if (useEngine()) {
     const mod = await loadSessionModule();
     if (mod && typeof mod.createSession === 'function') {

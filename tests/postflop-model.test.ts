@@ -12,7 +12,7 @@ import { explainPostflop } from '../src/strategy/postflop/explain';
 import { getSolution, heroReach, nodeAggregate, postflopStrategyLocal } from '../src/strategy/postflop/engine';
 import { postflopModel } from '../src/strategy/postflop/index';
 import { bucketSweep, compactOrder, liveSet } from '../src/strategy/postflop/msweep';
-import { extraRow, freqsInto, GROUPS, solveFlop } from '../src/strategy/postflop/solve';
+import { extraRow, freqsInto, GROUPS, relativeShare, solveFlop } from '../src/strategy/postflop/solve';
 import { generateSpot } from '../src/spots/generate';
 import { flopSpot } from './postflop-helpers';
 
@@ -94,6 +94,27 @@ describe('frequency rule', () => {
       const ref = freqsFromEvs(evs, pot);
       for (let a = 0; a < n; a++) expect(out[2 + a]).toBe(ref[a]);
     }
+  });
+});
+
+describe('relative realisation (called pots)', () => {
+  // One opponent bucket: E = wins, C = compatible weight.
+  const one = (e: number, rh: number, ro: number) => relativeShare(Float64Array.of(e), Float64Array.of(1), 0, 1, null, rh, Float64Array.of(ro));
+  it('splits the pot zero-sum: both shares add up to 1', () => {
+    for (const [e, rh, ro] of [[0.3, 0.68, 1.05], [0.5, 0.6, 0.7], [0.85, 1.02, 0.95], [0.1, 0.85, 1.05]])
+      expect(one(e, rh, ro) + one(1 - e, ro, rh)).toBeCloseTo(1, 12);
+  });
+  it('equals the plain equity when both realise alike, and moves towards the better realiser', () => {
+    expect(one(0.37, 0.8, 0.8)).toBeCloseTo(0.37, 12);
+    expect(one(0.37, 0.6, 1.0)).toBeLessThan(0.37);
+    expect(one(0.37, 1.0, 0.6)).toBeGreaterThan(0.37);
+  });
+  it('weights opponent buckets by the given frequencies and is NaN with no weight left', () => {
+    const E = Float64Array.of(0.2, 0.6);
+    const C = Float64Array.of(1, 1);
+    const ro = Float64Array.of(1, 0.7);
+    expect(relativeShare(E, C, 0, 2, Float64Array.of(1, 0), 0.8, ro)).toBeCloseTo(one(0.2, 0.8, 1), 12);
+    expect(relativeShare(E, C, 0, 2, Float64Array.of(0, 0), 0.8, ro)).toBeNaN();
   });
 });
 

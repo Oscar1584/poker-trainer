@@ -142,16 +142,18 @@ describe('curriculum', () => {
   });
 
   it('later modules can register without reordering what is there', () => {
-    const before = [...fullCurriculum()];
+    const original = [...fullCurriculum()];
     const turn = getModule('turn')!;
-    expect(turn.available).toBe(false);
+    // Start from the turn switched off (it is on once the model answers the turn).
+    registerModule({ ...turn, available: false });
+    const before = [...fullCurriculum()];
     expect(before.some((k) => k.startsWith('turn_'))).toBe(false);
     registerModule({ ...turn, available: true, entries: () => [{ key: turnConceptKey('turn_barrel', 'BTN', 'blank', 'value'), stage: 100, order: 0 }] });
     const after = fullCurriculum();
     expect(after.slice(0, before.length)).toEqual(before);
     expect(after[after.length - 1]).toBe('turn_barrel|BTNvBB|blank|value');
     registerModule(turn); // restore
-    expect(fullCurriculum()).toEqual(before);
+    expect(fullCurriculum()).toEqual(original);
   });
 });
 

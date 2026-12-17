@@ -102,11 +102,14 @@ export const TURN_CONCEPT_TAG_NAMES: Record<TurnConceptTag, string> = {
 };
 
 /**
- * Turn tag for a concept key: flush_completes > straight_completes > board_pair > overcard (an ace
- * counts as an overcard) > flush_draw_appears > blank.
+ * Turn tag for a concept key: flush_completes (or four to a flush) > straight_completes (or four to
+ * a straight) > board_pair > overcard (an ace counts as an overcard) > flush_draw_appears > blank.
  */
 export function turnConceptTag(flop: readonly Card[], turn: Card): TurnConceptTag {
   const tags = classifyTurn(flop, turn).tags as string[];
+  // Four to a flush or a straight plays like the draw completing (one card makes it).
+  if (tags.includes('four_flush')) tags.push('flush_completes');
+  if (tags.includes('four_straight')) tags.push('straight_completes');
   for (const t of TURN_CONCEPT_TAGS) {
     if (t === 'blank') break;
     if (tags.includes(t)) return t;

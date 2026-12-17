@@ -4,24 +4,47 @@ import { configFor, replay, srpPreflopHistory } from '../game';
 import type { HistoryItem, NodeId, Seat, Spot, Street } from '../types';
 
 /*
- * The betting tree of one street where the BB checks to the raiser (flop after the preflop call;
- * later also the turn after a flop bet-call or check-check). Every option list comes from
- * legalActions() on a probe spot, so the model, the UI and the grader use the same menus and
- * amounts. Pots and contributions come from replaying the history.
+ * The betting tree of one street. Every option list comes from legalActions() on a probe spot, so
+ * the model, the UI and the grader use the same menus and amounts. Pots and contributions come
+ * from replaying the history.
  *
- *   raiser: check | bet sizes | all-in (when offered)
- *     BB vs a bet: fold | call | raise 3x (when offered) | all-in
- *       raiser vs a raise: fold | call | all-in (when offered)
- *         BB vs that all-in: fold | call (not a trained node; modelled by EV)
- *       raiser vs a BB all-in: fold | call
- *     BB vs a raiser all-in: fold | call
+ * The tree is written from the bettor's side: the player who acts first in it (after the BB's
+ * check when the raiser bets first). In the flop tree and the turn barrel / delayed c-bet trees the
+ * bettor is the raiser; in the turn probe tree (flop checked through, BB first to act) the bettor
+ * is the BB and the responder is the raiser. Fields named `ip*` belong to the bettor and `bb*` to
+ * the responder; `first` / `resp` give the seats.
+ *
+ *   bettor: check | bet sizes | all-in (when offered)
+ *     responder vs a bet: fold | call | raise 3x (when offered) | all-in
+ *       bettor vs a raise: fold | call | all-in (when offered)
+ *         responder vs that all-in: fold | call
+ *       bettor vs a responder all-in: fold | call
+ *     responder vs a bettor all-in: fold | call
  */
+
+/** Node ids of the four decision levels of a tree (root, responder, bettor vs raise, responder vs all-in). */
+export interface TreeNodes {
+  root: NodeId;
+  resp: NodeId;
+  xr: NodeId;
+  jam: NodeId;
+}
+
+/** Which tree of a street: the flop, the turn after a flop bet-call (barrel), or the turn after a flop check-check (delay = BB checks, probe = BB bets first). */
+export type TreeKind = 'flop' | 'barrel' | 'delay' | 'probe';
+
+export const TREE_NODES: Record<TreeKind, TreeNodes> = {
+  flop: { root: 'flop_cbet', resp: 'flop_bb_vs_cbet', xr: 'flop_ip_vs_xr', jam: 'flop_bb_vs_cbet' },
+  barrel: { root: 'turn_barrel', resp: 'turn_bb_vs_barrel', xr: 'turn_ip_vs_xr', jam: 'turn_bb_vs_barrel' },
+  delay: { root: 'turn_delay', resp: 'turn_bb_vs_barrel', xr: 'turn_ip_vs_xr', jam: 'turn_bb_vs_barrel' },
+  probe: { root: 'turn_bb_probe', resp: 'turn_ip_vs_probe', xr: 'turn_bb_probe', jam: 'turn_ip_vs_probe' },
+};
 
 /** Chip state after a sequence, from the street's point of view. */
 export interface Chips {
   pot: number;
-  ip: number; // raiser's chips put in on this street
-  bb: number; // BB's chips put in on this street
+  ip: number; // bettor's chips put in on this street (the raiser, except in the turn probe tree)
+  bb: number; // responder's chips put in on this street
   behind: number; // smaller remaining stack
 }
 
@@ -72,6 +95,11 @@ export interface BetNode {
 
 export interface StreetTree {
   street: Street;
+  kind: TreeKind;
+  nodes: TreeNodes;
+  /** Bettor (acts first in the tree) and responder seats. */
+  first: Seat;
+  resp: Seat;
   depth: number;
   opener: Seat;
   board: Card[];
@@ -79,11 +107,11 @@ export interface StreetTree {
   pot0: number;
   /** Effective stack behind at the start of the street. */
   behind0: number;
-  /** Raiser's options after the BB checks. */
+  /** Bettor's options at the root. */
   ipActs: LegalAction[];
-  /** Per raiser action: the BB node (null for check). */
+  /** Per bettor action: the responder node (null for check). */
   bets: (BetNode | null)[];
-  /** History up to the raiser's decision (preflop + earlier streets + BB check). */
+  /** History up to the bettor's decision (preflop + earlier streets + the BB's check when the raiser bets first). */
   history: HistoryItem[];
 }
 
@@ -94,51 +122,53 @@ function probe(depth: number, node: NodeId, opener: Seat, hero: Seat, board: Car
 }
 
 /**
- * Tree for the flop after open + BB call + BB check. `prefix` lets later streets pass the earlier
- * postflop history (everything before the BB's check on this street).
+ * Tree of one street. `prefix` is the postflop history before this street (the flop line for a
+ * turn tree). The flop and turn barrel / delay trees start after the BB's check (bettor = raiser);
+ * the probe tree starts with the BB to act (bettor = BB).
  */
-export function buildStreetTree(depth: number, opener: Seat, board: Card[], prefix: HistoryItem[] = []): StreetTree {
+export function buildStreetTree(depth: number, opener: Seat, board: Card[], prefix: HistoryItem[] = [], kind?: TreeKind): StreetTree {
   const cfg = configFor(depth);
   const street: Street = board.length === 3 ? 'flop' : 'turn';
-  const nodes: Record<string, NodeId> = street === 'flop'
-    ? { ip: 'flop_cbet', bb: 'flop_bb_vs_cbet', xr: 'flop_ip_vs_xr' }
-    : { ip: 'turn_barrel', bb: 'turn_bb_vs_barrel', xr: 'turn_bb_vs_barrel' };
+  const k: TreeKind = kind ?? (street === 'flop' ? 'flop' : 'barrel');
+  const nodes = TREE_NODES[k];
+  const first: Seat = k === 'probe' ? 'BB' : opener;
+  const resp: Seat = k === 'probe' ? opener : 'BB';
   const base = [...srpPreflopHistory(cfg, opener), ...prefix];
-  const hist0: HistoryItem[] = [...base, { street, seat: 'BB', action: { kind: 'check' } }];
+  const hist0: HistoryItem[] = k === 'probe' ? base : [...base, { street, seat: 'BB', action: { kind: 'check' } }];
   const chips = (h: HistoryItem[]): Chips => {
     const st = replay(cfg, h);
     const same = st.street === street;
     return {
       pot: st.pot,
-      ip: same ? (st.streetBets[opener] ?? 0) : 0,
-      bb: same ? (st.streetBets.BB ?? 0) : 0,
+      ip: same ? (st.streetBets[first] ?? 0) : 0,
+      bb: same ? (st.streetBets[resp] ?? 0) : 0,
       behind: Math.min(st.stacks[opener], st.stacks.BB),
     };
   };
   const c0 = chips(hist0);
-  const ipActs = legalActions(probe(depth, nodes.ip, opener, opener, board, hist0));
+  const ipActs = legalActions(probe(depth, nodes.root, opener, first, board, hist0));
   const bets: (BetNode | null)[] = ipActs.map((s) => {
     if (!isAggr(s)) return null;
-    const hist1 = [...hist0, { street, seat: opener, action: s.action }];
+    const hist1 = [...hist0, { street, seat: first, action: s.action }];
     const c1 = chips(hist1);
-    const bbActs = legalActions(probe(depth, nodes.bb, opener, 'BB', board, hist1));
-    const called = chips([...hist1, { street, seat: 'BB', action: { kind: 'call' } }]);
+    const bbActs = legalActions(probe(depth, nodes.resp, opener, resp, board, hist1));
+    const called = chips([...hist1, { street, seat: resp, action: { kind: 'call' } }]);
     const xr: (XrNode | null)[] = bbActs.map((x) => {
       if (!isAggr(x)) return null;
-      const hist2 = [...hist1, { street, seat: 'BB' as Seat, action: x.action }];
+      const hist2 = [...hist1, { street, seat: resp, action: x.action }];
       const c2 = chips(hist2);
-      const ipActs2 = legalActions(probe(depth, nodes.xr, opener, opener, board, hist2));
-      const xCalled = chips([...hist2, { street, seat: opener, action: { kind: 'call' } }]);
+      const ipActs2 = legalActions(probe(depth, nodes.xr, opener, first, board, hist2));
+      const xCalled = chips([...hist2, { street, seat: first, action: { kind: 'call' } }]);
       const jamAct = ipActs2.find((a) => a.action.kind === 'allin') ?? null;
       let jam: JamNode | null = null;
       if (jamAct) {
-        const hist3 = [...hist2, { street, seat: opener, action: jamAct.action }];
+        const hist3 = [...hist2, { street, seat: first, action: jamAct.action }];
         const c3 = chips(hist3);
         jam = {
           act: jamAct,
-          bbActs: legalActions(probe(depth, nodes.bb, opener, 'BB', board, hist3)),
+          bbActs: legalActions(probe(depth, nodes.jam, opener, resp, board, hist3)),
           pot: c3.pot,
-          called: chips([...hist3, { street, seat: 'BB', action: { kind: 'call' } }]),
+          called: chips([...hist3, { street, seat: resp, action: { kind: 'call' } }]),
           bbIn: c3.bb,
         };
       }
@@ -146,7 +176,7 @@ export function buildStreetTree(depth: number, opener: Seat, board: Card[], pref
     });
     return { act: s, bbActs, pot: c1.pot, ipIn: c1.ip, called, xr, history: hist1 };
   });
-  return { street, depth, opener, board, pot0: c0.pot, behind0: c0.behind, ipActs, bets, history: hist0 };
+  return { street, kind: k, nodes, first, resp, depth, opener, board, pot0: c0.pot, behind0: c0.behind, ipActs, bets, history: hist0 };
 }
 
 /** Index of an action id in a list, or -1. */

@@ -1,5 +1,8 @@
 import contentVersionFile from '../../content/version.json';
-import { handClassOf } from '../core/hands';
+import { classifyFlop } from '../core/board';
+import type { Card } from '../core/cards';
+import { classifyHand } from '../core/handclass';
+import { comboIndex, handClassOf } from '../core/hands';
 import { rngFromString, type Rng } from '../core/rng';
 import { createEvent, weightFor, type DecisionDims, type DecisionEvent, type EventContext, type PokerEvent } from '../data/events';
 import { DEFAULT_DIFFICULTY_SEED, newDifficulty, spotOpponent, updateDifficulty } from '../learn/difficulty';
@@ -10,11 +13,15 @@ import {
   boardTypeName,
   type ConceptFilter,
   conceptName,
+  flopConceptKey,
   matchupId,
   matchupLabel,
   parseConceptKey,
+  preflopConceptKeyForSpot,
   preflopGroupOf,
   TURN_CONCEPT_TAG_NAMES,
+  turnConceptKey,
+  turnConceptTag,
 } from '../spots/concepts';
 import { availableModules } from '../spots/curriculum';
 import { generateSpot, type GeneratedSpot, streetOfBoard } from '../spots/generate';
@@ -23,11 +30,22 @@ import { legalActions } from '../strategy/actions';
 import { gradeAction } from '../strategy/grade';
 import type { PostflopModelApi } from '../strategy/postflop/context';
 import { explainPreflop } from '../strategy/preflop';
-import type { ActionId, GradeResult, Module, Spot, StrategyResult } from '../strategy/types';
+import type { ActionId, GradeResult, HandGroup, HistoryItem, Module, Spot, StrategyResult, Street } from '../strategy/types';
+import { dealHand, FullHand, HAND_END_MESSAGES, type HandSetup, handMatchups, type PendingDecision, type SpotAnswer } from './fullHand';
 import { guidedQuestions } from './guided';
 import { historyText } from './historyText';
 import { tableView } from './tableView';
-import type { Explanation, Feedback, PresentedSpot, SessionController, SessionOptions, SessionSummary, SpotContext } from './types';
+import type {
+  Explanation,
+  Feedback,
+  HandDecisionRow,
+  HandEnd,
+  PresentedSpot,
+  SessionController,
+  SessionOptions,
+  SessionSummary,
+  SpotContext,
+} from './types';
 
 /*
  * Session controller: picks spots (practice: FSRS due + new concepts with exact relearn after a
@@ -37,8 +55,13 @@ import type { Explanation, Feedback, PresentedSpot, SessionController, SessionOp
  * Everything random is seeded: each queue item deals its cards from its own RNG stream derived
  * from (seed, item id), so background prefetching never changes which spots are dealt.
  *
- * Full-hand mode ('hand' module) is not built yet: it is ignored here. It will add a source that
- * chains nodes of one hand (see `Source`) without changing the practice / rated paths.
+ * Full-hand mode ('hand' module, see fullHand.ts): when 'hand' is among the chosen modules (and the
+ * model answers the turn), the session plays whole hands instead of single spots, and the other
+ * modules are ignored. Each hero decision is a normal graded decision with its normal concept key
+ * (FSRS and rating as usual, weight 0.5 in practice and 1 in rated, no exact repeat); the event
+ * carries the hand id. After a best or acceptable answer the hand goes on with the hero's action,
+ * after a mistake with the best action. Limits are checked between hands, so a hand in progress
+ * always finishes.
  */
 
 export interface SessionDb {
@@ -61,6 +84,19 @@ export interface SessionDeps {
   /** Local time offset for "today" (new-per-day limit, due tomorrow). Default UTC. */
   utcOffsetMinutes?: UtcOffset;
   sessionId?: string;
+  /**
+   * Full-hand mode: answers for follow-up spots that are not trained nodes (e.g. the BB facing an
+   * all-in over its own check-raise), played by the trainer for the hero and sampled for the
+   * villain. Without it a simple pot-odds rule is used.
+   */
+  untrainedStrategy?: (spot: Spot) => Promise<SpotAnswer>;
+  /**
+   * Full-hand mode: the villain's options at trained postflop nodes without facts or explanations
+   * (cheaper than getStrategy, same numbers). getStrategy is used when absent.
+   */
+  actions?: (spot: Spot) => Promise<SpotAnswer>;
+  /** Streets the model answers (default: src/strategy/capabilities.ts). Full hands need the turn. For the demo session and tests. */
+  modelStreets?: readonly Street[];
 }
 
 export type EndReason = 'time' | 'spots' | 'user';
@@ -102,6 +138,8 @@ interface Current extends Prepared {
   chosen?: ActionId;
   /** The answer being recorded (a second tap gets the same result instead of a second decision). */
   answerP?: Promise<Feedback>;
+  /** Set when the strategy for the spot failed (full-hand mode then ends the hand on the next deal). */
+  failed?: boolean;
 }
 
 interface SessionDecision {
@@ -126,6 +164,8 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   const contentVersion = deps.contentVersion ?? contentVersionFile.contentVersion;
   const ctx: EventContext = { device: deps.device ?? 'local', sessionId, contentVersion };
   const modules = options.modules.filter((m): m is Module => m !== 'hand' && availableModules().includes(m));
+  const handAvailable = deps.modelStreets ? deps.modelStreets.includes('turn') : availableModules().includes('hand');
+  const handMode = options.modules.includes('hand') && handAvailable;
   const filter: ConceptFilter = { modules, positions: options.positions, boardTypes: options.boardTypes };
   // Only modules that can't be dealt yet were chosen (e.g. full hand): there is nothing to show.
   // (An empty module list in a filter would mean "all modules".)
@@ -152,13 +192,22 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   let flagged = 0;
   const decisions: SessionDecision[] = [];
   const prefetched = new Map<string, Promise<Prepared | null>>();
+  // Full-hand mode
+  let hand: FullHand | null = null;
+  let handId = '';
+  let handNo = 0;
+  let handRows: HandDecisionRow[] = [];
+  let handNext: Promise<Prepared> | null = null;
 
   const init = (async () => {
     events = [...(await deps.db.all())];
     const now = deps.now();
     derived = deriveState(events, { now });
     ratingStart = derived.ratings.overall.rating.r;
-    if (options.mode === 'practice') {
+    if (handMode) {
+      const none = handMatchups(options.positions).length === 0;
+      source = { take: () => null, peek: () => null, remaining: () => (none ? 0 : Infinity) };
+    } else if (options.mode === 'practice') {
       const plan = planPractice({ derived, now, newPerDay: options.newPerDay, filter, utcOffsetMinutes: deps.utcOffsetMinutes, curriculum: noModules ? [] : undefined });
       moreNew = plan.moreNew;
       const q = new PracticeQueue(interleave(plan.due, plan.fresh), queueRng);
@@ -295,6 +344,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   async function nextNow(): Promise<PresentedSpot | null> {
     await init;
     if (ended) return null;
+    if (handMode) return nextHandDecision();
     if (current && !current.answered) return current.presented;
     const limit = limitReached();
     if (limit) {
@@ -399,6 +449,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         weight,
         guided: options.style === 'guided',
         street: streetOfBoard(spot.board),
+        ...(handMode && cur.presented.fullHand ? { fullHandId: cur.presented.fullHand.id } : {}),
       },
       ctx,
       now,
@@ -413,7 +464,203 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     if (grade.grade === 'mistake' && mode === 'practice' && practiceQueue) {
       practiceQueue.requeueExact(cur.item.conceptKey, cur.gen, result, cur.item.repeat?.repeats ?? 0);
     }
-    return { presented: cur.presented, grade, result, explanation, ratingBefore, ratingAfter, guidedAnswers };
+    const fb: Feedback = { presented: cur.presented, grade, result, explanation, ratingBefore, ratingAfter, guidedAnswers };
+    if (handMode && hand && cur.presented.fullHand) await continueHand(hand, cur, result, grade, fb);
+    return fb;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Full-hand mode
+
+  /** Applies the hero's action (or the best one after a mistake), plays on to the next decision or the end, and fills in the feedback. */
+  async function continueHand(h: FullHand, cur: Current, result: StrategyResult, grade: GradeResult, fb: Feedback): Promise<void> {
+    const by = grade.grade === 'mistake' ? 'best' : 'yours';
+    const applied = by === 'best' ? grade.bestId : grade.chosen;
+    const label = (id: ActionId) => result.actions.find((a) => a.id === id)?.label ?? cur.presented.legal.find((l) => l.id === id)?.label ?? id;
+    handRows.push({
+      step: cur.presented.fullHand!.step,
+      node: cur.gen.spot.node,
+      conceptName: conceptName(cur.item.conceptKey),
+      chosen: label(grade.chosen),
+      best: label(grade.bestId),
+      grade: grade.grade,
+      evLoss: grade.evLoss,
+      by,
+    });
+    await h.apply(grade.chosen, applied, by);
+    fb.hand = { id: handId, number: handNo, applied: { id: applied, label: label(applied), by } };
+    if (h.ended || !h.pending) {
+      fb.continuation = 'ended';
+      fb.hand.end = handEnd(h);
+      handNext = null;
+    } else {
+      fb.continuation = by;
+      // Deal-side work for the next decision starts now, while the feedback is read.
+      handNext = prepareHandDecision(h.pending);
+      handNext.catch(() => undefined);
+    }
+  }
+
+  function handEnd(h: FullHand): HandEnd {
+    const spot = h.finalSpot();
+    const S = h.setup;
+    const table = tableView(spot);
+    // Villain cards face up; the chips of the last street are in the pot now.
+    table.seats = table.seats.map((s) => ({ ...s, bet: 0, ...(s.seat === S.villain ? { cards: S.villainCards } : {}) }));
+    const reason = h.end ?? 'unsupported';
+    return {
+      reason,
+      message: HAND_END_MESSAGES[reason].replace('{villain}', S.villain),
+      villain: S.villain,
+      villainCards: S.villainCards,
+      table,
+      lines: historyText(spot),
+      notes: [...h.notes],
+      decisions: [...handRows],
+      evLoss: round4(handRows.reduce((a, r) => a + r.evLoss, 0)),
+    };
+  }
+
+  /** The model's hand group for the hero's combo at a postflop node (the classifier's when the model has none). */
+  async function heroGroup(spot: Spot): Promise<HandGroup> {
+    try {
+      const postflopHistory = spot.history.filter((x: HistoryItem) => x.street !== 'preflop');
+      const c = await deps.model.nodeContext({ depth: spot.depth, opener: spot.opener, board: spot.board, node: spot.node, postflopHistory });
+      const g = c.heroGroups[comboIndex(spot.heroCards[0], spot.heroCards[1])];
+      if (g) return g;
+    } catch {
+      // the model has no context for this node: use the classifier
+    }
+    return classifyHand(spot.heroCards, spot.board).defaultGroup;
+  }
+
+  /** Concept key, variant and strategy for a hero decision of the hand. */
+  async function prepareHandDecision(p: PendingDecision): Promise<Prepared> {
+    const spot = p.spot;
+    const resultP = safeStrategy(spot);
+    const gen: GeneratedSpot = { spot, conceptKey: '' };
+    if (spot.board.length === 0) {
+      gen.conceptKey = preflopConceptKeyForSpot(spot);
+      gen.hand = handClassOf(spot.heroCards[0], spot.heroCards[1]);
+    } else {
+      const group = await heroGroup(spot);
+      gen.handGroup = group;
+      if (spot.board.length === 3) {
+        gen.boardType = classifyFlop(spot.board);
+        gen.conceptKey = flopConceptKey(spot.node, spot.opener, gen.boardType, group);
+      } else {
+        gen.turnTag = turnConceptTag(spot.board.slice(0, 3), spot.board[3]);
+        gen.conceptKey = turnConceptKey(spot.node, spot.opener, gen.turnTag, group);
+      }
+    }
+    const variant = options.mode === 'rated' ? 'rated' : derived.fsrs.has(gen.conceptKey) ? 'review' : 'new';
+    return { item: { uid: `h${handNo}.${p.step}`, conceptKey: gen.conceptKey, variant }, gen, resultP };
+  }
+
+  async function nextHandDecision(): Promise<PresentedSpot | null> {
+    if (current && !current.answered) {
+      if (!current.failed) return current.presented;
+      hand?.abort(); // the hero's spot could not be answered: this hand stops here
+    }
+    let prepP = handNext;
+    handNext = null;
+    if (!hand || hand.ended || !hand.pending) {
+      prepP = null;
+      // A new hand. Limits are only checked here, so a hand in progress always finishes.
+      for (let tries = 0; tries < 5 && !prepP; tries++) {
+        const limit = limitReached();
+        if (limit) {
+          await finish(limit);
+          return null;
+        }
+        if (!handMatchups(options.positions).length) {
+          exhausted = true;
+          current = null;
+          return null;
+        }
+        handNo++;
+        handId = `${sessionId}-h${handNo}`;
+        handRows = [];
+        hand = new FullHand(
+          dealHand({ seed: deps.seed, number: handNo, positions: options.positions, boardTypes: options.boardTypes }),
+          { getStrategy: deps.getStrategy, villainActions: deps.actions, untrainedStrategy: deps.untrainedStrategy },
+          deps.seed,
+        );
+        await hand.start();
+        if (hand.pending) prepP = prepareHandDecision(hand.pending);
+      }
+      if (!prepP) {
+        current = null;
+        return null;
+      }
+    }
+    if (!prepP) prepP = prepareHandDecision(hand!.pending!);
+    const prep = await prepP;
+    const spot = prep.gen.spot;
+    let guided: PresentedSpot['guided'] = [];
+    if (options.style === 'guided') {
+      try {
+        guided = guidedQuestions(await prep.resultP, spot);
+      } catch {
+        guided = [];
+      }
+    }
+    const presented: PresentedSpot = {
+      spot,
+      legal: legalActions(spot),
+      variant: prep.item.variant,
+      context: contextFor(prep.gen, prep.item.conceptKey),
+      table: tableView(spot),
+      historyText: historyText(spot),
+      guided,
+      fullHand: { id: handId, step: hand!.pending!.step, number: handNo },
+      index: ++index,
+    };
+    const cur: Current = { ...prep, presented, answered: false };
+    prep.resultP.catch(() => (cur.failed = true));
+    current = cur;
+    warmAhead(hand!.setup, spot, prep.resultP);
+    return presented;
+  }
+
+  /**
+   * While the hero thinks, starts the model's solve for the next street, so the villain's answer and
+   * the next decision don't wait for it: the flop after a preflop decision, and the turn after the
+   * flop lines the hero's answer can lead to (the BB's call of the bet it faces; the raiser's two
+   * best options). The solves are cached by the model; requests queue behind the current spot's.
+   */
+  function warmAhead(S: HandSetup, spot: Spot, resultP: Promise<StrategyResult>): void {
+    const warm = (board: Card[], node: Spot['node'], postflopHistory: HistoryItem[]) =>
+      deps.model.nodeContext({ depth: S.depth, opener: S.opener, board, node, postflopHistory }).catch(() => undefined);
+    const bbCheck = (street: 'flop' | 'turn'): HistoryItem => ({ street, seat: 'BB', action: { kind: 'check' } });
+    const call: HistoryItem = { street: 'flop', seat: 'BB', action: { kind: 'call' } };
+    if (spot.board.length === 0) {
+      // Skip clear folds: the hand usually ends here, and a wasted flop solve would sit in the
+      // worker's queue ahead of the next hand's requests.
+      void resultP
+        .then((r) => {
+          if (r.bestId !== 'fold' || r.actions.some((a) => a.id !== 'fold' && a.freq >= 0.1)) void warm([...S.flop], 'flop_cbet', [bbCheck('flop')]);
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (spot.board.length !== 3) return;
+    const turnBoard = [...S.flop, S.turn];
+    const flopItems = spot.history.filter((x) => x.street === 'flop');
+    if (spot.node === 'flop_bb_vs_cbet' && flopItems.length === 2) {
+      void warm(turnBoard, 'turn_barrel', [...flopItems, call, bbCheck('turn')]);
+      return;
+    }
+    if (spot.node !== 'flop_cbet') return;
+    void resultP
+      .then(async (r) => {
+        const top = [...r.actions].sort((a, b) => b.ev - a.ev).slice(0, 2);
+        for (const a of top) {
+          if (a.action.kind === 'check') await warm(turnBoard, 'turn_bb_probe', [...flopItems, { street: 'flop', seat: S.opener, action: a.action }]);
+          else if (a.action.kind === 'bet') await warm(turnBoard, 'turn_barrel', [...flopItems, { street: 'flop', seat: S.opener, action: a.action }, call, bbCheck('turn')]);
+        }
+      })
+      .catch(() => undefined);
   }
 
   async function flag(note: string): Promise<void> {
@@ -473,6 +720,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       flagged,
       dueTomorrow,
       newIntroduced: fresh.size,
+      ...(handMode ? { hands: handNo } : {}),
     };
   }
 
@@ -600,10 +848,18 @@ export { availableModules } from '../spots/curriculum';
 
 /** Real dependencies: IndexedDB event log, the strategy layer, the clock and a fresh seed. */
 export async function defaultDeps(): Promise<SessionDeps> {
-  const [db, strategy, postflop] = await Promise.all([import('../data/db'), import('../strategy/index'), import('../strategy/postflop/index')]);
+  const [db, strategy, postflop, client] = await Promise.all([
+    import('../data/db'),
+    import('../strategy/index'),
+    import('../strategy/postflop/index'),
+    import('../strategy/client'),
+  ]);
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   return {
     getStrategy: strategy.getStrategy,
+    // Full hands: villain answers and the trainer-played follow-ups need only the actions.
+    actions: client.postflopActions,
+    untrainedStrategy: client.postflopActions,
     model: postflop.postflopModel,
     explainPostflop: postflop.explainPostflop,
     db: { append: (e) => db.appendEvent(e), all: () => db.allEvents() },
