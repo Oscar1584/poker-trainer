@@ -25,6 +25,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Precomputed solver answers: too large for the repo, so they live in a GitHub release. The
+      # release to use is pinned in content/solver-data.json.
+      - name: Download solver data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(node -p "require('./content/solver-data.json').release ?? ''")
+          if [ -n "$tag" ]; then
+            gh release download "$tag" --pattern solver.tar --dir "$RUNNER_TEMP"
+            tar -xf "$RUNNER_TEMP/solver.tar" -C public
+            test -f public/solver/index.json
+          fi
       - run: npm run build
         env:
           # Public Firebase web config (see src/data/firebase-config.ts). Unset means no sync.

@@ -1,0 +1,4 @@
+{
+  "$comment": "GitHub release holding the solver answers (asset solver.tar, unpacked into public/solver at build time). null = no solver data, every postflop answer comes from the model.",
+  "release": null
+}
