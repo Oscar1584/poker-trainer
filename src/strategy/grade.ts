@@ -52,11 +52,28 @@ export function confidenceFromGap(actions: readonly ActionEval[], pot: number): 
 }
 
 /**
+ * Known model bias: on the flop the check-back line counts no later-street value, so checking back
+ * a strong or medium hand looks worse than it is. Such a check graded as a mistake is shown as
+ * uncertain (the grade and EV loss are unchanged).
+ */
+export function checkBackUndervalued(result: StrategyResult, g: GradeResult): boolean {
+  const group = result.facts.heroHandGroup;
+  return (
+    result.source === 'model-v1' &&
+    result.node === 'flop_cbet' &&
+    g.grade === 'mistake' &&
+    g.chosen === 'check' &&
+    (group === 'value' || group === 'medium')
+  );
+}
+
+/**
  * Confidence to show next to a graded answer. result.confidence describes the gap between the top
  * two options; for a model mistake the gap that matters is best vs the chosen action, so that is
  * used instead. 'uncertain' always wins, and chart answers keep their own confidence.
  */
 export function confidenceForChoice(result: StrategyResult, g: GradeResult, pot: number): Confidence {
+  if (checkBackUndervalued(result, g)) return 'uncertain';
   if (result.confidence === 'uncertain' || result.source === 'chart' || g.grade !== 'mistake') return result.confidence;
   const gap = g.evLoss;
   if (gap >= Math.max(GRADE_RULES.clearGapBB, GRADE_RULES.clearGapPotShare * pot)) return 'clear';

@@ -1,5 +1,5 @@
 {
-  "contentVersion": "2026.12.17-1",
+  "contentVersion": "2026.12.17-2",
   "strategyModel": "model-v1",
   "notes": "Bump contentVersion whenever ranges, config, or strategy rules change. Past decisions are re-graded against the newest version and the original grade is kept."
 }

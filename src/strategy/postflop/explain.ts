@@ -1,6 +1,6 @@
 import templates from '../../../content/explanations/postflop.json';
 import type { Explanation } from '../../session/types';
-import { confidenceForChoice } from '../grade';
+import { checkBackUndervalued, confidenceForChoice } from '../grade';
 import type { ActionEval, ActionId, GradeResult, Spot, StrategyResult } from '../types';
 
 /*
@@ -54,7 +54,7 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
   const yourChoice = yourChoiceText(result, grade, spot, best, chosen);
   const caveats = [
     T.caveats.model,
-    T.caveats[`conf_${confidenceForChoice(result, grade, spot.pot)}`],
+    checkBackUndervalued(result, grade) ? T.caveats.check_back_undervalued : T.caveats[`conf_${confidenceForChoice(result, grade, spot.pot)}`],
     spot.board.length === 4 ? T.caveats.river : '',
     T.caveats.unverified,
     T.caveats.buckets,

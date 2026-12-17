@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { confidenceForChoice, gradeAction } from '../src/strategy/grade';
+import { checkBackUndervalued, confidenceForChoice, gradeAction } from '../src/strategy/grade';
 import type { StrategyResult } from '../src/strategy/types';
 
 function result(evs: Record<string, number>, confidence: StrategyResult['confidence'], source: StrategyResult['source'] = 'model-v1'): StrategyResult {
@@ -26,5 +26,28 @@ describe('confidence shown for a choice', () => {
   it('never hides an uncertain spot', () => {
     const r = result({ 'bet:medium': 7.13, check: 5.64 }, 'uncertain');
     expect(confidenceForChoice(r, gradeAction(r, 'check', pot), pot)).toBe('uncertain');
+  });
+});
+
+describe('checking back strong hands on the flop', () => {
+  const pot = 5.9;
+  const flop = (group: string): StrategyResult =>
+    ({ ...result({ 'bet:medium': 7.13, 'bet:small': 7.04, check: 5.64 }, 'clear'), node: 'flop_cbet', facts: { heroHandGroup: group } }) as StrategyResult;
+  it('shows a value or medium check-back mistake as uncertain, keeping the grade', () => {
+    for (const group of ['value', 'medium']) {
+      const r = flop(group);
+      const g = gradeAction(r, 'check', pot);
+      expect(g.grade).toBe('mistake');
+      expect(checkBackUndervalued(r, g)).toBe(true);
+      expect(confidenceForChoice(r, g, pot)).toBe('uncertain');
+    }
+  });
+  it('leaves weak hands, bets and other nodes alone', () => {
+    const weak = flop('air');
+    expect(confidenceForChoice(weak, gradeAction(weak, 'check', pot), pot)).toBe('clear');
+    const v = flop('value');
+    expect(checkBackUndervalued(v, gradeAction(v, 'bet:small', pot))).toBe(false);
+    const turn = { ...flop('value'), node: 'turn_barrel' } as StrategyResult;
+    expect(checkBackUndervalued(turn, gradeAction(turn, 'check', pot))).toBe(false);
   });
 });

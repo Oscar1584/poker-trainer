@@ -3,7 +3,7 @@ import { handClassOf } from '../../core/hands';
 import type { Feedback } from '../../session/types';
 import { RangesPanel } from '../components/RangesPanel';
 import { fmtBB, fmtLoss, fmtPct, fmtSigned } from '../format';
-import { confidenceForChoice } from '../../strategy/grade';
+import { checkBackUndervalued, confidenceForChoice } from '../../strategy/grade';
 import { CONFIDENCE, GRADE_LABEL, actionColor, sourceLabel } from '../names';
 
 /** Grade, explanation, per-action table and the range grids for an answered spot. */
@@ -24,8 +24,9 @@ export function FeedbackPanel({
   const confKey = confidenceForChoice(result, grade, fb.presented.spot.pot);
   const baseConf = CONFIDENCE[confKey] ?? CONFIDENCE.standard;
   // A borderline chart answer can still be graded a mistake: don't say "either is fine" then.
-  const conf =
-    confKey === 'close' && grade.grade === 'mistake'
+  const conf = checkBackUndervalued(result, grade)
+    ? { label: baseConf.label, help: "Uncertain: the model doesn't count what a strong hand wins on later streets after checking back, so this check probably costs less than shown." }
+    : confKey === 'close' && grade.grade === 'mistake'
       ? { label: baseConf.label, help: 'Close: a borderline spot that small details can flip, but your choice is still outside the accepted answers.' }
       : baseConf;
   const [confOpen, setConfOpen] = useState(false);

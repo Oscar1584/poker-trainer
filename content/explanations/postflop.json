@@ -139,6 +139,7 @@
     "conf_standard": "Standard: the best play is ahead by a fair margin.",
     "conf_close": "Close: the top options are near each other, so either is fine.",
     "conf_uncertain": "Uncertain: the model is less reliable in this spot.",
+    "check_back_undervalued": "Uncertain: the model doesn't count what a strong hand wins on later streets after checking back, so this check probably costs less than shown. Betting is still the better default here.",
     "unverified": "BB defence ranges are unverified.",
     "buckets": "The opponent's strategy is modelled per group of similar hands, so its exact frequencies are approximate.",
     "river": "The river is not played out: after a call or a check on the turn, the model counts each hand's equity (adjusted for position and hand type) at the end of the turn."
