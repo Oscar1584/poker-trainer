@@ -72,7 +72,7 @@ export interface ActionEval {
   label: string; // e.g. "Bet 33% (2.0bb)"
   /** Estimated EV of this action for the hero, in bb, relative to folding now (fold = 0). */
   ev: number;
-  /** Frequency in the strategy, derived from the EVs (0..1). */
+  /** Frequency in the strategy (0..1): derived from the EVs for the model, the solver's own for solver output. */
   freq: number;
 }
 

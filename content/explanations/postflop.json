@@ -113,7 +113,18 @@
     "uncertain_xr_bluffcatch_low_spr": "Bluff-catching against an all-in check-raise at this low stack-to-pot ratio is a known weak spot of the model, so treat this answer as uncertain.",
     "uncertain_rare_line": "{villain} rarely takes this line in the model (about {share}% of its range), so the range behind it is a thin estimate: treat this answer as uncertain.",
     "uncertain_anchor_size": "On this board type the model's choice of bet size does not match the reference spots it was checked against, so size choices here are uncertain.",
-    "out_of_range": "This hand is not normally in {hero}'s range at this point; the answer still uses its exact equity."
+    "out_of_range": "This hand is not normally in {hero}'s range at this point; the answer still uses its exact equity.",
+    "range_solver": "{hero}'s range has {heq}% equity against {villain}'s {veq}% here.",
+    "nut_solver": "Strongest hands (top of both ranges): {hnut}% of {hero}'s range against {vnut}% of {villain}'s.",
+    "solver_hand": "Your hand: {hand}, {eq}% equity against {villain}'s range here.",
+    "solver_hand_pure": "The solver plays this hand one way here: {mix}.",
+    "solver_hand_mix": "The solver mixes with this hand: {mix}.",
+    "solver_all_close": "Every option is within {spread}bb of the others with this hand, so the choice barely matters.",
+    "solver_gap": "{best} is ahead of {second} by {gap}bb with this hand.",
+    "solver_villain_response": "Against {action}, {villain} {list}.",
+    "solver_range_mix": "Across the whole range, {hero} plays: {mix}.",
+    "solver_evs": "EV of each option (bb, compared with folding now; how often the solver plays it with this hand in brackets): {list}.",
+    "uncertain_solver_rare_line": "{villain} rarely takes this line (about {share}% of its range), so the solver's answer here barely matters and is less exact: treat it as uncertain."
   },
   "yourChoice": {
     "best_alt": "You picked the best play. The next best option, {alt}, earns {altLoss}bb less.",
@@ -131,7 +142,8 @@
     "wrong_size": "{chosen} earns {evChosen}bb, {loss}bb less than {best} ({evBest}bb). The size matters here: {villain} folds {foldChosen}% to {chosenSize} and {foldBest}% to {bestSize}.",
     "passive_should_raise": "{chosen} earns {evChosen}bb, {loss}bb less than {best} ({evBest}bb): the raise wins the pot often, and you have enough equity when called.",
     "raise_should_not": "{chosen} earns {evChosen}bb, {loss}bb less than {best} ({evBest}bb): too many better hands continue against it.",
-    "generic": "{chosen} earns {evChosen}bb, {loss}bb less than {best} ({evBest}bb)."
+    "generic": "{chosen} earns {evChosen}bb, {loss}bb less than {best} ({evBest}bb).",
+    "acceptable_freq_solver": "{chosen} is part of the solver's strategy for this hand ({f}% of the time) and costs only {loss}bb."
   },
   "caveats": {
     "model": "Estimate (model v1), not solver output.",
@@ -142,6 +154,9 @@
     "check_back_undervalued": "Uncertain: the model doesn't count what a strong hand wins on later streets after checking back, so this check probably costs less than shown. Betting is still the better default here.",
     "unverified": "BB defence ranges are unverified.",
     "buckets": "The opponent's strategy is modelled per group of similar hands, so its exact frequencies are approximate.",
-    "river": "The river is not played out: after a call or a check on the turn, the model counts each hand's equity (adjusted for position and hand type) at the end of the turn."
+    "river": "The river is not played out: after a call or a check on the turn, the model counts each hand's equity (adjusted for position and hand type) at the end of the turn.",
+    "solver": "Solver output for this board, line and hand (solved to within {expl}% of the pot).",
+    "conf_uncertain_solver": "Uncertain: this line is rare, so the solver's answer is less exact here.",
+    "river_solver": "The river is solved with 60% and 85% bets (plus all-in when the stack-to-pot ratio is 3.2 or less), the same sizes as the turn."
   }
 }

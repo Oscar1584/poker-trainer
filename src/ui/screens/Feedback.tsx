@@ -147,7 +147,7 @@ export function FeedbackPanel({
         </tbody>
       </table>
       <p class="note">
-        {sourceLabel(result)}. EV in bb compared with folding now; pot {fmtBB(fb.presented.spot.pot)}bb. Frequencies are derived from the EVs.
+        {sourceLabel(result)}. EV in bb compared with folding now; pot {fmtBB(fb.presented.spot.pot)}bb. {result.source === 'solver' ? "Frequencies are the solver's for your exact hand." : 'Frequencies are derived from the EVs.'}
       </p>
 
       <button type="button" class="btn small" aria-expanded={showRanges} onClick={() => setShowRanges(!showRanges)}>

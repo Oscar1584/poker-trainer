@@ -23,7 +23,8 @@ import {
   turnConceptKey,
   turnConceptTag,
 } from '../spots/concepts';
-import { availableModules } from '../spots/curriculum';
+import { availableModules, trainedOpeners } from '../spots/curriculum';
+import { solvedDeck } from '../spots/solved';
 import { generateSpot, type GeneratedSpot, streetOfBoard } from '../spots/generate';
 import { dayStartOf, instructiveness, interleave, planPractice, PracticeQueue, type QueueItem, RatedPicker, ratedCandidates } from '../spots/select';
 import { legalActions } from '../strategy/actions';
@@ -583,8 +584,11 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         handNo++;
         handId = `${sessionId}-h${handNo}`;
         handRows = [];
+        const decks = Object.fromEntries(
+          await Promise.all(trainedOpeners(30).map(async (op) => [op, await solvedDeck(30, op).catch(() => null)] as const)),
+        );
         hand = new FullHand(
-          dealHand({ seed: deps.seed, number: handNo, positions: options.positions, boardTypes: options.boardTypes }),
+          dealHand({ seed: deps.seed, number: handNo, positions: options.positions, boardTypes: options.boardTypes, decks }),
           { getStrategy: deps.getStrategy, villainActions: deps.actions, untrainedStrategy: deps.untrainedStrategy },
           deps.seed,
         );

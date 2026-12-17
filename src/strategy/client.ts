@@ -74,7 +74,7 @@ function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyRes
  * the hero's exact combo.
  */
 export async function postflopStrategy(spot: Spot): Promise<StrategyResult> {
-  if (!getWorker()) return (await import('./postflop/engine')).postflopStrategyLocal(spot);
+  if (!getWorker()) return (await import('./postflop/router')).strategyAny(spot);
   return (await call({ fn: 'strategy', spot })) as StrategyResult;
 }
 
@@ -84,13 +84,13 @@ export async function postflopStrategy(spot: Spot): Promise<StrategyResult> {
  * grids. Cheaper; meant for sampling the villain's action in a full hand.
  */
 export async function postflopActions(spot: Spot): Promise<SpotActions> {
-  if (!getWorker()) return (await import('./postflop/engine')).postflopActionsLocal(spot);
+  if (!getWorker()) return (await import('./postflop/router')).actionsAny(spot);
   return (await call({ fn: 'actions', spot })) as SpotActions;
 }
 
 /** Ranges and frequencies reaching a postflop node (for the spot generator). */
 export async function nodeContext(req: NodeContextRequest): Promise<NodeContext> {
-  if (!getWorker()) return (await import('./postflop/engine')).nodeContextLocal(req);
+  if (!getWorker()) return (await import('./postflop/router')).nodeContextAny(req);
   return (await call({ fn: 'nodeContext', req })) as NodeContext;
 }
 

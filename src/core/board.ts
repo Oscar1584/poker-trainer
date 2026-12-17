@@ -256,7 +256,8 @@ export const SUIT_PERMS: readonly (readonly number[])[] = (() => {
   return out;
 })();
 
-const applyPerm = (c: Card, perm: readonly number[]): Card => makeCard(rankOf(c), perm[suitOf(c)]);
+/** A card after a suit permutation (SUIT_PERMS entry). */
+export const applyPerm = (c: Card, perm: readonly number[]): Card => makeCard(rankOf(c), perm[suitOf(c)]);
 
 /** PERM_MAP[p * 52 + card] = card after suit permutation p. */
 const PERM_MAP = (() => {

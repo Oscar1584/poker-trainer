@@ -5,7 +5,7 @@ const SECTIONS = [
   { id: 'how', title: 'How the trainer works' },
   { id: 'turn', title: 'Turn and Full hand' },
   { id: 'grades', title: 'Grades and confidence' },
-  { id: 'ev', title: 'How EV is estimated' },
+  { id: 'ev', title: 'Where the answers come from' },
   { id: 'install', title: 'Install the app' },
   { id: 'sync', title: 'Sync setup' },
   { id: 'keys', title: 'Keyboard shortcuts' },
@@ -113,13 +113,18 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
       </section>
 
       <section class="panel" id="help-ev">
-        <h2>How EV is estimated</h2>
-        <p>
-          These answers are <b>estimates</b>, not solver output. Every answer is labelled with where it comes from.
-        </p>
+        <h2>Where the answers come from</h2>
+        <p>Every answer is labelled with where it comes from: solver output, an estimate from the trainer's model, or the preflop chart.</p>
         <ul class="bullets">
           <li>
-            <b>Postflop (labelled "Estimate (model v1)").</b> The model computes exact equities for the real ranges on the real board, then estimates the
+            <b>Postflop on solved boards (labelled "Solver output").</b> A few hundred flops per matchup, each with a set of turn cards, were solved ahead of
+            time on exactly the betting options the trainer offers (flop bets of 33%, 55% and 75%, turn bets of 60% and 85%, raises to 3x, and all-in). The
+            river is solved with the turn's sizes. Flop and turn spots and full hands are dealt from these boards, and the EVs and frequencies shown are the
+            solver's for your exact hand.
+          </li>
+          <li>
+            <b>Postflop elsewhere (labelled "Estimate (model v1)").</b> Used when a spot has no solver answer, such as a board that is not solved yet or a
+            hand that the solver never plays to that point. The model computes exact equities for the real ranges on the real board, then estimates the
             value of each option from pot odds, how often the opponent folds, your equity when called, and how much of that equity your hand usually
             realises in position or out of position. The frequencies shown come from the EVs: options that are nearly as good as the best get a share, clearly
             worse ones get 0%. The grade, the frequencies and the explanation all come from the same numbers, so they cannot disagree.

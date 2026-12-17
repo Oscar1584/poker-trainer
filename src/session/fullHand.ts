@@ -1,6 +1,7 @@
 import equityTable from '../../content/ranges/30bb/preflop-equity.json';
 import { boardTypeFrequencies, type BoardTypeId, BOARD_TYPE_IDS, randomFlop } from '../core/board';
 import type { Card } from '../core/cards';
+import type { SolvedDeck } from '../spots/solved';
 import { classifyHand } from '../core/handclass';
 import { CLASS_COMBOS, COMBO_CARDS, classComboCount, comboIndex, handClassOf, NUM_COMBOS } from '../core/hands';
 import { bbDefence, bbDefendRange, openingRange, type RfiSeat } from '../core/rangedata';
@@ -71,6 +72,8 @@ export interface DealOptions {
   positions?: readonly Seat[];
   /** Board types the flop is dealt from (natural frequencies within them). */
   boardTypes?: readonly string[];
+  /** Solved flops per opener: when given, the flop and turn come from them (see spots/solved.ts). */
+  decks?: Partial<Record<Seat, SolvedDeck | null>>;
 }
 
 /** Hero/opener pairs allowed by a position filter. */
@@ -142,10 +145,16 @@ export function dealHand(o: DealOptions): HandSetup {
     const f = boardTypeFrequencies();
     type = types[pickWeighted(rng, types.map((t) => f[t]))];
   }
-  const flop = randomFlop(rng, type, dead);
-  const left: Card[] = [];
-  for (let c = 0; c < 52; c++) if (!dead.includes(c) && !flop.includes(c)) left.push(c);
-  const turn = left[Math.floor(rng() * left.length)];
+  const deck = o.decks?.[m.opener];
+  const solved = deck && (!type || deck.types.has(type)) ? deck.randomFlop(rng, type, dead) : null;
+  const flop = solved ?? randomFlop(rng, type, dead);
+  // A stored turn card when there is one (concept tags at their natural rate), otherwise any card.
+  let turn = solved ? deck!.randomTurn(flop, rng, dead) : null;
+  if (turn === null) {
+    const left: Card[] = [];
+    for (let c = 0; c < 52; c++) if (!dead.includes(c) && !flop.includes(c)) left.push(c);
+    turn = left[Math.floor(rng() * left.length)];
+  }
   return { number: o.number, depth, opener: m.opener, hero: m.hero, villain, heroCards: [h1, h2], villainCards: [v1, v2], flop, turn };
 }
 

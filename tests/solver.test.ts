@@ -1,0 +1,164 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { canonicalFlop } from '../src/core/board';
+import { cardToString, parseCards } from '../src/core/cards';
+import { rngFromString } from '../src/core/rng';
+import { makeDeck } from '../src/spots/solved';
+import { gradeAction } from '../src/strategy/grade';
+import { explainPostflop } from '../src/strategy/postflop/explain';
+import { strategyAny } from '../src/strategy/postflop/router';
+import { locate, solverActions, solverNodeContext, solverStrategy } from '../src/strategy/solver/answer';
+import { canonicalPerms, inversePerm, permCard, setSolverLoader } from '../src/strategy/solver/store';
+import { flopSpot, turnSpot } from './postflop-helpers';
+
+// A small real data set: BTN vs BB on AsJh4d, its flop decisions and the 7d turn after the flop
+// checks through ('x') or a 33% c-bet is called ('s').
+const DIR = 'tests/fixtures/solver';
+const fixtureLoader = async (path: string): Promise<ArrayBuffer | null> => {
+  const p = `${DIR}/${path}`;
+  if (!existsSync(p)) return null;
+  const raw = readFileSync(p);
+  const b = path.endsWith('.gz') ? gunzipSync(raw) : raw;
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+};
+
+beforeAll(() => setSolverLoader(fixtureLoader));
+afterAll(() => setSolverLoader(null));
+
+describe('suit mapping', () => {
+  it('maps every suit version of a flop to the same canonical flop', () => {
+    const { canon } = canonicalPerms(parseCards('AsJh4d'));
+    expect(canon).toBe('AsJh4d');
+    for (const f of ['AhJs4c', 'AdJc4h', 'AcJd4s']) {
+      const r = canonicalPerms(parseCards(f));
+      expect(r.canon).toBe(canon);
+      for (const p of r.perms) expect(parseCards(f).map((c) => permCard(c, p)).sort()).toEqual(canonicalFlop(parseCards(f)).slice().sort());
+    }
+  });
+
+  it('inverts permutations', () => {
+    for (let p = 0; p < 24; p++) for (let c = 0; c < 52; c++) expect(permCard(permCard(c, p), inversePerm(p))).toBe(c);
+  });
+
+  it('finds every permutation of a flop with interchangeable suits', () => {
+    // As7s4h: the two suits not on the board can swap, so two permutations reach the canonical form.
+    expect(canonicalPerms(parseCards('Ac7c4d')).perms.length).toBe(2);
+    expect(canonicalPerms(parseCards('AsJh4d')).perms.length).toBe(1);
+  });
+});
+
+describe('solver answers', () => {
+  it('answers the c-bet spot from the solver, with the same numbers in every suit version', async () => {
+    const a = await solverStrategy(flopSpot('BTN', 'AsJh4d', 'JcTc'));
+    const b = await solverStrategy(flopSpot('BTN', 'AhJs4c', 'JdTd'));
+    expect(a?.source).toBe('solver');
+    expect(b?.actions).toEqual(a?.actions);
+    const ids = a!.actions.map((x) => x.id).sort();
+    expect(ids).toEqual(['bet:large', 'bet:medium', 'bet:small', 'check']);
+    // Best: among the options within 0.02bb of the top EV, the one the solver plays most.
+    expect(a!.bestId).toBe(a!.actions[0].id);
+    const top = Math.max(...a!.actions.map((x) => x.ev));
+    const near = a!.actions.filter((x) => x.ev >= top - 0.02);
+    expect(near).toContain(a!.actions[0]);
+    expect(a!.actions[0].freq).toBe(Math.max(...near.map((x) => x.freq)));
+    expect(a!.actions.reduce((s, x) => s + x.freq, 0)).toBeCloseTo(1, 1);
+    // Range-level facts: the raiser's range has the edge on an ace-high board.
+    const re = a!.facts.rangeEquity as { hero: number; villain: number };
+    expect(re.hero).toBeGreaterThan(0.55);
+    const agg = a!.aggregates!.heroRange!;
+    expect(Object.values(agg).reduce((s, x) => s + x, 0)).toBeCloseTo(1, 2);
+  });
+
+  it('answers the BB facing a c-bet and the raiser facing a check-raise', async () => {
+    const bb = await solverStrategy(flopSpot('BTN', 'AsJh4d', 'KcJc', ['bet:small']));
+    expect(bb?.source).toBe('solver');
+    expect(bb!.actions.map((x) => x.id)).toContain('raise:3x');
+    const xr = await solverStrategy(flopSpot('BTN', 'AsJh4d', 'KdKh', ['bet:small', 'raise:3x']));
+    expect(xr?.source).toBe('solver');
+    expect(xr!.actions.map((x) => x.id).sort()).toEqual(['allin', 'call', 'fold']);
+    expect(xr!.actions.find((x) => x.id === 'fold')!.ev).toBe(0);
+  });
+
+  it('answers turn spots on a stored turn card and not on others', async () => {
+    const barrel = await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:small', ['check']));
+    expect(barrel?.source).toBe('solver');
+    const probe = await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'Tc9c', 'x', []));
+    expect(probe?.node).toBe('turn_bb_probe');
+    expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '2c', 'QcQd', 'bet:small', ['check']))).toBeNull();
+    // A turn line whose flop file is not in the fixture (the 55% c-bet called).
+    expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:medium', ['check']))).toBeNull();
+  });
+
+  it('gives no answer for unsolved flops, other openers or hands outside the range', async () => {
+    expect(await solverStrategy(flopSpot('BTN', 'KsQh4d', 'JcTc'))).toBeNull();
+    expect(await solverStrategy(flopSpot('HJ', 'AsJh4d', 'JcTc'))).toBeNull();
+    expect(await solverStrategy(flopSpot('BTN', 'AsJh4d', '7c2d'))).toBeNull(); // 72o: never opened
+  });
+
+  it('falls back to the model when there is no solver answer', async () => {
+    const r = await strategyAny(flopSpot('BTN', 'KsQh4d', 'JcTc'));
+    expect(r.source).toBe('model-v1');
+  });
+
+  it('agrees with solverActions', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', 'JcTc');
+    const full = await solverStrategy(s);
+    const quick = await solverActions(s);
+    expect(quick?.actions).toEqual(full?.actions);
+  });
+
+  it('explains solver answers without the model caveats', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', 'JcTc');
+    const r = (await solverStrategy(s))!;
+    const worst = r.actions[r.actions.length - 1].id;
+    const e = explainPostflop(r, gradeAction(r, worst, s.pot), s);
+    const text = [e.headline, ...e.short, ...e.detail, e.yourChoice, ...e.caveats].join('\n');
+    expect(text).not.toMatch(/\bmodel\b/i);
+    expect(text).not.toMatch(/\{\w+\}/);
+    expect(e.caveats[0]).toMatch(/^Solver output/);
+  });
+
+  it('builds node contexts from the solver ranges', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', 'KcJc', ['bet:small']);
+    const ctx = (await solverNodeContext({ depth: 30, opener: 'BTN', board: s.board, node: s.node, postflopHistory: s.history.filter((h) => h.street !== 'preflop') }))!;
+    expect(ctx.heroSeat).toBe('BB');
+    const total = Object.values(ctx.heroActionFreqs).reduce((a, x) => a + x, 0);
+    expect(total).toBeCloseTo(1, 2);
+    let n = 0;
+    for (let c = 0; c < 1326; c++) if (ctx.heroRange[c] > 0) {
+      n++;
+      expect(ctx.heroGroups[c]).not.toBe('');
+    }
+    expect(n).toBeGreaterThan(100);
+  });
+
+  it('locates the node line in solver tokens', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', 'KdKh', ['bet:small', 'raise:3x']);
+    const L = await locate(30, 'BTN', s.board, s.history.filter((h) => h.street !== 'preflop'));
+    expect(L?.line).toEqual(['X', 'B195', 'R585']);
+  });
+});
+
+describe('solved deck', () => {
+  const deck = makeDeck({ AsJh4d: ['7d', 'Qh'], Ks9h6d: ['2c'] });
+
+  it('deals only solved flops, in random suits', () => {
+    const rng = rngFromString('deck');
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const f = deck.randomFlop(rng)!;
+      seen.add(canonicalFlop(f).map(cardToString).join(''));
+    }
+    expect([...seen].sort()).toEqual(['AsJh4d', 'Ks9h6d']);
+    expect(deck.randomFlop(rng, 'monotone_low')).toBeNull();
+  });
+
+  it('maps stored turn cards to the dealt suits', () => {
+    expect(deck.turnOptions(parseCards('AsJh4d')).map(cardToString).sort()).toEqual(['7d', 'Qh']);
+    // The same flop dealt as AhJs4c: suits s->h, h->s, d->c.
+    expect(deck.turnOptions(parseCards('AhJs4c')).map(cardToString).sort()).toEqual(['7c', 'Qs']);
+    expect(deck.turnOptions(parseCards('AsJh4d'), parseCards('7d'))).toEqual([parseCards('Qh')[0]]);
+    expect(deck.randomTurn(parseCards('Ks9h6d'), rngFromString('t'))).toBe(parseCards('2c')[0]);
+  });
+});

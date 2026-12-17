@@ -32,6 +32,15 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,json,woff2}'],
         navigateFallback: `${base}index.html`,
+        // Solver answers are too many to precache: each file is cached the first time it is used.
+        // File paths carry the data version, so a new data set never serves stale files.
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith(`${base}solver/`) && url.pathname.endsWith('.gz'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'solver-data', expiration: { maxEntries: 4000 } },
+          },
+        ],
       },
     }),
   ],

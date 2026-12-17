@@ -18,6 +18,7 @@ import {
   turnConceptTag,
 } from './concepts';
 import { curriculum } from './curriculum';
+import { type SolvedDeck, solvedDeck } from './solved';
 
 /*
  * Seeded spot generation. Same concept + same RNG state = same spot.
@@ -265,6 +266,21 @@ async function buildLine(
   return null;
 }
 
+/**
+ * A solved flop (of `type` when given) and, for a turn concept, one of its stored turn cards with
+ * the wanted tag (re-drawing flops that have none). Null when nothing fits.
+ */
+function dealSolved(deck: SolvedDeck, type: BoardTypeId | undefined, tag: TurnConceptTag | undefined, rng: Rng): { flop: Card[]; turn: Card | null } | null {
+  for (let redraw = 0; redraw < 50; redraw++) {
+    const flop = deck.randomFlop(rng, type);
+    if (!flop) return null;
+    if (!tag) return { flop, turn: null };
+    const opts = deck.turnOptions(flop).filter((c) => turnConceptTag(flop, c) === tag);
+    if (opts.length) return { flop, turn: opts[Math.floor(rng() * opts.length)] };
+  }
+  return null;
+}
+
 /** A turn card with the wanted concept tag, or null if none is left. */
 function pickTurn(flop: Card[], tag: TurnConceptTag, rng: Rng): Card | null {
   const options: Card[] = [];
@@ -282,10 +298,18 @@ export async function generatePostflopSpot(
   const p = parseConceptKey(conceptKey);
   if (p.module === 'preflop') throw new Error(`Not a postflop concept: ${conceptKey}`);
   const group = p.group as HandGroup;
+  // With solver data installed, deal only solved flops and turn cards (the model covers the rest
+  // only when a board type has no solved flop yet).
+  const deck = await solvedDeck(depth, p.opener);
+  let useDeck = deck && (p.module !== 'flop' || deck.types.has(p.boardType as BoardTypeId)) ? deck : null;
   for (let tries = 0; tries < MAX_BOARD_TRIES; tries++) {
-    let flop: Card[];
+    let flop: Card[] = [];
     let turn: Card | null = null;
-    if (p.module === 'flop') flop = randomFlop(rng, p.boardType as BoardTypeId);
+    const solved = useDeck ? dealSolved(useDeck, p.module === 'flop' ? (p.boardType as BoardTypeId) : undefined, p.turnTag, rng) : null;
+    if (useDeck && !solved && p.module === 'turn') useDeck = null; // no stored turn of this kind yet: use the model
+    if (solved) ({ flop, turn } = solved);
+    else if (useDeck) continue;
+    else if (p.module === 'flop') flop = randomFlop(rng, p.boardType as BoardTypeId);
     else {
       // Re-draw flops that can't take a turn of this tag (e.g. a two-tone flop for "flush draw
       // appears"): that costs no solve, so it doesn't use up a board try.

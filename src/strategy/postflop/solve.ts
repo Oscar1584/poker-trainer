@@ -229,7 +229,7 @@ export function realisation(p: PostflopParams, oop: boolean, rClass: number, chi
 
 export const now = (): number => (typeof performance !== 'undefined' ? performance.now() : 0);
 
-function weightedPercentiles(w: Float64Array, eq: Float64Array): Float64Array {
+export function weightedPercentiles(w: Float64Array, eq: Float64Array): Float64Array {
   const n = w.length;
   const idx = Array.from({ length: n }, (_, i) => i).sort((a, b) => eq[a] - eq[b] || a - b);
   let tot = 0;

@@ -52,7 +52,7 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
   const short = advantage ? [advantage, ...shortParts] : shortParts;
 
   const yourChoice = yourChoiceText(result, grade, spot, best, chosen);
-  const caveats = [
+  const caveats = result.source === 'solver' ? solverCaveats(result, grade, spot) : [
     T.caveats.model,
     checkBackUndervalued(result, grade) ? T.caveats.check_back_undervalued : T.caveats[`conf_${confidenceForChoice(result, grade, spot.pot)}`],
     spot.board.length === 4 ? T.caveats.river : '',
@@ -60,6 +60,17 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
     T.caveats.buckets,
   ].filter(Boolean);
   return { headline, short: short.slice(0, 4), detail: [...short.slice(4), ...detail], yourChoice, caveats };
+}
+
+function solverCaveats(result: StrategyResult, grade: GradeResult, spot: Spot): string[] {
+  const conf = confidenceForChoice(result, grade, spot.pot);
+  const expl = (result.facts.solverExploitability as number | undefined) ?? 0;
+  return [
+    fill(T.caveats.solver, { expl: (Math.round(expl * 100) / 100).toString() }),
+    conf === 'uncertain' ? T.caveats.conf_uncertain_solver : T.caveats[`conf_${conf}`],
+    spot.board.length === 4 ? T.caveats.river_solver : '',
+    T.caveats.unverified,
+  ].filter(Boolean);
 }
 
 function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, best: ActionEval, chosen: ActionEval): string {
@@ -82,7 +93,8 @@ function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, 
     const alt = result.actions.find((a) => a.id !== best.id);
     return alt ? fill(T.yourChoice.best_alt, { alt: alt.label, altLoss: bb2(best.ev - alt.ev) }) : T.yourChoice.best_only;
   }
-  if (grade.grade === 'acceptable') return fill(chosen.freq >= 0.25 ? T.yourChoice.acceptable_freq : T.yourChoice.acceptable_close, vars);
+  if (grade.grade === 'acceptable')
+    return fill(chosen.freq >= 0.25 ? T.yourChoice[result.source === 'solver' ? 'acceptable_freq_solver' : 'acceptable_freq'] : T.yourChoice.acceptable_close, vars);
   const c = chosen.id;
   const b = best.id;
   let key = 'generic';

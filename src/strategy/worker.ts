@@ -1,21 +1,21 @@
 /// <reference lib="webworker" />
-import { nodeContextLocal, postflopActionsLocal, postflopStrategyLocal } from './postflop/engine';
+import { actionsAny, nodeContextAny, strategyAny } from './postflop/router';
 import type { StrategyRequest, StrategyResponse } from './client';
 
-/** Strategy worker: solves flops and turns (cached) and answers spots off the main thread. */
+/** Strategy worker: answers spots off the main thread (solver data when solved, the model otherwise). */
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-ctx.onmessage = (e: MessageEvent<StrategyRequest>) => {
+ctx.onmessage = async (e: MessageEvent<StrategyRequest>) => {
   const req = e.data;
   let res: StrategyResponse;
   let transfer: Transferable[] = [];
   try {
     if (req.fn === 'strategy') {
-      res = { id: req.id, ok: true, result: postflopStrategyLocal(req.spot) };
+      res = { id: req.id, ok: true, result: await strategyAny(req.spot) };
     } else if (req.fn === 'actions') {
-      res = { id: req.id, ok: true, result: postflopActionsLocal(req.spot) };
+      res = { id: req.id, ok: true, result: await actionsAny(req.spot) };
     } else {
-      const result = nodeContextLocal(req.req);
+      const result = await nodeContextAny(req.req);
       res = { id: req.id, ok: true, result };
       transfer = [result.heroRange.buffer, result.villainRange.buffer];
     }
