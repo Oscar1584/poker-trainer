@@ -193,7 +193,7 @@ describe('session end-to-end with the real postflop model', () => {
     await closeDb(dbName);
   }, 180_000);
 
-  for (const [mode, style] of [['practice', 'quick'], ['rated', 'guided']] as const) {
+  for (const [mode, style] of [['practice', 'guided'], ['rated', 'quick']] as const) {
     it(`turn ${mode}, ${style}: deals, grades and logs turn decisions`, async () => {
       // One log for both runs: rated play draws only on concepts already seen in practice.
       const dbName = 'session-real-turn';

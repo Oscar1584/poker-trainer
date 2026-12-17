@@ -4,7 +4,7 @@ import type { Card } from '../core/cards';
 import { classifyHand } from '../core/handclass';
 import { comboIndex, handClassOf } from '../core/hands';
 import { rngFromString, type Rng } from '../core/rng';
-import { createEvent, weightFor, type DecisionDims, type DecisionEvent, type EventContext, type PokerEvent } from '../data/events';
+import { createEvent, effectiveWeight, weightFor, type DecisionDims, type DecisionEvent, type EventContext, type PokerEvent } from '../data/events';
 import { DEFAULT_DIFFICULTY_SEED, newDifficulty, spotOpponent, updateDifficulty } from '../learn/difficulty';
 import { newConceptState, scheduleConcept } from '../learn/fsrs';
 import { DEFAULT_TAU, gradeScore, rateDecision } from '../learn/glicko2';
@@ -159,6 +159,8 @@ interface Source {
 }
 
 export function createSession(options: SessionOptions, deps: SessionDeps): TrainerSession {
+  // Guided questions can give the answer away, so Rated always plays Quick.
+  if (options.mode === 'rated' && options.style !== 'quick') options = { ...options, style: 'quick' };
   const startedAt = deps.now();
   const sessionId = deps.sessionId ?? `s-${startedAt.toString(36)}-${(deps.seed >>> 0).toString(36)}`;
   const contentVersion = deps.contentVersion ?? contentVersionFile.contentVersion;
@@ -783,7 +785,7 @@ export function applyDecision(derived: DerivedState, e: DecisionEvent): void {
     diff = newDifficulty(DEFAULT_DIFFICULTY_SEED);
     derived.difficulty.set(ck, diff);
   }
-  const w = Math.min(1, Math.max(0, e.weight));
+  const w = effectiveWeight(e);
   const evLoss = Math.max(0, e.evLoss);
   if (w > 0) {
     const overall = derived.ratings.overall;

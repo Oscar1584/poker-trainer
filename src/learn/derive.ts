@@ -30,7 +30,7 @@ import {
   type FlagEvent,
   type PokerEvent,
 } from '../data/events';
-import { isEvent } from '../data/events';
+import { effectiveWeight, isEvent } from '../data/events';
 import type { ActionId, Grade } from '../strategy/types';
 import { DEFAULT_TAU, gradeScore, newRating, rateDecision, type GlickoRating } from './glicko2';
 import { DEFAULT_DIFFICULTY_SEED, newDifficulty, spotOpponent, updateDifficulty, type Difficulty } from './difficulty';
@@ -261,7 +261,7 @@ export function deriveState(events: readonly unknown[], opts: DeriveOptions = {}
             }
           }
         }
-        const w = Math.min(1, Math.max(0, e.weight));
+        const w = effectiveWeight(e);
         const counted = w > 0;
         const ck = e.conceptKey;
 

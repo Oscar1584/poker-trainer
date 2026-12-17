@@ -48,7 +48,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
           </li>
           <li>
             <b>Guided</b> asks two or three quick questions first (who has the range advantage, who has the strongest hands, what your hand wants).
-            <b> Quick</b> goes straight to the decision.
+            <b> Quick</b> goes straight to the decision. Rated sessions are always Quick, because the guided questions can hint at the answer.
           </li>
           <li>
             Your history is stored on this device as a log of decisions. Your rating, EV-loss charts, leaks and review schedule are all worked out from it.

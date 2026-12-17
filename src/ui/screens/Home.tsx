@@ -25,6 +25,8 @@ export function Home() {
   const active = useStore(sessionStore);
   const [mode, setMode] = useState<Mode>(settings.defaultMode);
   const [style, setStyle] = useState<Style>(settings.defaultStyle);
+  // Guided questions can give the answer away, so Rated always plays Quick.
+  const effectiveStyle: Style = mode === 'rated' ? 'quick' : style;
   const [available, setAvailable] = useState<Module[]>(['preflop', 'flop']);
   const [boardTypes, setBoardTypes] = useState<{ id: string; name: string }[]>([]);
   const [stats, setStats] = useState<TodayStats | null | 'error'>(null);
@@ -54,7 +56,7 @@ export function Home() {
     setStarting(true);
     const options: SessionOptions = {
       mode,
-      style,
+      style: effectiveStyle,
       modules: effectiveModules,
       positions: settings.positions.length ? (settings.positions as Seat[]) : undefined,
       boardTypes: showBoards && settings.boardTypes.length ? settings.boardTypes : undefined,
@@ -137,16 +139,20 @@ export function Home() {
             <span class="setup-k">Style</span>
             <Seg<Style>
               label="Style"
-              value={style}
+              value={effectiveStyle}
               onChange={setStyle}
               options={[
-                { id: 'guided', label: 'Guided' },
+                { id: 'guided', label: 'Guided', disabled: mode === 'rated', hint: mode === 'rated' ? 'Rated always plays Quick' : undefined },
                 { id: 'quick', label: 'Quick' },
               ]}
             />
           </div>
           <p class="note setup-note">
-            {style === 'guided' ? 'A few short reasoning questions before you act.' : 'Straight to the decision.'}
+            {mode === 'rated'
+              ? 'Rated always plays Quick: the guided questions can hint at the answer.'
+              : style === 'guided'
+                ? 'A few short reasoning questions before you act.'
+                : 'Straight to the decision.'}
           </p>
           <div class="setup-row">
             <span class="setup-k">Length</span>

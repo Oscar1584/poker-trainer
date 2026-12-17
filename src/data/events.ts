@@ -139,6 +139,16 @@ export function weightFor(mode: DecisionMode, variant: DecisionVariant): Decisio
   return mode === 'rated' ? 1 : 0.5;
 }
 
+/**
+ * Weight a stored decision carries in the rating replay. Guided questions can hint at the answer,
+ * so a rated decision made with them (possible before Rated always played Quick) counts like
+ * practice.
+ */
+export function effectiveWeight(e: Pick<DecisionEvent, 'weight' | 'mode' | 'guided'>): number {
+  const w = Math.min(1, Math.max(0, e.weight));
+  return e.mode === 'rated' && e.guided ? Math.min(w, weightFor('practice', 'new')) : w;
+}
+
 const KINDS: ReadonlySet<string> = new Set<EventKind>(['decision', 'flag', 'session_start', 'session_end', 'setting']);
 const GRADES: ReadonlySet<string> = new Set<Grade>(['best', 'acceptable', 'mistake']);
 const VARIANTS: ReadonlySet<string> = new Set<DecisionVariant>(['new', 'review', 'relearn_exact', 'rated']);

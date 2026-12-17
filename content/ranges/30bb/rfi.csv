@@ -788,7 +788,7 @@ CO,96o,fold,fold,0.000,
 CO,86o,fold,fold,0.000,
 CO,76o,fold,fold,0.000,
 CO,66,raise,raise,1.000,
-CO,65s,raise,raise|fold,0.503,
+CO,65s,raise,raise,1.000,corrected
 CO,64s,fold,fold,0.000,
 CO,63s,fold,fold,0.000,
 CO,62s,fold,fold,0.000,

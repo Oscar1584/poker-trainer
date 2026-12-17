@@ -413,3 +413,17 @@ describe('incremental learning state', () => {
     expect(checked).toBeGreaterThan(30);
   });
 });
+
+describe('rated mode never shows guided questions', () => {
+  it('forces quick style and keeps old rated + guided decisions at practice weight', async () => {
+    const { effectiveWeight } = await import('../src/data/events');
+    expect(effectiveWeight({ weight: 1, mode: 'rated', guided: true })).toBe(0.5);
+    expect(effectiveWeight({ weight: 1, mode: 'rated', guided: false })).toBe(1);
+    expect(effectiveWeight({ weight: 0.5, mode: 'practice', guided: true })).toBe(0.5);
+    expect(effectiveWeight({ weight: 0, mode: 'rated', guided: true })).toBe(0);
+    const s = createSession({ mode: 'rated', style: 'guided', modules: ['preflop'], newPerDay: 10 }, harness().deps);
+    expect(s.options.style).toBe('quick');
+    const p = createSession({ mode: 'practice', style: 'guided', modules: ['preflop'], newPerDay: 10 }, harness().deps);
+    expect(p.options.style).toBe('guided');
+  });
+});

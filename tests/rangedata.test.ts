@@ -55,7 +55,7 @@ describe('rfi.csv', () => {
   });
 
   it('opens the expected share of hands per seat', () => {
-    const expected: Record<RfiSeat, number> = { UTG: 17.65, 'UTG+1': 19.61, LJ: 23.83, HJ: 27.6, CO: 34.69, BTN: 46.15 };
+    const expected: Record<RfiSeat, number> = { UTG: 17.65, 'UTG+1': 19.61, LJ: 23.83, HJ: 27.6, CO: 34.84, BTN: 46.15 };
     for (const seat of RFI_SEATS) {
       const c = RFI.get(seat)!;
       expect(pctOf((h) => rfiWeight(c.get(h)!))).toBeCloseTo(expected[seat], 1);
@@ -63,8 +63,7 @@ describe('rfi.csv', () => {
   });
 
   it('nests from early to late seats, apart from known deliberate corrections', () => {
-    // CO 65s is a borderline open (raise|fold, weight 0.5) while HJ 65s is a full raise after a correction.
-    const knownExceptions = new Set(['HJ>CO 65s']);
+    const knownExceptions = new Set<string>();
     const found: string[] = [];
     for (let i = 0; i + 1 < RFI_SEATS.length; i++) {
       const a = RFI.get(RFI_SEATS[i])!;
