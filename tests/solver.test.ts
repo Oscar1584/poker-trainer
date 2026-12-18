@@ -4,12 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { canonicalFlop } from '../src/core/board';
 import { cardToString, parseCards } from '../src/core/cards';
 import { rngFromString } from '../src/core/rng';
-import { makeDeck } from '../src/spots/solved';
+import { clearSolvedDecks, makeDeck, solvedDeck } from '../src/spots/solved';
 import { gradeAction } from '../src/strategy/grade';
 import { explainPostflop } from '../src/strategy/postflop/explain';
 import { strategyAny } from '../src/strategy/postflop/router';
 import { locate, solverActions, solverNodeContext, solverStrategy } from '../src/strategy/solver/answer';
-import { canonicalPerms, inversePerm, permCard, setSolverLoader } from '../src/strategy/solver/store';
+import { canonicalPerms, inversePerm, permCard, setSolverLoader, solverIndex } from '../src/strategy/solver/store';
 import { flopSpot, turnSpot } from './postflop-helpers';
 
 // A small real data set: BTN vs BB on AsJh4d, its flop decisions and the 7d turn after the flop
@@ -160,5 +160,17 @@ describe('solved deck', () => {
     expect(deck.turnOptions(parseCards('AhJs4c')).map(cardToString).sort()).toEqual(['7c', 'Qs']);
     expect(deck.turnOptions(parseCards('AsJh4d'), parseCards('7d'))).toEqual([parseCards('Qh')[0]]);
     expect(deck.randomTurn(parseCards('Ks9h6d'), rngFromString('t'))).toBe(parseCards('2c')[0]);
+  });
+});
+
+describe('without solver data', () => {
+  it('treats an HTML page in place of the index (a development server) as no data', async () => {
+    const html = new TextEncoder().encode('<!doctype html><html></html>').buffer;
+    setSolverLoader(async () => html);
+    clearSolvedDecks();
+    expect(await solverIndex()).toBeNull();
+    expect(await solvedDeck(30, 'BTN')).toBeNull();
+    setSolverLoader(fixtureLoader);
+    clearSolvedDecks();
   });
 });

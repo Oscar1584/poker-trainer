@@ -58,7 +58,17 @@ export function setSolverLoader(l: SolverLoader | null): void {
 export function solverIndex(): Promise<SolverIndex | null> {
   if (!indexP) {
     indexP = loader('index.json').then(
-      (b) => (b ? (JSON.parse(new TextDecoder().decode(b)) as SolverIndex) : null),
+      (b) => {
+        if (!b) return null;
+        // A development server answers a missing file with the app's HTML page: treat anything that
+        // isn't a solver index as "no solver data".
+        try {
+          const idx = JSON.parse(new TextDecoder().decode(b)) as SolverIndex;
+          return idx && typeof idx === 'object' && idx.flops ? idx : null;
+        } catch {
+          return null;
+        }
+      },
       () => null,
     );
   }
