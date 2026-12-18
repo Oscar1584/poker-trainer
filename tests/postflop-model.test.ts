@@ -123,13 +123,12 @@ describe('postflop model', () => {
 
   it('uses the legal menus at 30bb (no 3x raise against the large bet)', () => {
     const t = sol.tree;
-    expect(t.ipActs.map((a) => a.id)).toEqual(['check', 'bet:small', 'bet:medium', 'bet:large']);
+    expect(t.ipActs.map((a) => a.id)).toEqual(['check', 'bet:small', 'bet:large']);
     expect(t.pot0).toBeCloseTo(5.9, 6);
     expect(t.behind0).toBeCloseTo(26.8, 6);
     const ids = (k: number) => t.bets[k]!.bbActs.map((a) => a.id);
     expect(ids(1)).toEqual(['fold', 'call', 'raise:3x', 'allin']);
-    expect(ids(2)).toEqual(['fold', 'call', 'raise:3x', 'allin']);
-    expect(ids(3)).toEqual(['fold', 'call', 'allin']);
+    expect(ids(2)).toEqual(['fold', 'call', 'allin']);
     expect(t.bets[1]!.xr[2]!.ipActs.map((a) => a.id)).toEqual(['fold', 'call', 'allin']);
     expect(t.bets[1]!.xr[3]!.ipActs.map((a) => a.id)).toEqual(['fold', 'call']);
   });
@@ -143,7 +142,7 @@ describe('postflop model', () => {
 
   it('spot EVs match the solved arrays for every node', () => {
     const rng = mulberry32(9);
-    const lines: string[][] = [[], ['bet:small'], ['bet:large'], ['bet:medium', 'raise:3x'], ['bet:small', 'allin']];
+    const lines: string[][] = [[], ['bet:small'], ['bet:large'], ['bet:small', 'raise:3x'], ['bet:small', 'allin']];
     for (const line of lines) {
       const side = line.length === 1 ? sol.bb : sol.ip;
       for (let t = 0; t < 12; t++) {
@@ -177,7 +176,7 @@ describe('postflop model', () => {
     // A hand UTG never opens (72o) still gets an answer.
     const r = postflopStrategyLocal(flopSpot('UTG', 'AsKd5c', '7d2h'));
     expect(r.facts.heroInRange).toBe(false);
-    expect(r.actions.length).toBe(4);
+    expect(r.actions.length).toBe(3);
   });
 
   it('hand groups follow strength and draws', () => {
@@ -206,7 +205,7 @@ describe('postflop model', () => {
     expect(f.spr).toBeCloseTo(26.8 / 5.9, 1);
     const cats = (f.categories as { hero: Record<string, number> }).hero;
     expect(Object.values(cats).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
-    expect(Object.keys(r.aggregates!.villainResponse!)).toEqual(['bet:small', 'bet:medium', 'bet:large']);
+    expect(Object.keys(r.aggregates!.villainResponse!)).toEqual(['bet:small', 'bet:large']);
     const agg = r.aggregates!.heroRange!;
     expect(Object.values(agg).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
     // Display: grids with weights, action shares and hit shares.
@@ -215,7 +214,7 @@ describe('postflop model', () => {
   });
 
   it('BB facing a bet gets pot odds and the raiser answers to a raise', async () => {
-    const spot = flopSpot('UTG', 'AsKd5c', 'Kh9h', ['bet:medium']);
+    const spot = flopSpot('UTG', 'AsKd5c', 'Kh9h', ['bet:small']);
     const r = await getStrategy(spot);
     expect(r.facts.potOdds).toBeCloseTo(spot.toCall / (spot.pot + spot.toCall), 2);
     expect(r.aggregates!.villainResponse!['raise:3x']).toBeDefined();
@@ -234,7 +233,7 @@ describe('postflop model', () => {
     expect(Object.values(c0.heroActionFreqs).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
     const live = c0.heroGroups.filter((g, i) => c0.heroRange[i] > 0 && g !== '').length;
     expect(live).toBe(c0.heroRange.filter((x) => x > 0).length);
-    const bet = legalActions(flopSpot('UTG', board, 'QhQd')).find((a) => a.id === 'bet:medium')!;
+    const bet = legalActions(flopSpot('UTG', board, 'QhQd')).find((a) => a.id === 'bet:small')!;
     const hist = [{ street: 'flop' as const, seat: 'BB' as const, action: { kind: 'check' as const } }, { street: 'flop' as const, seat: 'UTG' as const, action: bet.action }];
     const c1 = await nodeContext({ depth: 30, opener: 'UTG', board, node: 'flop_bb_vs_cbet', postflopHistory: hist });
     expect(c1.heroSeat).toBe('BB');
@@ -242,7 +241,7 @@ describe('postflop model', () => {
     const bbR = bbCallingRange('UTG');
     for (let c = 0; c < NUM_COMBOS; c++) if (c1.heroRange[c] > 0) expect(c1.heroRange[c]).toBeCloseTo(bbR[c], 9);
     const s = getSolution('UTG', board);
-    const ref = { node: 'flop_bb_vs_cbet' as const, k: 2, ai: -1 };
+    const ref = { node: 'flop_bb_vs_cbet' as const, k: 1, ai: -1 };
     expect(heroReach(s, ref).length).toBe(s.bb.n);
     expect(nodeAggregate(s, ref)).toEqual(c1.heroActionFreqs);
     const ipR = openingRange('UTG');

@@ -8,7 +8,7 @@ import { ALL_CLASSES, CLASS_COMBOS, COMBO_CARDS, NUM_COMBOS, comboIndex } from '
 import { type PreparedBoard, prepareBoard, sweepPrepared } from '../../equity/prepared';
 import { legalActions } from '../actions';
 import { configFor, replay, srpPreflopHistory as srpPreflop } from '../game';
-import { acceptableLoss, confidenceFromGap, finalizeActions } from '../grade';
+import { acceptableLoss, actionKind, decisionGap, finalizeActions, sizeGap, solverConfidence } from '../grade';
 import type { NodeContext, NodeContextRequest } from '../postflop/context';
 import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
 import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
@@ -76,7 +76,7 @@ function token(h: HistoryItem): string {
   return '?';
 }
 
-const LINE_KEYS: Record<string, string> = { 'X X': 'x', 'X B195 C': 's', 'X B325 C': 'm', 'X B443 C': 'l' };
+const LINE_KEYS: Record<string, string> = { 'X X': 'x', 'X B195 C': 's', 'X B443 C': 'l' };
 
 /** Is this flop (and turn card) solved for the opener? */
 export async function solverHas(depth: number, opener: Seat, board: readonly Card[]): Promise<boolean> {
@@ -422,7 +422,7 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   node.actions.forEach((t, a) => (nodeAggregate[e.tokens.get(t)!] = r3(mix[a])));
   const villainResponse = villainResponses(L, e.tokens);
   const lineShare = opponentLineShare(L);
-  let confidence = confidenceFromGap(actions, spot.pot);
+  let confidence = solverConfidence(actions, bestId);
   const uncertainWhy = lineShare < RARE_LINE ? 'solver_rare_line' : null;
   if (uncertainWhy) confidence = 'uncertain';
 
@@ -464,9 +464,16 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   const evs = actions.map((a) => a.ev);
   const spread = Math.max(...evs) - Math.min(...evs);
   if (actions.length > 1) {
-    const gap = actions[0].ev - actions[1].ev;
     if (spread <= acceptableLoss(spot.pot)) reasons.push({ key: 'solver_all_close', level: 'short', vars: { spread: spread.toFixed(2) } });
-    else if (gap > EV_NOISE) reasons.push({ key: 'solver_gap', level: 'detail', vars: { best: actions[0].label, second: actions[1].label, gap: gap.toFixed(2) } });
+    else {
+      // Whether to bet (or fold, call, raise) first; the size second.
+      const top = [...actions].sort((a, b) => b.ev - a.ev)[0];
+      const other = actions.filter((a) => actionKind(a.id) !== actionKind(top.id)).sort((a, b) => b.ev - a.ev)[0];
+      const gap = decisionGap(actions);
+      if (other && gap > EV_NOISE) reasons.push({ key: 'solver_gap', level: 'short', vars: { best: top.label, second: other.label, gap: gap.toFixed(2) } });
+      const sz = sizeGap(actions);
+      if (sz) reasons.push({ key: sz.gap <= EV_NOISE ? 'solver_size_close' : 'solver_size_gap', level: 'short', vars: { best: sz.best.label, second: sz.other.label, gap: sz.gap.toFixed(2) } });
+    }
   }
   for (const [id, resp] of Object.entries(villainResponse)) {
     const parts = Object.entries(resp)

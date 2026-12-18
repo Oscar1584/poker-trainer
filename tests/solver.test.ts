@@ -55,7 +55,7 @@ describe('solver answers', () => {
     expect(a?.source).toBe('solver');
     expect(b?.actions).toEqual(a?.actions);
     const ids = a!.actions.map((x) => x.id).sort();
-    expect(ids).toEqual(['bet:large', 'bet:medium', 'bet:small', 'check']);
+    expect(ids).toEqual(['bet:large', 'bet:small', 'check']);
     // Best: among the options within 0.02bb of the top EV, the one the solver plays most.
     expect(a!.bestId).toBe(a!.actions[0].id);
     const top = Math.max(...a!.actions.map((x) => x.ev));
@@ -87,7 +87,7 @@ describe('solver answers', () => {
     expect(probe?.node).toBe('turn_bb_probe');
     expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '2c', 'QcQd', 'bet:small', ['check']))).toBeNull();
     // A turn line whose flop file is not in the fixture (the 55% c-bet called).
-    expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:medium', ['check']))).toBeNull();
+    expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:large', ['check']))).toBeNull();
   });
 
   it('gives no answer for unsolved flops, other openers or hands outside the range', async () => {

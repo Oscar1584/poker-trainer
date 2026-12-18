@@ -52,21 +52,41 @@ export const GRADE_LABEL: Record<Grade, string> = { best: 'Best', acceptable: 'A
 export const CONFIDENCE: Record<Confidence, { label: string; help: string }> = {
   clear: {
     label: 'Clear-cut',
-    help: 'Clear-cut: the best action is well ahead of every alternative. Learn this one as a rule.',
+    help: 'Clear-cut: the decision (check or bet, fold, call or raise) is well decided here. Learn this one as a rule. The bet size can still be close.',
   },
   standard: {
     label: 'Standard',
-    help: 'Standard: a well-established answer. The best action is ahead by a meaningful margin, but not by a lot.',
+    help: 'Standard: a well-established answer. The best kind of action is ahead by a meaningful margin, but not by a lot.',
   },
   close: {
     label: 'Close',
-    help: 'Close: the top options are within a small margin of each other. Either is fine; focus on the reasoning.',
+    help: 'Close: even the choice between checking and betting (or folding, calling and raising) is within a small margin. Either is fine; focus on the reasoning.',
   },
   uncertain: {
     label: 'Uncertain',
     help: 'Uncertain: the model is extrapolating here (an unusual board or very low SPR). Treat the answer as a rough guide.',
   },
 };
+
+/** Solver answers rate how consistently the solver plays the hand, not the EV gap (which is usually tiny). */
+export const SOLVER_CONFIDENCE_HELP: Record<Exclude<Confidence, 'uncertain'>, string> = {
+  clear: 'Clear-cut: the solver plays this hand this way (check or bet; fold, call or raise) at least 90% of the time. Learn it as a rule, even when the EV difference is small. The bet size can still be close.',
+  standard: 'Standard: the solver plays this hand this way 70-90% of the time.',
+  close: 'Close: the solver mixes with this hand, so more than one kind of play is part of the strategy. Focus on the reasoning.',
+};
+/** Same, for a mistake: how rarely the solver plays the hand the way chosen. */
+export const SOLVER_MISTAKE_HELP: Record<Exclude<Confidence, 'uncertain'>, string> = {
+  clear: 'Clear-cut: the solver almost never plays this hand the way you chose (at most 10% of the time, any size).',
+  standard: 'Standard: the solver rarely plays this hand the way you chose (at most 30% of the time, any size).',
+  close: 'Close: the solver often plays this hand this way, but not at this size.',
+};
+
+/** Label and help for a confidence level, worded for the answer's source. */
+export function confidenceInfo(conf: Confidence, source: string, mistake = false): { label: string; help: string } {
+  const base = CONFIDENCE[conf] ?? CONFIDENCE.standard;
+  if (source !== 'solver' || conf === 'uncertain') return base;
+  return { label: base.label, help: (mistake ? SOLVER_MISTAKE_HELP : SOLVER_CONFIDENCE_HELP)[conf] };
+}
 
 /** Honest label for where an answer comes from. Estimates are never presented as solver output. */
 export function sourceLabel(result: Pick<StrategyResult, 'source' | 'node'>): string {

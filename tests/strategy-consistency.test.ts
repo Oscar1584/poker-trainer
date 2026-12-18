@@ -122,7 +122,7 @@ describe('flop model consistency (seeded random spots)', () => {
     let count = 0;
     const perNode: Record<string, number> = {};
     for (const opener of OPENERS) {
-      for (let b = 0; b < 4; b++) {
+      for (let b = 0; b < 5; b++) {
         const board = randomFlop(rng);
         const sol = getSolution(opener, board);
         for (const c of casesFor(sol, opener, board, rng)) {
@@ -148,7 +148,7 @@ describe('flop model consistency (seeded random spots)', () => {
         let top = 0;
         for (let c = 0; c < 1326; c++) top = Math.max(top, sol.strengthNow[c]);
         let checked = 0;
-        const lines: string[][] = [[], ['bet:small'], ['bet:medium'], ['bet:large'], ['bet:small', 'raise:3x'], ['bet:medium', 'allin'], ['bet:large', 'allin']];
+        const lines: string[][] = [[], ['bet:small'], ['bet:large'], ['bet:small', 'raise:3x'], ['bet:small', 'allin'], ['bet:large', 'allin']];
         for (const line of lines) {
           const side = line.length === 1 ? sol.bb : sol.ip;
           for (let i = 0; i < side.n; i++) {
@@ -178,7 +178,7 @@ describe('flop model consistency (seeded random spots)', () => {
         for (let j = 0; j < sol.bb.n; j++) {
           if (sol.bb.hc[j].made !== 'set') continue;
           const [x, y] = COMBO_CARDS[sol.bb.combo[j]];
-          for (const size of ['bet:small', 'bet:medium', 'bet:large']) {
+          for (const size of ['bet:small', 'bet:large']) {
             const r = postflopStrategyLocal(flopSpot(opener, board, [x, y], [size]));
             expect(r.bestId).not.toBe('fold');
             expect(r.actions.find((a) => a.id === 'fold')!.freq).toBe(0);
@@ -278,7 +278,7 @@ describe('turn model consistency (seeded random spots)', () => {
     const perOpener: Record<string, Set<string>> = {};
     for (const opener of OPENERS) {
       perOpener[opener] = new Set();
-      for (let b = 0; b < 4; b++) {
+      for (let b = 0; b < 5; b++) {
         const flop = randomFlop(rng);
         const fs = getSolution(opener, flop);
         for (const flopLine of ['x', ...fs.tree.ipActs.filter((a) => a.action.kind === 'bet').map((a) => a.id)]) {
@@ -312,7 +312,7 @@ describe('turn model consistency (seeded random spots)', () => {
       for (const [f, t, line] of [
         ['Kc7d2h', '9s', 'bet:small'],
         ['9h8h4c', '2h', 'x'],
-        ['AsQs5d', 'Kd', 'bet:medium'],
+        ['AsQs5d', 'Kd', 'bet:large'],
         ['Th9c6d', '7s', 'x'],
       ] as const) {
         const flop = parseCards(f);

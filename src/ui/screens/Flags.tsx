@@ -7,7 +7,7 @@ import { Table } from '../components/Table';
 import { type LoadedData, loadData, invalidateData, setRegradeResults } from '../data';
 import { fmtDateTime, fmtLoss, fmtPct, fmtSigned, plural } from '../format';
 import { type RegradeChangeRow, loadRegrade } from '../integrations';
-import { CONFIDENCE, GRADE_LABEL, actionColor, actionIdLabel, conceptLabelFromDims, loadBoardTypes, sourceLabel } from '../names';
+import { CONFIDENCE, GRADE_LABEL, actionColor, actionIdLabel, confidenceInfo, conceptLabelFromDims, loadBoardTypes, sourceLabel } from '../names';
 import { historyLines, spotToTableView } from '../tableView';
 import { toast } from '../store';
 
@@ -224,7 +224,7 @@ function FlagDetail({ row, onClose }: { row: FlagRow; onClose: () => void }) {
           {state.grade && (
             <p>
               Your choice now grades as <span class={`grade-s ${state.grade.grade}`}>{GRADE_LABEL[state.grade.grade]}</span> {state.grade.grade !== 'best' && fmtLoss(state.grade.evLoss)}{' '}
-              <span class={`chip ${state.result.confidence}`} title={CONFIDENCE[state.result.confidence]?.help}>
+              <span class={`chip ${state.result.confidence}`} title={confidenceInfo(state.result.confidence, state.result.source).help}>
                 {CONFIDENCE[state.result.confidence]?.label}
               </span>
             </p>

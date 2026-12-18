@@ -14,7 +14,6 @@
     "betSizes": {
       "flop": [
         { "id": "small", "label": "Small (33%)", "potFraction": 0.33 },
-        { "id": "medium", "label": "Medium (55%)", "potFraction": 0.55 },
         { "id": "large", "label": "Large (75%)", "potFraction": 0.75 }
       ],
       "turn": [

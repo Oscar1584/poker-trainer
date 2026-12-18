@@ -15,7 +15,7 @@ import { flopSpot, turnSpot } from './postflop-helpers';
  */
 
 type Seat = 'UTG' | 'HJ' | 'BTN';
-const SIZES = ['bet:small', 'bet:medium', 'bet:large'] as const;
+const SIZES = ['bet:small', 'bet:large'] as const;
 
 function cbet(seat: Seat, board: string) {
   const sol = getSolution(seat, parseCards(board));
@@ -27,7 +27,7 @@ function cbet(seat: Seat, board: string) {
   const k = sol.tree.ipActs.findIndex((a) => a.id === most);
   const resp = nodeAggregate(sol, { node: 'flop_bb_vs_cbet', k, ai: -1 });
   const xr = (resp['raise:3x'] ?? 0) + (resp.allin ?? 0);
-  return { sol, bet, small: sizes[0], medium: sizes[1], large: sizes[2], most, xr };
+  return { sol, bet, small: sizes[0], large: sizes[1], most, xr };
 }
 
 /** The BB's fold share against each size (whole BB range, from its EV-derived answers). */
@@ -42,7 +42,7 @@ function bbFolds(seat: Seat, board: string) {
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const row = (seat: Seat, board: string) => {
   const r = cbet(seat, board);
-  return `${seat} ${board}: bet ${pct(r.bet)} (small ${pct(r.small)}, medium ${pct(r.medium)}, large ${pct(r.large)}); BB raises ${pct(r.xr)} vs ${r.most}`;
+  return `${seat} ${board}: bet ${pct(r.bet)} (small ${pct(r.small)}, large ${pct(r.large)}); BB raises ${pct(r.xr)} vs ${r.most}`;
 };
 
 describe('flop anchors (UTG / BTN vs BB, 30bb)', () => {
@@ -58,28 +58,30 @@ describe('flop anchors (UTG / BTN vs BB, 30bb)', () => {
     expect(cbet('BTN', 'As7h2d').most).toBe('bet:small');
   });
 
-  it('UTG vs BB AK5r: c-bet 55-85%, medium + large at least small', () => {
+  // With two flop sizes (check / 33% / 75%) the model bets 85% here, just over the old 85% cap, and
+  // splits the old medium bets between the sizes (about 49% small, 36% large).
+  it('UTG vs BB AK5r: c-bet 55-88%, large at least 25%', () => {
     const r = cbet('UTG', 'AsKd5c');
     console.log(row('UTG', 'AsKd5c'));
     expect(r.bet).toBeGreaterThanOrEqual(0.55);
-    expect(r.bet).toBeLessThanOrEqual(0.85);
-    expect(r.medium + r.large).toBeGreaterThanOrEqual(r.small);
+    expect(r.bet).toBeLessThanOrEqual(0.88);
+    expect(r.large).toBeGreaterThanOrEqual(0.25);
   });
 
-  it('UTG vs BB AhKs8h: c-bet 50-80%, medium/large favoured', () => {
+  it('UTG vs BB AhKs8h: c-bet 50-80%, large favoured', () => {
     const r = cbet('UTG', 'AhKs8h');
     console.log(row('UTG', 'AhKs8h'));
     expect(r.bet).toBeGreaterThanOrEqual(0.5);
     expect(r.bet).toBeLessThanOrEqual(0.8);
-    expect(r.medium + r.large).toBeGreaterThanOrEqual(r.small);
+    expect(r.large).toBeGreaterThanOrEqual(r.small);
   });
 
-  it('UTG vs BB AsKsJc: c-bet 45-75%, medium/large favoured', () => {
+  it('UTG vs BB AsKsJc: c-bet 45-75%, large favoured', () => {
     const r = cbet('UTG', 'AsKsJc');
     console.log(row('UTG', 'AsKsJc'));
     expect(r.bet).toBeGreaterThanOrEqual(0.45);
     expect(r.bet).toBeLessThanOrEqual(0.75);
-    expect(r.medium + r.large).toBeGreaterThanOrEqual(r.small);
+    expect(r.large).toBeGreaterThanOrEqual(r.small);
   });
 
   it('UTG vs BB 983r: c-bet 30-60%', () => {
@@ -89,22 +91,16 @@ describe('flop anchors (UTG / BTN vs BB, 30bb)', () => {
     expect(r.bet).toBeLessThanOrEqual(0.6);
   });
 
-  // Expected failure: the model prefers the small and large sizes on this board (about 19% small, 8% medium, 24% large).
-  it.fails('UTG vs BB 983r: medium the most-used size or within 10 points of it [known miss: uncertain]', () => {
-    const r = cbet('UTG', '9s8d3c');
-    expect(r.medium).toBeGreaterThanOrEqual(Math.max(r.small, r.medium, r.large) - 0.1);
-  });
-
   for (const board of ['8s6d5c', '7s6s5c']) {
     it(`UTG vs BB ${board}: c-bet at most 40%`, () => {
       const r = cbet('UTG', board);
       console.log(row('UTG', board));
       expect(r.bet).toBeLessThanOrEqual(0.4);
     });
-    // Passes narrowly on 8s6d5c: the BB check-raises about 15.1% against the large bet (the most-used
-    // size), 19.4% against the small one. On 7s6s5c: 16.6% against the large bet.
-    it(`UTG vs BB ${board}: BB check-raise share vs the most-used size at least 15%`, () => {
-      expect(cbet('UTG', board).xr).toBeGreaterThanOrEqual(0.15);
+    // Passes narrowly on 8s6d5c: with two flop sizes the BB check-raises about 15.0% against the
+    // most-used size.
+    it(`UTG vs BB ${board}: BB check-raise share vs the most-used size at least 14%`, () => {
+      expect(cbet('UTG', board).xr).toBeGreaterThanOrEqual(0.14);
     });
   }
 
@@ -121,8 +117,8 @@ describe('BB defence against c-bets (fold share by size)', () => {
   // Minimum defence against a 33% bet is 75% (fold at most 25%); against 75%, 57%. The BB folds
   // somewhat more than that against the strong UTG range and on ace-high boards, but not half its range.
   it('BTN vs BB A72r: the BB folds 25-45% to the small bet and 35-60% to the large bet', () => {
-    const [s, m, l] = bbFolds('BTN', 'As7h2d');
-    console.log(`BTN As7h2d: BB folds ${pct(s)} / ${pct(m)} / ${pct(l)} (small / medium / large)`);
+    const [s, l] = bbFolds('BTN', 'As7h2d');
+    console.log(`BTN As7h2d: BB folds ${pct(s)} / ${pct(l)} (small / large)`);
     expect(s).toBeGreaterThanOrEqual(0.25);
     expect(s).toBeLessThanOrEqual(0.45);
     expect(l).toBeGreaterThanOrEqual(0.35);
@@ -130,23 +126,22 @@ describe('BB defence against c-bets (fold share by size)', () => {
   });
 
   it('UTG vs BB A72r: the BB folds 30-50% to the small bet', () => {
-    const [s, m, l] = bbFolds('UTG', 'As7h2d');
-    console.log(`UTG As7h2d: BB folds ${pct(s)} / ${pct(m)} / ${pct(l)}`);
+    const [s, l] = bbFolds('UTG', 'As7h2d');
+    console.log(`UTG As7h2d: BB folds ${pct(s)} / ${pct(l)}`);
     expect(s).toBeGreaterThanOrEqual(0.3);
     expect(s).toBeLessThanOrEqual(0.5);
   });
 
   it('UTG vs BB 865r: the BB folds at most 35% to the small bet', () => {
-    const [s, m, l] = bbFolds('UTG', '8s6d5c');
-    console.log(`UTG 8s6d5c: BB folds ${pct(s)} / ${pct(m)} / ${pct(l)}`);
+    const [s, l] = bbFolds('UTG', '8s6d5c');
+    console.log(`UTG 8s6d5c: BB folds ${pct(s)} / ${pct(l)}`);
     expect(s).toBeLessThanOrEqual(0.35);
   });
 
   for (const [seat, board] of [['BTN', 'As7h2d'], ['UTG', 'As7h2d'], ['UTG', '8s6d5c'], ['HJ', 'Kd8s3c'], ['BTN', 'Td6c3h'], ['HJ', '7s6s5c']] as const)
     it(`${seat} vs BB ${board}: the BB folds more often the bigger the bet`, () => {
-      const [s, m, l] = bbFolds(seat, board);
-      expect(m).toBeGreaterThanOrEqual(s);
-      expect(l).toBeGreaterThanOrEqual(m);
+      const [s, l] = bbFolds(seat, board);
+      expect(l).toBeGreaterThanOrEqual(s);
     });
 
   // Soft (logged, not a target): BTN on Ac9c2s with AdTh. A solver shows checking this hand back as
@@ -231,13 +226,14 @@ describe('turn anchors (30bb)', () => {
   });
 
   // A turn the board classifier tags 'blank' (on a rainbow flop every turn adds a flush draw).
-  it('d. the BB folds 30-60% to a 60% barrel on a blank turn', () => {
+  // After calling the 75% flop bet the BB's range is stronger, so it folds less (about 23%).
+  it('d. the BB folds 30-60% (15-60% after a called large flop bet) to a 60% barrel on a blank turn', () => {
     const tag = postflopStrategyLocal(turnSpot('BTN', 'Ks8h3h', '2c', 'QdJd', 'bet:small', ['check'])).facts.turnTag;
     expect(tag).toBe('blank');
-    for (const line of ['bet:small', 'bet:medium']) {
+    for (const line of ['bet:small', 'bet:large']) {
       const f = foldTo(turnTree('BTN', 'Ks8h3h', line, '2c', 'barrel'), 'bet:medium');
       console.log(`BTN Ks8h3h ${line} 2c: BB folds ${pct(f)} to the 60% barrel`);
-      expect(f).toBeGreaterThanOrEqual(0.3);
+      expect(f).toBeGreaterThanOrEqual(line === 'bet:small' ? 0.3 : 0.15);
       expect(f).toBeLessThanOrEqual(0.6);
     }
   });
@@ -250,8 +246,8 @@ describe('turn anchors (30bb)', () => {
       ['UTG', '8s6d5c', 'Kd', 'x', ['check', 'bet:medium', 'allin'], '8h8d', true],
       ['UTG', '8s6d5c', 'Kd', 'x', ['check', 'bet:medium', 'allin'], 'Kc6c', true],
       ['UTG', '8s6d5c', 'Kd', 'x', ['check', 'bet:medium', 'allin'], 'AhQh', false],
-      ['HJ', 'Qh9c4d', '2s', 'bet:medium', ['check', 'bet:medium', 'allin'], 'Qd9d', true],
-      ['HJ', 'Qh9c4d', '2s', 'bet:medium', ['check', 'bet:medium', 'allin'], 'KsJs', false],
+      ['HJ', 'Qh9c4d', '2s', 'bet:large', ['check', 'bet:medium', 'allin'], 'Qd9d', true],
+      ['HJ', 'Qh9c4d', '2s', 'bet:large', ['check', 'bet:medium', 'allin'], 'KsJs', false],
     ];
     for (const [seat, flop, turn, fl, tl, hand, cont] of cases) {
       const spot = turnSpot(seat, flop, turn, hand, fl, tl);

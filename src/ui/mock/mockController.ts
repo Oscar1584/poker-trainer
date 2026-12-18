@@ -51,7 +51,7 @@ const TEMPLATES: Template[] = [
   {
     module: 'flop', node: 'flop_cbet', opener: 'BTN', hero: 'BTN', cards: 'Jh9h', board: 'As7d2c',
     post: () => [{ street: 'flop', seat: 'BB', action: { kind: 'check' } }],
-    evs: { check: 1.12, 'bet:small': 1.31, 'bet:medium': 1.18, 'bet:large': 0.97 },
+    evs: { check: 1.12, 'bet:small': 1.31, 'bet:large': 0.97 },
     boardType: 'ace_high_rainbow', boardTypeName: 'Ace-high, dry', handGroup: 'air', handClass: 'jack high, no draw', equity: 0.27, rangeEquity: [0.58, 0.42],
   },
   {
@@ -70,7 +70,7 @@ const TEMPLATES: Template[] = [
   {
     module: 'flop', node: 'flop_cbet', opener: 'UTG', hero: 'UTG', cards: 'QcQd', board: 'Jh9h8c',
     post: () => [{ street: 'flop', seat: 'BB', action: { kind: 'check' } }],
-    evs: { check: 2.95, 'bet:small': 2.71, 'bet:medium': 2.88, 'bet:large': 2.84 },
+    evs: { check: 2.95, 'bet:small': 2.71, 'bet:large': 2.84 },
     boardType: 'high_connected', boardTypeName: 'High and connected', handGroup: 'medium', handClass: 'overpair', equity: 0.58, rangeEquity: [0.49, 0.51],
   },
   {

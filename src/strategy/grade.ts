@@ -13,7 +13,7 @@ export const GRADE_RULES = {
   /** Frequencies from EVs: actions within 2 x delta of the best are mixed in. */
   mixDeltaBB: 0.05,
   mixDeltaPotShare: 0.01,
-  /** Confidence from the gap between the best and second-best action. */
+  /** Confidence from the gap between the best action and the best action of another kind (see decisionGap). */
   clearGapBB: 0.5,
   clearGapPotShare: 0.08,
   standardGapBB: 0.15,
@@ -42,10 +42,54 @@ export function finalizeActions(actions: ActionEval[]): { actions: ActionEval[];
   return { actions: sorted, bestId: sorted[0].id };
 }
 
+/** Kind of decision an action belongs to: bet and raise sizes (and all-in) are one kind, check and call another. */
+export function actionKind(id: ActionId): 'fold' | 'passive' | 'aggressive' {
+  if (id === 'fold') return 'fold';
+  if (id === 'check' || id === 'call') return 'passive';
+  return 'aggressive';
+}
+
+/**
+ * EV gap between the best action and the best action of another kind. Sizes of the same bet are
+ * often within cents of each other (the solver mixes them), which says nothing about whether to bet
+ * at all, so the size choice is left out here and reported separately (sizeGap).
+ */
+export function decisionGap(actions: readonly ActionEval[]): number {
+  if (actions.length < 2) return Infinity;
+  const sorted = [...actions].sort((a, b) => b.ev - a.ev);
+  const kind = actionKind(sorted[0].id);
+  const other = sorted.find((a) => actionKind(a.id) !== kind) ?? sorted[1];
+  return sorted[0].ev - other.ev;
+}
+
+/** When the best action is a bet or raise and another size exists: the EV gap to the best other size. */
+export function sizeGap(actions: readonly ActionEval[]): { best: ActionEval; other: ActionEval; gap: number } | null {
+  const sorted = [...actions].sort((a, b) => b.ev - a.ev);
+  if (!sorted.length || actionKind(sorted[0].id) !== 'aggressive') return null;
+  const other = sorted.slice(1).find((a) => actionKind(a.id) === 'aggressive');
+  return other ? { best: sorted[0], other, gap: sorted[0].ev - other.ev } : null;
+}
+
+/** The solver's frequency (for the hero's exact hand) of every action of the same kind as `id`. */
+export function kindFreq(actions: readonly ActionEval[], id: ActionId): number {
+  const kind = actionKind(id);
+  return actions.reduce((s, a) => s + (actionKind(a.id) === kind ? a.freq : 0), 0);
+}
+
+/**
+ * Confidence for solver answers. At equilibrium the EV gaps between checking and betting are
+ * mostly a fraction of a percent of the pot, so the gap says little; how consistently the solver
+ * plays this hand's kind of action (check or bet; fold, call or raise) is the useful signal.
+ */
+export const SOLVER_CONF = { clearFreq: 0.9, standardFreq: 0.7 } as const;
+export function solverConfidence(actions: readonly ActionEval[], bestId: ActionId): Confidence {
+  const f = kindFreq(actions, bestId);
+  return f >= SOLVER_CONF.clearFreq ? 'clear' : f >= SOLVER_CONF.standardFreq ? 'standard' : 'close';
+}
+
 export function confidenceFromGap(actions: readonly ActionEval[], pot: number): Confidence {
   if (actions.length < 2) return 'clear';
-  const sorted = [...actions].sort((a, b) => b.ev - a.ev);
-  const gap = sorted[0].ev - sorted[1].ev;
+  const gap = decisionGap(actions);
   if (gap >= Math.max(GRADE_RULES.clearGapBB, GRADE_RULES.clearGapPotShare * pot)) return 'clear';
   if (gap >= Math.max(GRADE_RULES.standardGapBB, GRADE_RULES.standardGapPotShare * pot)) return 'standard';
   return 'close';
@@ -75,6 +119,11 @@ export function checkBackUndervalued(result: StrategyResult, g: GradeResult): bo
 export function confidenceForChoice(result: StrategyResult, g: GradeResult, pot: number): Confidence {
   if (checkBackUndervalued(result, g)) return 'uncertain';
   if (result.confidence === 'uncertain' || result.source === 'chart' || g.grade !== 'mistake') return result.confidence;
+  if (result.source === 'solver') {
+    // How rarely the solver plays this hand the way chosen (any size of the chosen kind).
+    const f = kindFreq(result.actions, g.chosen);
+    return f <= 1 - SOLVER_CONF.clearFreq ? 'clear' : f <= 1 - SOLVER_CONF.standardFreq ? 'standard' : 'close';
+  }
   const gap = g.evLoss;
   if (gap >= Math.max(GRADE_RULES.clearGapBB, GRADE_RULES.clearGapPotShare * pot)) return 'clear';
   if (gap >= Math.max(GRADE_RULES.standardGapBB, GRADE_RULES.standardGapPotShare * pot)) return 'standard';

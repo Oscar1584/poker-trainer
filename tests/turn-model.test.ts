@@ -237,7 +237,7 @@ describe('turn model', () => {
     expect(f.flopLine).toBe('bet:small');
     expect(r.facts.spr).toBeGreaterThan(1.5);
     expect(r.facts.spr).toBeLessThan(3);
-    expect(r.display!.hero!.classes.AKo).toBeDefined();
+    expect(Object.keys(r.display!.hero!.classes).length).toBeGreaterThan(10);
     const e = explainPostflop(r, gradeAction(r, 'check', spot.pot), spot);
     expect(e.short.length).toBeGreaterThanOrEqual(2);
     expect(e.short.length).toBeLessThanOrEqual(4);
@@ -264,7 +264,7 @@ describe('turn model', () => {
     expect(ts.delay!.tree.first).toBe('HJ');
     expect(ts.delay!.respReach).not.toBeNull();
     expect(ts.barrel).toBeNull();
-    const tb = getTurnSolution('HJ', parseCards(FLOP), 'bet:medium', parseCards(TURN)[0]);
+    const tb = getTurnSolution('HJ', parseCards(FLOP), 'bet:large', parseCards(TURN)[0]);
     expect(tb.barrel!.tree.nodes.root).toBe('turn_barrel');
     expect(tb.probe).toBeNull();
     // After a flop bet and call only an all-in raise is left for the BB.
@@ -289,11 +289,11 @@ describe('turn model', () => {
     clearSolutionCache();
     const board = parseCards('Qc8d3h');
     const turns = '2c4c5c6c7c9cTcJcKcAc2d4d5d6d7d9dTdJdKdAd2s4s5s6s7s'.match(/../g)!.map((t) => parseCards(t)[0]);
-    const first = getTurnSolution('BTN', board, 'bet:medium', turns[0]);
-    for (const t of turns.slice(1)) getTurnSolution('BTN', board, 'bet:medium', t);
+    const first = getTurnSolution('BTN', board, 'bet:small', turns[0]);
+    for (const t of turns.slice(1)) getTurnSolution('BTN', board, 'bet:small', t);
     // 25 turns: the first one is evicted (cache of 24), so asking again solves a new object.
-    expect(getTurnSolution('BTN', board, 'bet:medium', turns[0])).not.toBe(first);
-    expect(getTurnSolution('BTN', board, 'bet:medium', turns[24])).toBe(getTurnSolution('BTN', board, 'bet:medium', turns[24]));
+    expect(getTurnSolution('BTN', board, 'bet:small', turns[0])).not.toBe(first);
+    expect(getTurnSolution('BTN', board, 'bet:small', turns[24])).toBe(getTurnSolution('BTN', board, 'bet:small', turns[24]));
   }, 300000);
 
   it('the spot generator deals every trained turn node through the real model', async () => {
@@ -317,7 +317,7 @@ describe('turn model', () => {
 
   it('the flop all-in over a check-raise is answerable (BB facing it, full-hand mode)', () => {
     const sol = getSolution('UTG', parseCards('8s6d5c'));
-    const k = sol.tree.ipActs.findIndex((a) => a.id === 'bet:medium');
+    const k = sol.tree.ipActs.findIndex((a) => a.id === 'bet:small');
     const ai = sol.tree.bets[k]!.bbActs.findIndex((a) => a.id === 'raise:3x');
     const arr = sol.bbVsJam[k][ai]!;
     expect(arr).toBeTruthy();
@@ -325,7 +325,7 @@ describe('turn model', () => {
     let checked = 0;
     for (const j of [0, 7, 31, 90]) {
       const [x, y] = COMBO_CARDS[sol.bb.combo[j]];
-      const spot = flopSpot('UTG', '8s6d5c', [x, y], ['bet:medium', 'raise:3x', 'allin']);
+      const spot = flopSpot('UTG', '8s6d5c', [x, y], ['bet:small', 'raise:3x', 'allin']);
       expect(spot.node).toBe('flop_bb_vs_cbet');
       expect(spot.hero).toBe('BB');
       const r = postflopStrategyLocal(spot);

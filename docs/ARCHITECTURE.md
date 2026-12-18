@@ -22,7 +22,7 @@ Vite + Preact + TypeScript (strict), shipped as a PWA on GitHub Pages. Everythin
 Flops and turns are solved offline on the trainer's exact tree and published as a GitHub release asset (`solver.tar`). `content/solver-data.json` names the release; the deploy workflow downloads it and unpacks it into `public/solver/` before the build.
 
 - `solver/index.json` lists the solved flops per opener and the turn cards stored for each. Every other file sits under a versioned folder, `solver/<dataVersion>/30/<opener>/<flop>/`, so a new data set never mixes with cached old files.
-- `flop.bin.gz` holds every flop decision node; `{x,s,m,l}-<card>.bin.gz` hold the turn after check-check or a called 33/55/75% bet. The binary format is read by `strategy/solver/format.ts`.
+- `flop.bin.gz` holds every flop decision node; `{x,s,l}-<card>.bin.gz` hold the turn after check-check or a called 33% or 75% bet. The binary format is read by `strategy/solver/format.ts`.
 - Boards are stored in one suit-canonical form; `store.ts` maps the dealt board onto it and the answer's grids back to the dealt suits.
 - `answer.ts` builds the same `StrategyResult` as the model: EVs per action (relative to folding), the solver's frequencies for the exact hand, range aggregates and facts for the explanation. Best is the most-played action among those within 0.02bb of the top EV. Lines the solver reaches less than 2% of the time are labelled `uncertain`.
 - `spots/solved.ts` deals boards by the natural frequency of their board type and turns by the natural frequency of their turn type, among the stored ones.

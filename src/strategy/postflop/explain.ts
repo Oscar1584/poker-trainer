@@ -67,7 +67,7 @@ function solverCaveats(result: StrategyResult, grade: GradeResult, spot: Spot): 
   const expl = (result.facts.solverExploitability as number | undefined) ?? 0;
   return [
     fill(T.caveats.solver, { expl: (Math.round(expl * 100) / 100).toString() }),
-    conf === 'uncertain' ? T.caveats.conf_uncertain_solver : T.caveats[`conf_${conf}`],
+    conf === 'uncertain' ? T.caveats.conf_uncertain_solver : T.caveats[grade.grade === 'mistake' ? `conf_mistake_${conf}_solver` : `conf_${conf}_solver`],
     spot.board.length === 4 ? T.caveats.river_solver : '',
     T.caveats.unverified,
   ].filter(Boolean);

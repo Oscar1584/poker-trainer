@@ -116,6 +116,11 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             </li>
           ))}
         </ul>
+        <p>
+          On solver answers the level says how consistently the solver plays your hand: clear-cut when it takes the same kind of action (check or bet;
+          fold, call or raise) at least 90% of the time, standard at 70-90%, close when it mixes. Solver EV differences are often only cents, so how
+          often the solver does something is the better guide to what to learn as a rule. The bet size is rated separately in the explanation.
+        </p>
       </section>
 
       <section class="panel" id="help-ev">
@@ -124,7 +129,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
         <ul class="bullets">
           <li>
             <b>Postflop on solved boards (labelled "Solver output").</b> A few hundred flops per matchup, each with a set of turn cards, were solved ahead of
-            time on exactly the betting options the trainer offers (flop bets of 33%, 55% and 75%, turn bets of 60% and 85%, raises to 3x, and all-in). The
+            time on exactly the betting options the trainer offers (flop bets of 33% and 75%, turn bets of 60% and 85%, raises to 3x, and all-in). The
             river is solved with the turn's sizes. Flop and turn spots and full hands are dealt from these boards, and the EVs and frequencies shown are the
             solver's for your exact hand.
           </li>
