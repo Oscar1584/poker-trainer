@@ -8,7 +8,7 @@ import { fmtBB, lossTrendDirection } from '../format';
 import { MODULES, TRAINED_SEATS, loadBoardTypes } from '../names';
 import { navigate } from '../router';
 import { availableModules, createSessionController, preloadSessionEngine } from '../session-adapter';
-import { type LengthKind, sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
+import { sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
 
 const POSTFLOP: Module[] = ['flop', 'turn', 'hand'];
 
@@ -22,10 +22,9 @@ export function exclusiveHand(before: readonly string[], after: string[]): strin
 
 export function Home() {
   const settings = useStore(settingsStore);
-  const active = useStore(sessionStore);
   const [mode, setMode] = useState<Mode>(settings.defaultMode);
   const [style, setStyle] = useState<Style>(settings.defaultStyle);
-  // Guided questions can give the answer away, so Rated always plays Quick.
+  // Guided questions can give the answer away, so Rated always plays the Default ('quick') style.
   const effectiveStyle: Style = mode === 'rated' ? 'quick' : style;
   const [available, setAvailable] = useState<Module[]>(['preflop', 'flop']);
   const [boardTypes, setBoardTypes] = useState<{ id: string; name: string }[]>([]);
@@ -33,6 +32,12 @@ export function Home() {
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
+    // Sessions have no length: leaving one ends it. One still open here (left some other way) is closed.
+    const open = sessionStore.get();
+    if (open && !open.summary) {
+      void open.controller.end().catch(() => undefined);
+      sessionStore.set(null);
+    }
     preloadSessionEngine();
     void import('./Session'); // warm the session screen so Start is instant
     void availableModules().then(setAvailable);
@@ -49,10 +54,6 @@ export function Home() {
 
   const start = async () => {
     if (starting) return;
-    if (active && !active.summary) {
-      navigate('session');
-      return;
-    }
     setStarting(true);
     const options: SessionOptions = {
       mode,
@@ -60,9 +61,6 @@ export function Home() {
       modules: effectiveModules,
       positions: settings.positions.length ? (settings.positions as Seat[]) : undefined,
       boardTypes: showBoards && settings.boardTypes.length ? settings.boardTypes : undefined,
-      lengthMinutes: settings.lengthKind === 'spots' ? undefined : Number(settings.lengthKind),
-      maxSpots: settings.lengthKind === 'spots' ? settings.spots : undefined,
-      newPerDay: settings.newPerDay,
     };
     try {
       const { controller, demo } = await createSessionController(options);
@@ -90,8 +88,6 @@ export function Home() {
     return () => window.removeEventListener('keydown', on);
   });
 
-  const resumable = active && !active.summary;
-
   return (
     <main class="page home">
       <div class="row home-head">
@@ -102,20 +98,8 @@ export function Home() {
 
       <section class="panel start-panel">
         <button class="btn primary start-btn" onClick={() => void start()} disabled={starting}>
-          {starting ? <span class="spinner light" aria-label="Starting" /> : resumable ? 'Resume session' : 'Start'}
+          {starting ? <span class="spinner light" aria-label="Starting" /> : 'Start'}
         </button>
-        {resumable && (
-          <button
-            class="btn ghost small"
-            onClick={async () => {
-              const s = sessionStore.get();
-              if (s) await s.controller.end().catch(() => undefined);
-              sessionStore.set(null);
-            }}
-          >
-            Discard the open session
-          </button>
-        )}
 
         <div class="setup">
           <div class="setup-row">
@@ -132,7 +116,7 @@ export function Home() {
           </div>
           <p class="note setup-note">
             {mode === 'practice'
-              ? 'Due reviews and new concepts. Counts at half weight for your rating.'
+              ? 'Due reviews and new concepts, in random order. Counts at half weight for your rating.'
               : 'Fresh spots from concepts you have seen. Full weight for your rating; the concept is hidden until you answer.'}
           </p>
           <div class="setup-row">
@@ -142,43 +126,18 @@ export function Home() {
               value={effectiveStyle}
               onChange={setStyle}
               options={[
-                { id: 'guided', label: 'Guided', disabled: mode === 'rated', hint: mode === 'rated' ? 'Rated always plays Quick' : undefined },
-                { id: 'quick', label: 'Quick' },
+                { id: 'quick', label: 'Default' },
+                { id: 'guided', label: 'Guided', disabled: mode === 'rated', hint: mode === 'rated' ? 'Rated always plays the Default style' : undefined },
               ]}
             />
           </div>
           <p class="note setup-note">
             {mode === 'rated'
-              ? 'Rated always plays Quick: the guided questions can hint at the answer.'
+              ? 'Rated always plays the Default style: the guided questions can hint at the answer.'
               : style === 'guided'
                 ? 'A few short reasoning questions before you act.'
                 : 'Straight to the decision.'}
           </p>
-          <div class="setup-row">
-            <span class="setup-k">Length</span>
-            <Seg<LengthKind>
-              label="Session length"
-              value={settings.lengthKind}
-              onChange={(v) => updateSettings({ lengthKind: v })}
-              options={[
-                { id: '30', label: '30 min' },
-                { id: '45', label: '45 min' },
-                { id: 'spots', label: 'Spots' },
-              ]}
-            />
-            {settings.lengthKind === 'spots' && (
-              <input
-                type="number"
-                class="num-input"
-                min={1}
-                max={500}
-                inputMode="numeric"
-                aria-label="Number of spots"
-                value={settings.spots}
-                onChange={(e) => updateSettings({ spots: Number((e.target as HTMLInputElement).value) })}
-              />
-            )}
-          </div>
         </div>
 
         <details class="filters">
@@ -227,12 +186,12 @@ export function Home() {
         </details>
       </section>
 
-      <TodayPanel stats={stats} newPerDay={settings.newPerDay} />
+      <TodayPanel stats={stats} />
     </main>
   );
 }
 
-function TodayPanel({ stats, newPerDay }: { stats: TodayStats | null | 'error'; newPerDay: number }) {
+function TodayPanel({ stats }: { stats: TodayStats | null | 'error' }) {
   if (stats === 'error') return <section class="panel note">Your stats could not be loaded.</section>;
   const s = stats;
   const dir = s?.trend ? lossTrendDirection(s.trend.start, s.trend.end) : 'flat';
@@ -258,16 +217,6 @@ function TodayPanel({ stats, newPerDay }: { stats: TodayStats | null | 'error'; 
             {s?.trend && <span class={`trend ${arrowCls}`}> {arrow}</span>}
           </div>
           <div class="k">EV loss, bb/100</div>
-        </div>
-        <div class="stat">
-          <div class="v">{s ? s.due : <span class="skeleton" />}</div>
-          <div class="k">Concepts due</div>
-        </div>
-        <div class="stat">
-          <div class="v">{s ? Math.max(0, newPerDay - s.newToday) : <span class="skeleton" />}</div>
-          <div class="k">
-            New available today{s ? ` (of ${newPerDay})` : ''}
-          </div>
         </div>
       </div>
       {s && s.decisionsToday > 0 && <p class="note">{s.decisionsToday} decisions so far today.</p>}

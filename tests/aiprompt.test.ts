@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCards, type Card } from '../src/core/cards';
-import { detectPlatform, historyLines, openClaudeUrl, PROMPT_MAX_CHARS, spotPromptForClaude } from '../src/data/aiprompt';
+import { detectPlatform, historyLines, openClaudeUrl, PROMPT_MAX_CHARS, spotReviewPrompt } from '../src/data/aiprompt';
 import { buildReport, spotDetails } from '../src/data/report';
 import type { Feedback } from '../src/session/types';
 import { legalActions } from '../src/strategy/actions';
@@ -115,10 +115,10 @@ describe('history in words', () => {
   });
 });
 
-describe('spotPromptForClaude', () => {
+describe('spotReviewPrompt', () => {
   const result = fakeResult(cbet, { check: 3.05, 'bet:small': 3.31, 'bet:medium': 3.2, 'bet:large': 2.4 });
   const fb = feedbackFor(cbet, result, 'check', ['The raiser has far more strong aces here (58% vs 42% range equity).', 'A small bet gets called by worse aces and folds out overcards.']);
-  const text = spotPromptForClaude(fb);
+  const text = spotReviewPrompt(fb);
 
   it('contains every key fact', () => {
     for (const s of [
@@ -159,7 +159,7 @@ describe('spotPromptForClaude', () => {
 
   it('stays under the cap with a huge explanation', () => {
     const long = feedbackFor(cbet, result, 'bet:large', Array.from({ length: 12 }, (_, i) => `Bullet ${i} `.padEnd(900, 'x')));
-    const t = spotPromptForClaude(long);
+    const t = spotReviewPrompt(long);
     expect(t.length).toBeLessThanOrEqual(PROMPT_MAX_CHARS);
     expect(t).toContain('be concrete.');
     expect(t).toContain('Bullet 0');
@@ -168,7 +168,7 @@ describe('spotPromptForClaude', () => {
   it('labels chart answers for preflop spots', () => {
     const spot = makeSpot('pf_bb_vs_open', 'BTN', 'BB', 'Kc9c', '', [], 'none');
     const r = fakeResult(spot, { fold: 0, call: 0.4, 'raise:3bet': 0.1, allin: -2 }, 'chart');
-    const t = spotPromptForClaude(feedbackFor(spot, r, 'fold', ['K9s defends against a button open.']));
+    const t = spotReviewPrompt(feedbackFor(spot, r, 'fold', ['K9s defends against a button open.']));
     expect(t).toContain("preflop chart");
     expect(t).toContain('1.2bb to call');
     expect(t).not.toContain('Board:');

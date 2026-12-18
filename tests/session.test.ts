@@ -6,8 +6,9 @@ import type { DecisionEvent, FlagEvent, PokerEvent, SessionEndEvent, SessionStar
 import { applyDecision, createSession, type SessionDeps, type TrainerSession } from '../src/session/controller';
 import { deriveState } from '../src/learn/derive';
 import type { Feedback, PresentedSpot, SessionOptions } from '../src/session/types';
-import { parseConceptKey } from '../src/spots/concepts';
 import { createFakePostflopModel, fakePostflopStrategy } from '../src/spots/fakeModel';
+import { matchesFilter, parseConceptKey } from '../src/spots/concepts';
+import { curriculum } from '../src/spots/curriculum';
 import { RELEARN_MAX_GAP, RELEARN_MIN_GAP } from '../src/spots/select';
 import { gradeAction } from '../src/strategy/grade';
 import { getStrategy } from '../src/strategy/index';
@@ -425,5 +426,36 @@ describe('rated mode never shows guided questions', () => {
     expect(s.options.style).toBe('quick');
     const p = createSession({ mode: 'practice', style: 'guided', modules: ['preflop'], newPerDay: 10 }, harness().deps);
     expect(p.options.style).toBe('guided');
+  });
+});
+
+describe('open-ended practice (no new-concept cap)', () => {
+  it('starts on a different concept from session to session', async () => {
+    const first = new Set<string>();
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = createSession(practice({ newPerDay: undefined }), harness({ seed }).deps);
+      const p = await s.next();
+      first.add(p!.context.conceptKey);
+      await s.end();
+    }
+    expect(first.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it('never runs dry: once every concept is dealt it deals them again in a new order', async () => {
+    const opts = practice({ newPerDay: undefined, positions: ['UTG'] });
+    const filter = { modules: ['preflop' as const], positions: ['UTG' as const] };
+    const pool = curriculum(filter).filter((k) => matchesFilter(k, filter));
+    expect(pool.length).toBeGreaterThan(0);
+    const s = createSession(opts, harness().deps);
+    const seen: string[] = [];
+    for (let i = 0; i < pool.length + 5; i++) {
+      const p = await s.next();
+      expect(p).not.toBeNull();
+      seen.push(p!.context.conceptKey);
+      await answerSpot(s, p!);
+    }
+    expect(s.status().exhausted).toBe(false);
+    expect(new Set(seen).size).toBe(pool.length);
+    await s.end();
   });
 });

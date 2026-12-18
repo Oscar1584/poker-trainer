@@ -1,5 +1,5 @@
 /**
- * "Copy for Claude": a self-contained text describing one spot, the trainer's answer and the
+ * "Copy for AI Review": a self-contained text describing one spot, the trainer's answer and the
  * player's choice, to paste into a chat for a second opinion. Also the spot-in-words helpers the
  * Markdown export shares.
  */
@@ -183,7 +183,7 @@ const clip = (s: string, max: number): string => (s.length <= max ? s : s.slice(
  * setting, positions, stacks, pot, board, hand, action so far, the trainer's options with EVs and
  * frequencies, its best answer, the grade, the player's choice and the short explanation.
  */
-export function spotPromptForClaude(feedback: Feedback): string {
+export function spotReviewPrompt(feedback: Feedback): string {
   const { presented, result, grade, explanation } = feedback;
   const spot = presented.spot;
   const ctx = presented.context;

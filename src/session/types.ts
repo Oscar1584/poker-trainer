@@ -14,9 +14,10 @@ export interface SessionOptions {
   modules: Module[];
   positions?: Seat[]; // hero seats to include (filter)
   boardTypes?: string[]; // board type ids to include (filter)
-  lengthMinutes?: number; // soft time limit (30/45)
-  maxSpots?: number; // hard spot limit
-  newPerDay: number; // new concepts per day (soft; the user can continue past it)
+  lengthMinutes?: number; // optional time limit (the app sets none: sessions run until the player stops)
+  maxSpots?: number; // optional spot limit (the app sets none)
+  /** Optional cap on new concepts per day (soft). Unset: no cap, and practice never runs dry. */
+  newPerDay?: number;
 }
 
 /** A question asked before acting in guided mode. */

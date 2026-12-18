@@ -2,6 +2,7 @@
  * Maths for the hand-written SVG charts: scales, "nice" axis ticks and path strings.
  * Pure functions (no DOM) so they can be unit-tested.
  */
+import { bucketStart, DAY_MS, type UtcOffset } from '../learn/derive';
 
 export interface Scale {
   (v: number): number;
@@ -105,3 +106,41 @@ export function tickLabel(v: number, step: number): string {
 }
 
 const round = (v: number): number => Math.round(v * 10) / 10;
+
+export interface DailyPoint {
+  /** Start of the local day. */
+  t: number;
+  rating: number;
+  rd: number;
+  /** Whether any counted decision fell on this day (otherwise the value carries over). */
+  played: boolean;
+}
+
+/**
+ * One point per local day for the last `days` days (today included): the rating at the end of
+ * each day. Days without play carry the previous value; days before the first decision are left out.
+ */
+export function dailySeries(
+  history: readonly { t: number; rating: number; rd: number }[],
+  now: number,
+  days: number,
+  utcOffsetMinutes: UtcOffset = 0,
+): DailyPoint[] {
+  const HALF = DAY_MS / 2; // noon, so a daylight-saving change never skips or repeats a day
+  const today = bucketStart(now, 'day', utcOffsetMinutes).start;
+  const starts: number[] = [];
+  for (let i = days - 1; i >= 0; i--) starts.push(bucketStart(today - i * DAY_MS + HALF, 'day', utcOffsetMinutes).start);
+  const out: DailyPoint[] = [];
+  let j = 0;
+  let last: { rating: number; rd: number } | null = null;
+  for (let d = 0; d < starts.length; d++) {
+    const end = d + 1 < starts.length ? starts[d + 1] : Infinity;
+    let played = false;
+    while (j < history.length && history[j].t < end) {
+      if (history[j].t >= starts[d]) played = true;
+      last = history[j++];
+    }
+    if (last) out.push({ t: starts[d], rating: last.rating, rd: last.rd, played });
+  }
+  return out;
+}

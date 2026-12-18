@@ -40,17 +40,12 @@ export function useStore<T>(store: Store<T>): T {
 
 // ---- settings ----
 
-export type LengthKind = '30' | '45' | 'spots';
-
 export interface Settings {
   theme: 'dark' | 'light';
   fourColor: boolean;
-  newPerDay: number;
   defaultMode: Mode;
   defaultStyle: Style;
   /** Last session set-up on Home (remembered between visits). */
-  lengthKind: LengthKind;
-  spots: number;
   modules: string[];
   positions: string[];
   boardTypes: string[];
@@ -59,23 +54,28 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   fourColor: false,
-  newPerDay: 10,
   defaultMode: 'practice',
-  defaultStyle: 'guided',
-  lengthKind: '30',
-  spots: 25,
+  defaultStyle: 'quick',
   modules: ['flop'],
   positions: [],
   boardTypes: [],
 };
 
 export const LS_SETTINGS = 'pt.settings';
+/**
+ * Version of the stored settings. Before 2 the default style was Guided and every visit stored it,
+ * so a version-1 style is dropped (back to the new default); a style the player chose is in the
+ * event log and comes back from there.
+ */
+const SETTINGS_VERSION = 2;
 
 /** Settings from the localStorage mirror (instant at boot), validated against the defaults. */
 export function readLocalSettings(): Settings {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_SETTINGS) : null;
-    return sanitizeSettings(raw ? JSON.parse(raw) : {});
+    const o = raw ? JSON.parse(raw) : {};
+    if (o && typeof o === 'object' && o.v !== SETTINGS_VERSION) delete o.defaultStyle;
+    return sanitizeSettings(o);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -86,16 +86,11 @@ export function sanitizeSettings(x: unknown): Settings {
   const o = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
   const d = DEFAULT_SETTINGS;
   const strArr = (v: unknown, def: string[]) => (Array.isArray(v) && v.every((s) => typeof s === 'string') ? (v as string[]) : def);
-  const n = Number(o.newPerDay);
-  const spots = Number(o.spots);
   return {
     theme: o.theme === 'light' ? 'light' : o.theme === 'dark' ? 'dark' : d.theme,
     fourColor: typeof o.fourColor === 'boolean' ? o.fourColor : d.fourColor,
-    newPerDay: Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : d.newPerDay,
     defaultMode: o.defaultMode === 'rated' || o.defaultMode === 'practice' ? o.defaultMode : d.defaultMode,
     defaultStyle: o.defaultStyle === 'quick' || o.defaultStyle === 'guided' ? o.defaultStyle : d.defaultStyle,
-    lengthKind: o.lengthKind === '45' || o.lengthKind === 'spots' || o.lengthKind === '30' ? o.lengthKind : d.lengthKind,
-    spots: Number.isFinite(spots) && spots >= 1 && spots <= 500 ? Math.round(spots) : d.spots,
     modules: strArr(o.modules, d.modules),
     positions: strArr(o.positions, d.positions),
     boardTypes: strArr(o.boardTypes, d.boardTypes),
@@ -114,7 +109,7 @@ export function applyAppearance(s: Pick<Settings, 'theme' | 'fourColor'>): void 
 }
 
 /** Keys that are synced as setting events (the Home set-up stays local to the device). */
-const SYNCED_KEYS: (keyof Settings)[] = ['theme', 'fourColor', 'newPerDay', 'defaultMode', 'defaultStyle'];
+const SYNCED_KEYS: (keyof Settings)[] = ['theme', 'fourColor', 'defaultMode', 'defaultStyle'];
 
 /**
  * Updates settings: mirrors to localStorage at once, and records synced keys as setting events in
@@ -125,7 +120,7 @@ export function updateSettings(patch: Partial<Settings>, opts: { record?: boolea
   const next = sanitizeSettings({ ...prev, ...patch });
   settingsStore.set(next);
   try {
-    localStorage.setItem(LS_SETTINGS, JSON.stringify(next));
+    localStorage.setItem(LS_SETTINGS, JSON.stringify({ ...next, v: SETTINGS_VERSION }));
   } catch {
     /* private mode: settings live for this visit only */
   }

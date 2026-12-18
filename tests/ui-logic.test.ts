@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandPath, downsample, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
+import { bandPath, dailySeries, downsample, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
 import {
   accuracy,
   bucketLabel,
@@ -167,11 +167,46 @@ describe('router and settings', () => {
     const s = sanitizeSettings({ theme: 'light', fourColor: true, newPerDay: '12', defaultMode: 'rated', spots: 9999, modules: ['preflop', 3] });
     expect(s.theme).toBe('light');
     expect(s.fourColor).toBe(true);
-    expect(s.newPerDay).toBe(12);
     expect(s.defaultMode).toBe('rated');
-    expect(s.spots).toBe(DEFAULT_SETTINGS.spots);
     expect(s.modules).toEqual(DEFAULT_SETTINGS.modules);
-    expect(sanitizeSettings({ theme: 'pink', newPerDay: -1 }).theme).toBe('dark');
-    expect(sanitizeSettings({ newPerDay: -1 }).newPerDay).toBe(10);
+    // Removed settings (session length, new concepts per day) are dropped.
+    expect('newPerDay' in s || 'spots' in s).toBe(false);
+    expect(sanitizeSettings({ theme: 'pink' }).theme).toBe('dark');
+    expect(DEFAULT_SETTINGS.defaultStyle).toBe('quick');
+  });
+});
+
+describe('dailySeries', () => {
+  const DAY = 86_400_000;
+  const now = Date.UTC(2026, 11, 18, 15); // 18 Dec, 15:00 UTC
+  const at = (daysAgo: number, hour: number) => Date.UTC(2026, 11, 18 - daysAgo, hour);
+  const history = [
+    { t: at(20, 10), rating: 1500, rd: 300 },
+    { t: at(3, 9), rating: 1520, rd: 200 },
+    { t: at(3, 21), rating: 1540, rd: 190 },
+    { t: at(0, 8), rating: 1560, rd: 180 },
+  ];
+
+  it('gives one point per day, the rating at the end of the day, carried over days without play', () => {
+    const pts = dailySeries(history, now, 14);
+    expect(pts).toHaveLength(14);
+    expect(pts[0].t).toBe(Date.UTC(2026, 11, 5));
+    expect(pts[0]).toMatchObject({ rating: 1500, played: false });
+    expect(pts[10]).toMatchObject({ t: Date.UTC(2026, 11, 15), rating: 1540, rd: 190, played: true });
+    expect(pts[11]).toMatchObject({ rating: 1540, played: false });
+    expect(pts[13]).toMatchObject({ rating: 1560, played: true });
+    expect(pts[13].t - pts[12].t).toBe(DAY);
+  });
+
+  it('leaves out days before the first decision', () => {
+    const pts = dailySeries(history.slice(1), now, 30);
+    expect(pts).toHaveLength(4);
+    expect(pts[0].t).toBe(Date.UTC(2026, 11, 15));
+  });
+
+  it('uses local days', () => {
+    // UTC+10: the 21:00 UTC decision on 15 Dec is already 16 Dec locally.
+    const pts = dailySeries(history.slice(1), now, 30, 600);
+    expect(pts.find((p) => p.rating === 1540)?.t).toBe(Date.UTC(2026, 11, 16) - 600 * 60_000);
   });
 });

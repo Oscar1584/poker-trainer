@@ -43,20 +43,6 @@ export default function SettingsScreen() {
       <section class="panel">
         <h2>Training</h2>
         <div class="setting-row">
-          <label for="npd">New concepts per day</label>
-          <input
-            id="npd"
-            type="number"
-            class="num-input"
-            min={0}
-            max={100}
-            inputMode="numeric"
-            value={s.newPerDay}
-            onChange={(e) => updateSettings({ newPerDay: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-        <p class="note">A soft limit: practice sessions introduce up to this many new concepts a day, and you can keep going past it.</p>
-        <div class="setting-row">
           <span>Default mode</span>
           <Seg<Mode>
             label="Default mode"
@@ -75,8 +61,8 @@ export default function SettingsScreen() {
             value={s.defaultStyle}
             onChange={(v) => updateSettings({ defaultStyle: v })}
             options={[
+              { id: 'quick', label: 'Default' },
               { id: 'guided', label: 'Guided' },
-              { id: 'quick', label: 'Quick' },
             ]}
           />
         </div>

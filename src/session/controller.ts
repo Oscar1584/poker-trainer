@@ -3,7 +3,7 @@ import { classifyFlop } from '../core/board';
 import type { Card } from '../core/cards';
 import { classifyHand } from '../core/handclass';
 import { comboIndex, handClassOf } from '../core/hands';
-import { rngFromString, type Rng } from '../core/rng';
+import { rngFromString, shuffle, type Rng } from '../core/rng';
 import { createEvent, effectiveWeight, weightFor, type DecisionDims, type DecisionEvent, type EventContext, type PokerEvent } from '../data/events';
 import { DEFAULT_DIFFICULTY_SEED, newDifficulty, spotOpponent, updateDifficulty } from '../learn/difficulty';
 import { newConceptState, scheduleConcept } from '../learn/fsrs';
@@ -213,10 +213,23 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     } else if (options.mode === 'practice') {
       const plan = planPractice({ derived, now, newPerDay: options.newPerDay, filter, utcOffsetMinutes: deps.utcOffsetMinutes, curriculum: noModules ? [] : undefined });
       moreNew = plan.moreNew;
-      const q = new PracticeQueue(interleave(plan.due, plan.fresh), queueRng);
+      // Random order, so every session starts somewhere different.
+      const q = new PracticeQueue(interleave(shuffle(queueRng, [...plan.due]), shuffle(queueRng, [...plan.fresh])), queueRng);
       practiceQueue = q;
+      // With no new-concept cap the session never runs dry: once the queue is empty, it deals the
+      // filtered concepts again in a new random order.
+      let refilledAt = -1;
+      const refill = (): QueueItem | null => {
+        if (options.newPerDay !== undefined) return null;
+        const keys = plan.pool.filter((k) => !undealable.has(k));
+        // Nothing was dealt since the last refill: none of these can be dealt now, so stop.
+        if (!keys.length || refilledAt === index) return null;
+        refilledAt = index;
+        q.append(shuffle(queueRng, keys), 'review');
+        return q.next();
+      };
       source = {
-        take: () => q.next(),
+        take: () => q.next() ?? refill(),
         peek: () => q.peek() ?? null,
         remaining: () => q.length,
       };
@@ -763,7 +776,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       answered: decisions.length,
     }),
     moreNewAvailable: () => (options.mode === 'practice' ? moreNew.length : 0),
-    continueWithNew: (count = options.newPerDay) => {
+    continueWithNew: (count = options.newPerDay ?? Infinity) => {
       if (!practiceQueue || ended) return 0;
       const add = moreNew.splice(0, Math.max(0, count));
       practiceQueue.appendNew(add);

@@ -29,19 +29,39 @@ export interface LinePoint {
   /** x-axis label for this point (only some are drawn). */
   label: string;
   title?: string;
+  /** Position on a numeric x-axis (used with `xRange`); otherwise points are evenly spaced. */
+  x?: number;
 }
 
 /** Line chart over evenly spaced points, with an optional shaded band (lo..hi). */
-export function LineChart({ points, yTitle, xTitle, height = 240, bandTitle }: { points: LinePoint[]; yTitle: string; xTitle?: string; height?: number; bandTitle?: string }) {
+export function LineChart({
+  points,
+  yTitle,
+  xTitle,
+  height = 240,
+  bandTitle,
+  xRange,
+}: {
+  points: LinePoint[];
+  yTitle: string;
+  xTitle?: string;
+  height?: number;
+  bandTitle?: string;
+  /** A fixed numeric x-axis (points need `x`), labelled by `label(x)` at evenly spaced ticks. */
+  xRange?: { min: number; max: number; label: (x: number) => string };
+}) {
   const [ref, width] = useWidth<HTMLDivElement>();
   if (points.length === 0) return <div class="chart empty">No data yet.</div>;
   const ys = points.flatMap((p) => [p.y, p.lo ?? p.y, p.hi ?? p.y]);
   const yAxis = niceTicks(Math.min(...ys), Math.max(...ys), 5);
-  const x = linearScale([0, Math.max(1, points.length - 1)], [M.left, width - M.right]);
+  const x = xRange ? linearScale([xRange.min, Math.max(xRange.min + 1, xRange.max)], [M.left, width - M.right]) : linearScale([0, Math.max(1, points.length - 1)], [M.left, width - M.right]);
   const y = linearScale([yAxis.min, yAxis.max], [height - M.bottom, M.top]);
-  const xs = points.map((_, i) => x(i));
+  const xs = points.map((p, i) => x(xRange ? (p.x ?? i) : i));
   const hasBand = points.some((p) => p.lo !== undefined && p.hi !== undefined);
-  const labelIdx = spreadIndices(points.length, Math.max(2, Math.floor((width - M.left - M.right) / 80)));
+  const labelCount = Math.max(2, Math.floor((width - M.left - M.right) / 80));
+  const labelIdx = xRange ? [] : spreadIndices(points.length, labelCount);
+  const nTicks = Math.min(labelCount, 5);
+  const rangeTicks = xRange ? Array.from({ length: nTicks }, (_, i) => xRange.min + ((xRange.max - xRange.min) * i) / (nTicks - 1)) : [];
   const last = points[points.length - 1];
   return (
     <div class="chart" ref={ref}>
@@ -66,6 +86,11 @@ export function LineChart({ points, yTitle, xTitle, height = 240, bandTitle }: {
               {p.title && <title>{p.title}</title>}
             </circle>
           ))}
+        {rangeTicks.map((t, i) => (
+          <text key={`r${i}`} class="tick" x={x(t)} y={height - M.bottom + 16} text-anchor={i === 0 ? 'start' : i === rangeTicks.length - 1 ? 'end' : 'middle'}>
+            {xRange!.label(t)}
+          </text>
+        ))}
         {labelIdx.map((i) => (
           <text key={i} class="tick" x={xs[i]} y={height - M.bottom + 16} text-anchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}>
             {points[i].label}

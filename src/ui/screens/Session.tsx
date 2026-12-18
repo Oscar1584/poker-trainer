@@ -14,7 +14,7 @@ import { FeedbackPanel } from './Feedback';
 import { continuationNote, HandEndPanel } from './HandEnd';
 import { SummaryView } from './Summary';
 
-/** What was on screen per session, so leaving the session screen and coming back resumes the same spot. */
+/** What was on screen per session (kept while the session screen re-renders). */
 interface SavedView {
   presented: PresentedSpot;
   feedback: Feedback | null;
@@ -94,6 +94,31 @@ function Running({ active }: { active: ActiveSession }) {
       setEnding(false);
     }
   }, [c, active]);
+
+  /** Sessions have no length: leaving one ends it (every answer is already saved). */
+  const leave = useCallback(async () => {
+    sessionStore.set(null);
+    SAVED.delete(c.sessionId);
+    navigate('home');
+    await c.end().catch(() => undefined);
+    invalidateData();
+  }, [c]);
+
+  // Left by any other route (browser back, a link): end it too, so there is never an open session.
+  useEffect(
+    () => () => {
+      const s = sessionStore.get();
+      if (s && s.controller === c && !s.summary) {
+        sessionStore.set(null);
+        SAVED.delete(c.sessionId);
+        void c
+          .end()
+          .catch(() => undefined)
+          .then(() => invalidateData());
+      }
+    },
+    [c],
+  );
 
   const loadNext = useCallback(async () => {
     blurActive();
@@ -187,17 +212,17 @@ function Running({ active }: { active: ActiveSession }) {
     }
   };
 
-  const copyForClaude = () => {
+  const copyForReview = () => {
     if (!feedback) return;
     const mod = promptModuleNow();
     if (!mod) {
-      toast('Copy for Claude is not available in this build yet.');
+      toast('Copy for AI Review is not available in this build yet.');
       return;
     }
-    const text = mod.spotPromptForClaude(feedback);
+    const text = mod.spotReviewPrompt(feedback);
     void copyText(text).then((ok) => {
       const url = ok ? mod.openClaudeUrl(text) : null;
-      toast(ok ? 'Copied. Paste it into a Claude chat.' : 'Could not copy to the clipboard.', {
+      toast(ok ? 'Copied. Paste it into an AI chat to review the spot.' : 'Could not copy to the clipboard.', {
         timeout: url ? 6000 : 2600,
         action: url ? { label: 'Open Claude', run: () => window.open(url, '_blank', 'noopener') } : undefined,
       });
@@ -221,7 +246,7 @@ function Running({ active }: { active: ActiveSession }) {
         else if (k === 'f' || k === 'F') {
           e.preventDefault();
           setFlagOpen(true);
-        } else if (k === 'c' || k === 'C') copyForClaude();
+        } else if (k === 'c' || k === 'C') copyForReview();
         return;
       }
       if (!guidedDone) {
@@ -256,7 +281,7 @@ function Running({ active }: { active: ActiveSession }) {
 
   return (
     <div class="session">
-      <SessionHeader active={active} index={presented?.index ?? 0} hand={presented?.fullHand} onEnd={() => void finish()} ending={ending} />
+      <SessionHeader active={active} index={presented?.index ?? 0} hand={presented?.fullHand} onEnd={() => void finish()} onBack={() => void leave()} ending={ending} />
       {active.demo && <p class="demo-banner">Demo session: these spots and numbers are made up, and nothing is saved.</p>}
       {error && (
         <div class="page">
@@ -282,7 +307,6 @@ function Running({ active }: { active: ActiveSession }) {
         <EmptyQueue
           kind={empty.kind}
           more={empty.more}
-          newPerDay={active.options.newPerDay}
           answered={presented !== null}
           onContinue={() => {
             const added = extras(c).continueWithNew?.() ?? 0;
@@ -290,12 +314,7 @@ function Running({ active }: { active: ActiveSession }) {
             else setEmpty({ ...empty, more: 0 });
           }}
           onEnd={() => void finish()}
-          onHome={async () => {
-            await c.end().catch(() => undefined);
-            SAVED.delete(c.sessionId);
-            sessionStore.set(null);
-            navigate('home');
-          }}
+          onHome={() => void leave()}
         />
       )}
       {presented && !empty && (
@@ -371,8 +390,8 @@ function Running({ active }: { active: ActiveSession }) {
                   <button class="btn small" onClick={() => setFlagOpen(true)}>
                     Flag / I disagree <span class="kbd">F</span>
                   </button>
-                  <button class="btn small" onClick={copyForClaude}>
-                    Copy for Claude <span class="kbd">C</span>
+                  <button class="btn small" onClick={copyForReview}>
+                    Copy for AI Review <span class="kbd">C</span>
                   </button>
                   <ReportButton feedback={feedback} />
                   <span class="spacer" />
@@ -403,11 +422,10 @@ function Running({ active }: { active: ActiveSession }) {
   );
 }
 
-/** Shown when the engine has nothing to deal: nothing to rate yet, or today's practice is done. */
+/** Shown when the engine has nothing to deal: nothing to rate yet, or nothing matches the filters. */
 function EmptyQueue({
   kind,
   more,
-  newPerDay,
   answered,
   onContinue,
   onEnd,
@@ -415,13 +433,12 @@ function EmptyQueue({
 }: {
   kind: 'rate' | 'done';
   more: number;
-  newPerDay: number;
   answered: boolean;
   onContinue: () => void;
   onEnd: () => void;
   onHome: () => void;
 }) {
-  const add = Math.min(more, Math.max(1, newPerDay));
+  const add = more;
   return (
     <div class="page">
       <section class="panel">
@@ -435,11 +452,11 @@ function EmptyQueue({
           </>
         ) : (
           <>
-            <h2>All done for today</h2>
+            <h2>Nothing to deal</h2>
             <p class="muted">
               {more > 0
-                ? `Every due review and today's new concepts are done. ${more} more new concept${more === 1 ? ' is' : 's are'} available if you want to keep going.`
-                : 'Every due review and every new concept that matches your filters is done.'}
+                ? `Every due review is done. ${more} more new concept${more === 1 ? ' is' : 's are'} available if you want to keep going.`
+                : 'No spots can be dealt for your filters right now. Widen the filters and start again.'}
             </p>
           </>
         )}
@@ -475,12 +492,14 @@ function SessionHeader({
   index,
   hand,
   onEnd,
+  onBack,
   ending,
 }: {
   active: ActiveSession;
   index: number;
   hand?: PresentedSpot['fullHand'];
   onEnd: () => void;
+  onBack: () => void;
   ending: boolean;
 }) {
   const [now, setNow] = useState(Date.now());
@@ -490,31 +509,26 @@ function SessionHeader({
   }, []);
   const o = active.options;
   const elapsed = now - active.startedAt;
-  const limitMs = o.lengthMinutes ? o.lengthMinutes * 60_000 : null;
-  const progress = o.maxSpots ? Math.min(1, Math.max(0, (index - 1) / o.maxSpots)) : limitMs ? Math.min(1, elapsed / limitMs) : 0;
   return (
     <header class="topbar session-bar">
-      <button class="btn small ghost" onClick={() => navigate('home')} aria-label="Back to Train (the session stays open)">
+      <button class="btn small ghost" onClick={onBack} aria-label="Back to Train (ends the session; your answers are saved)">
         ‹ Train
       </button>
       <span class="sb-progress">
         {hand?.number
           ? `Hand ${hand.number} · decision ${hand.step}`
           : index > 0
-            ? `Spot ${index}${o.maxSpots ? ` / ${o.maxSpots}` : ''}`
+            ? `Spot ${index}`
             : 'Session'}
       </span>
-      <span class="sb-time" title={limitMs ? 'Time left' : 'Time in session'}>
-        {limitMs ? `${fmtClock(limitMs - elapsed)} left` : fmtClock(elapsed)}
+      <span class="sb-time" title="Time in session">
+        {fmtClock(elapsed)}
       </span>
       <span class={`chip ${o.mode === 'rated' ? 'close' : ''}`}>{o.mode === 'rated' ? 'Rated' : 'Practice'}</span>
       <span class="spacer" />
       <button class="btn small" onClick={onEnd} disabled={ending}>
         {ending ? <span class="spinner tiny" /> : 'End'}
       </button>
-      <div class="sb-bar" aria-hidden="true">
-        <i style={{ width: `${progress * 100}%` }} />
-      </div>
     </header>
   );
 }

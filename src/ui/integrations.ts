@@ -50,7 +50,7 @@ export interface ExportModule {
 }
 
 export interface PromptModule {
-  spotPromptForClaude(feedback: Feedback): string;
+  spotReviewPrompt(feedback: Feedback): string;
   openClaudeUrl(text: string): string | null;
 }
 

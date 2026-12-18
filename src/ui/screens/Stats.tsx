@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { DecisionRecord, Period, RatingDim, RatingTrack } from '../../learn/derive';
+import { bucketStart, DAY_MS, type DecisionRecord, type Period, type RatingDim, type RatingTrack } from '../../learn/derive';
 import { BarChart, LineChart, MiniBar } from '../components/Charts';
-import { Seg } from '../components/Controls';
-import { downsample } from '../chart';
+import { Modal, Seg, copyText, downloadText } from '../components/Controls';
+import { dailySeries } from '../chart';
 import { type LoadedData, conceptNamesFromSummaries, loadData } from '../data';
 import { accuracy, bucketLabel, fmtBB, fmtDate, fmtDateTime, fmtPct, plural } from '../format';
 import { boardTypeName, conceptLabelFromDims, loadBoardTypes, matchupName, moduleName, nodeName } from '../names';
+import { loadExport } from '../integrations';
 import { navigate } from '../router';
+import { toast } from '../store';
 
 type Tab = 'rating' | 'ev' | 'leaks' | 'sessions' | 'boards';
 const TABS: { id: Tab; label: string }[] = [
@@ -105,6 +107,14 @@ function dimValueName(dim: RatingDim | 'overall', v: string): string {
   }
 }
 
+/** Time scales for the rating chart, in days. */
+const RANGES = [
+  { days: 14, label: '2 weeks' },
+  { days: 30, label: '1 month' },
+  { days: 91, label: '3 months' },
+  { days: 365, label: '1 year' },
+];
+
 function RatingTab({ data }: { data: LoadedData }) {
   const [dim, setDim] = useState<'overall' | RatingDim>('overall');
   const values = useMemo(() => {
@@ -115,8 +125,10 @@ function RatingTab({ data }: { data: LoadedData }) {
   const selected: RatingTrack | undefined =
     dim === 'overall' ? data.state.ratings.overall : (data.state.ratings.dims[dim].get(value) ?? values[0]?.[1]);
   const selectedKey = dim === 'overall' ? '' : data.state.ratings.dims[dim].has(value) ? value : (values[0]?.[0] ?? '');
-  const pts = selected ? downsample(selected.history, 240) : [];
+  const [days, setDays] = useState<string>('14');
   const now = data.now;
+  const pts = selected ? dailySeries(selected.history, now, Number(days), localOffset) : [];
+  const today = bucketStart(now, 'day', localOffset).start;
 
   return (
     <section class="panel">
@@ -150,11 +162,27 @@ function RatingTab({ data }: { data: LoadedData }) {
             {Math.round(selected.rating.r)} <span class="muted">± {Math.round(selected.rating.rd)}</span>
             <span class="note"> · {plural(selected.games, 'counted decision')}</span>
           </div>
+          <div class="row chart-range">
+            <Seg<string>
+              label="Time scale"
+              value={days}
+              onChange={setDays}
+              options={RANGES.map((r) => ({ id: String(r.days), label: r.label }))}
+            />
+          </div>
           <LineChart
             yTitle="Rating"
-            xTitle="Decisions (oldest to newest)"
+            xTitle="Rating at the end of each day"
             bandTitle="Rating ± RD"
-            points={pts.map((p) => ({ y: p.rating, lo: p.rating - p.rd, hi: p.rating + p.rd, label: fmtDate(p.t, now), title: `${fmtDateTime(p.t, now)}: ${Math.round(p.rating)} ± ${Math.round(p.rd)}` }))}
+            xRange={{ min: today - (Number(days) - 1) * DAY_MS, max: today, label: (t) => fmtDate(t, now) }}
+            points={pts.map((p) => ({
+              x: p.t,
+              y: p.rating,
+              lo: p.rating - p.rd,
+              hi: p.rating + p.rd,
+              label: fmtDate(p.t, now),
+              title: `${fmtDate(p.t, now)}: ${Math.round(p.rating)} ± ${Math.round(p.rd)}${p.played ? '' : ' (no play)'}`,
+            }))}
           />
           <p class="note">
             The shaded band is the rating ± its deviation (RD): the rating is about 68% likely to be inside it. The band narrows as you play more.
@@ -359,8 +387,10 @@ function SessionsTab({ data }: { data: LoadedData }) {
   const a = agg(recent);
   const b = agg(earlier);
   const maxPer100 = Math.max(0.001, ...sessions.map((s) => (s.n ? (100 * s.evLoss) / s.n : 0)));
+  const [exporting, setExporting] = useState<{ id: string; when: string } | null>(null);
   return (
     <>
+      {exporting && <SessionExport sessionId={exporting.id} when={exporting.when} onClose={() => setExporting(null)} />}
       <section class="panel">
         <h2>Last 5 sessions vs earlier</h2>
         {earlier.length === 0 ? (
@@ -398,6 +428,7 @@ function SessionsTab({ data }: { data: LoadedData }) {
                 <th class="num">Spots</th>
                 <th class="num">Accuracy</th>
                 <th class="num">bb/100</th>
+                {!data.demo && <th aria-label="Export" />}
               </tr>
             </thead>
             <tbody>
@@ -415,6 +446,13 @@ function SessionsTab({ data }: { data: LoadedData }) {
                       {s.n ? fmtBB(per100) : '–'}
                       <MiniBar value={per100} max={maxPer100} color="var(--warn)" />
                     </td>
+                    {!data.demo && (
+                      <td class="num">
+                        <button class="btn small" onClick={() => setExporting({ id: s.sessionId, when: fmtDateTime(s.startT ?? s.firstT, data.now) })}>
+                          Export
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -423,6 +461,51 @@ function SessionsTab({ data }: { data: LoadedData }) {
         </div>
       </section>
     </>
+  );
+}
+
+type SessionExportKind = 'review' | 'md' | 'csv' | 'json';
+
+const SESSION_EXPORTS: { id: SessionExportKind; label: string; note: string }[] = [
+  { id: 'review', label: 'Copy for AI Review', note: 'Copies a report of the session, with a review prompt, to paste into an AI chat.' },
+  { id: 'md', label: 'Report', note: 'A Markdown file: your mistakes, flags, rating and EV loss for this session.' },
+  { id: 'csv', label: 'CSV', note: 'One row per decision, for a spreadsheet.' },
+  { id: 'json', label: 'JSON', note: 'The raw events of this session.' },
+];
+
+/** Asks how to export one session, then copies or downloads it. */
+function SessionExport({ sessionId, when, onClose }: { sessionId: string; when: string; onClose: () => void }) {
+  const [busy, setBusy] = useState<SessionExportKind | null>(null);
+  const run = async (kind: SessionExportKind) => {
+    setBusy(kind);
+    try {
+      const mod = await loadExport();
+      if (!mod) throw new Error('export is not available in this build');
+      const file = await mod.exportData({ scope: 'session', sessionId }, kind === 'review' ? 'md' : kind);
+      if (kind === 'review') {
+        const ok = await copyText(file.text);
+        toast(ok ? 'Copied. Paste it into an AI chat to review the session.' : 'Could not copy to the clipboard.');
+        if (!ok) return;
+      } else downloadText(file.filename, file.mime, file.text);
+      onClose();
+    } catch (err) {
+      toast(`Export failed: ${(err as Error)?.message ?? err}`, { timeout: 5000 });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Modal title="Export this session" onClose={onClose}>
+      <p class="muted">Session of {when}. How would you like to export it?</p>
+      <div class="export-choices">
+        {SESSION_EXPORTS.map((x) => (
+          <button key={x.id} class="btn export-choice" onClick={() => void run(x.id)} disabled={busy !== null}>
+            <strong>{busy === x.id ? <span class="spinner tiny" /> : x.label}</strong>
+            <span class="note">{x.note}</span>
+          </button>
+        ))}
+      </div>
+    </Modal>
   );
 }
 

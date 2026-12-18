@@ -283,7 +283,7 @@ export function createMockSession(options: SessionOptions): SessionController {
       topLeaks: [...byConcept.values()].sort((a, b) => b.evLoss - a.evLoss).slice(0, 3),
       flagged,
       dueTomorrow: 4,
-      newIntroduced: Math.min(options.newPerDay, counted.length),
+      newIntroduced: Math.min(options.newPerDay ?? counted.length, counted.length),
     };
   };
 
@@ -309,7 +309,7 @@ export function createMockSession(options: SessionOptions): SessionController {
       const presented: PresentedSpot = {
         spot,
         legal,
-        variant: options.mode === 'rated' ? 'rated' : index < options.newPerDay ? 'new' : 'review',
+        variant: options.mode === 'rated' ? 'rated' : index < (options.newPerDay ?? 3) ? 'new' : 'review',
         context,
         table: spotToTableView(spot),
         historyText: historyLines(spot),

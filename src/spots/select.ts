@@ -11,8 +11,9 @@ import type { GeneratedSpot } from './generate';
 
 /*
  * Spot selection for a session.
- * - Practice: concepts due in FSRS (most overdue first) plus new concepts from the curriculum, up to
- *   the new-per-day limit (soft: more can be added on request), interleaved. After a mistake the
+ * - Practice: concepts due in FSRS plus new concepts from the curriculum (up to an optional
+ *   new-per-day limit), interleaved. The controller shuffles both lists, so sessions start on a
+ *   random spot, and refills the queue with random known concepts when it runs out (no limit set). After a mistake the
  *   exact same spot comes back 5-10 spots later (variant 'relearn_exact', weight 0).
  * - Rated: fresh spots from concepts already introduced in practice, weighted towards the positions,
  *   board types and concepts seen least recently in rated play.
@@ -32,7 +33,8 @@ export interface QueueItem {
 export interface PracticePlanInput {
   derived: DerivedState;
   now: number;
-  newPerDay: number;
+  /** Optional cap on new concepts today; unset = no cap. */
+  newPerDay?: number;
   filter?: ConceptFilter;
   utcOffsetMinutes?: UtcOffset;
   /** Override for tests; default = the curriculum of the available modules. */
@@ -50,6 +52,8 @@ export interface PracticePlan {
   introducedToday: number;
   /** Concepts already introduced in practice. */
   introduced: Set<string>;
+  /** Every curriculum concept that matches the filter. */
+  pool: string[];
 }
 
 /** Start of the local day containing `now`. */
@@ -71,9 +75,10 @@ export function planPractice(input: PracticePlanInput): PracticePlan {
     .map((s) => s.conceptKey)
     .filter((k) => inCurriculum.has(k) && matchesFilter(k, filter));
   const today = newIntroducedSince(derived.decisions, dayStartOf(now, input.utcOffsetMinutes));
-  const left = Math.max(0, input.newPerDay - today.size);
-  const notYet = cur.filter((k) => !introduced.has(k) && matchesFilter(k, filter));
-  return { due, fresh: notYet.slice(0, left), moreNew: notYet.slice(left), introducedToday: today.size, introduced };
+  const left = input.newPerDay === undefined ? Infinity : Math.max(0, input.newPerDay - today.size);
+  const pool = cur.filter((k) => matchesFilter(k, filter));
+  const notYet = pool.filter((k) => !introduced.has(k));
+  return { due, fresh: notYet.slice(0, left), moreNew: notYet.slice(left), introducedToday: today.size, introduced, pool };
 }
 
 /** Due and new concepts spread evenly through one list. */
@@ -124,7 +129,11 @@ export class PracticeQueue {
   }
 
   appendNew(keys: readonly string[]): void {
-    for (const k of keys) this.pending.push({ uid: this.uid(), conceptKey: k, variant: 'new' });
+    this.append(keys, 'new');
+  }
+
+  append(keys: readonly string[], variant: Variant): void {
+    for (const k of keys) this.pending.push({ uid: this.uid(), conceptKey: k, variant });
   }
 
   /**

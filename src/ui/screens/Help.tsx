@@ -42,15 +42,19 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             comes back you get a fresh hand from it.
           </li>
           <li>
-            <b>Practice</b> mixes due reviews with new concepts (10 a day by default, change it in Settings). After a mistake the exact same spot comes back a
-            few spots later, so you can fix it while it is fresh.
+            <b>Practice</b> mixes due reviews with new concepts, in random order. After a mistake the exact same spot comes back a few spots later, so
+            you can fix it while it is fresh.
           </li>
           <li>
             <b>Rated</b> deals fresh spots from concepts you have already met and moves your rating more. The concept name stays hidden until you answer.
           </li>
           <li>
-            <b>Guided</b> asks two or three quick questions first (who has the range advantage, who has the strongest hands, what your hand wants).
-            <b> Quick</b> goes straight to the decision. Rated sessions are always Quick, because the guided questions can hint at the answer.
+            <b>Default</b> goes straight to the decision. <b>Guided</b> asks two or three short questions first (who has the range advantage, who has
+            the strongest hands, what your hand wants). Rated sessions always use the Default style, because the guided questions can hint at the answer.
+          </li>
+          <li>
+            <b>Sessions have no length.</b> Play as long as you like. <b>End</b> shows a summary; going back to Train ends the session without one. Every
+            answer is saved as you go.
           </li>
           <li>
             Your history is stored on this device as a log of decisions. Your rating, EV-loss charts, leaks and review schedule are all worked out from it.
@@ -212,7 +216,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
               <td>
                 <span class="kbd">C</span>
               </td>
-              <td>Copy the spot for Claude</td>
+              <td>Copy the spot for AI review</td>
             </tr>
             <tr>
               <td>
