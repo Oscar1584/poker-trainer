@@ -123,7 +123,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
         </p>
         <p>
           Grading on solver answers works the same way. Choosing a kind of play the solver uses 10% of the time or less with your hand is a mistake,
-          even when it costs only a little (anything above 0.02bb), because the habit is what matters. A different bet size of the right kind of play is
+          even when it costs only a fraction of a big blind (anything above 0.02bb), because the habit is what matters. A different bet size of the right kind of play is
           judged by its cost alone. The explanation says what job your hand is doing (value, protection, bluff, pot control, bluff-catching) and why
           the other plays are worse, using who folds and who calls against each one.
         </p>

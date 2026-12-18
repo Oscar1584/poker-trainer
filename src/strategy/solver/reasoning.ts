@@ -84,7 +84,7 @@ const KIND_WORD: Record<string, string> = { fold: 'folds', passive: 'calls', agg
 
 /** "1 time in 4" for a price of 25%. */
 export function oneIn(p: number): string {
-  if (!(p > 0)) return 'very little';
+  if (!(p > 0)) return 'a tiny share';
   const n = 1 / p;
   return n >= 1.9 ? `1 time in ${Math.round(n)}` : `${pct(p)}% of the time`;
 }

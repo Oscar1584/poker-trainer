@@ -87,7 +87,7 @@ export function kindFreq(actions: readonly ActionEval[], id: ActionId): number {
 
 /**
  * Confidence for solver answers. At equilibrium the EV gaps between checking and betting are
- * mostly a fraction of a percent of the pot, so the gap says little; how consistently the solver
+ * mostly a fraction of a percent of the pot, so the gap alone means not much; how consistently the solver
  * plays this hand's kind of action (check or bet; fold, call or raise) is the useful signal.
  */
 export const SOLVER_CONF = { clearFreq: 0.9, standardFreq: 0.7 } as const;
