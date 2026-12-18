@@ -25,6 +25,8 @@ Flops and turns are solved offline on the trainer's exact tree and published as 
 - `flop.bin.gz` holds every flop decision node; `{x,s,l}-<card>.bin.gz` hold the turn after check-check or a called 33% or 75% bet. The binary format is read by `strategy/solver/format.ts`.
 - Boards are stored in one suit-canonical form; `store.ts` maps the dealt board onto it and the answer's grids back to the dealt suits.
 - `answer.ts` builds the same `StrategyResult` as the model: EVs per action (relative to folding), the solver's frequencies for the exact hand, range aggregates and facts for the explanation. Best is the most-played action among those within 0.02bb of the top EV. Lines the solver reaches less than 2% of the time are labelled `uncertain`.
+- `reasoning.ts` turns the solver's numbers into words: the hand's job (value, protection, bluff, pot control, bluff-catch, ...) from what the opponent does against each bet (fold share and the hand's equity against the hands that fold and the hands that continue, with card removal), and a reason for every other option. Templates live in `content/explanations/postflop.json`.
+- Grading on solver answers: a kind of play (fold, check or call, bet or raise) the solver uses 10% of the time or less is a mistake once it costs more than 0.02bb; otherwise the EV-loss rule applies.
 - `spots/solved.ts` deals boards by the natural frequency of their board type and turns by the natural frequency of their turn type, among the stored ones.
 - The service worker caches data files as they are used (cache first), so solved boards keep working offline once loaded.
 

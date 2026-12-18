@@ -11,6 +11,7 @@ import { strategyAny } from '../src/strategy/postflop/router';
 import { locate, solverActions, solverNodeContext, solverStrategy } from '../src/strategy/solver/answer';
 import { canonicalPerms, inversePerm, permCard, setSolverLoader, solverIndex } from '../src/strategy/solver/store';
 import { flopSpot, turnSpot } from './postflop-helpers';
+import type { Spot, StrategyResult } from '../src/strategy/types';
 
 // A small real data set: BTN vs BB on AsJh4d, its flop decisions and the 7d turn after the flop
 // checks through ('x') or a 33% c-bet is called ('s').
@@ -86,8 +87,57 @@ describe('solver answers', () => {
     const probe = await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'Tc9c', 'x', []));
     expect(probe?.node).toBe('turn_bb_probe');
     expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '2c', 'QcQd', 'bet:small', ['check']))).toBeNull();
-    // A turn line whose flop file is not in the fixture (the 55% c-bet called).
+    // A turn line whose flop file is not in the fixture (the 75% c-bet called).
     expect(await solverStrategy(turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:large', ['check']))).toBeNull();
+  });
+
+  it("explains the answer in words: the hand's job and why the other plays are worse", async () => {
+    const T = (spot: Spot, r: StrategyResult, id: string) => explainPostflop(r, gradeAction(r, id, spot.pot), spot);
+    const noHoles = (e: ReturnType<typeof explainPostflop>) =>
+      expect([e.headline, ...e.short, ...e.detail, e.yourChoice, ...e.caveats].join(' ')).not.toMatch(/\{\w+\}|NaN|undefined/);
+    // Top pair, top kicker: a value bet; checking gives worse hands a free card and is a mistake.
+    const ak = flopSpot('BTN', 'AsJh4d', 'AcKd');
+    const rak = (await solverStrategy(ak))!;
+    expect(rak.facts.handRole).toBe('value');
+    expect(rak.confidence).toBe('clear');
+    const chk = T(ak, rak, 'check');
+    expect(gradeAction(rak, 'check', ak.pot).grade).toBe('mistake');
+    expect(chk.yourChoice).toMatch(/free/);
+    expect(chk.short.join(' ')).toMatch(/value hand/);
+    noHoles(chk);
+    // No pair, no real draw: a bet that folds out better hands is a bluff.
+    const bl = flopSpot('BTN', 'AsJh4d', '6h5h');
+    const rbl = (await solverStrategy(bl))!;
+    expect(rbl.facts.handRole).toBe('bluff');
+    noHoles(T(bl, rbl, rbl.bestId));
+    // The BB with second pair against a small bet: too good to fold.
+    const bb = flopSpot('BTN', 'AsJh4d', 'Jc9c', ['bet:small']);
+    const rbb = (await solverStrategy(bb))!;
+    expect(rbb.bestId).toBe('call');
+    const fold = T(bb, rbb, 'fold');
+    expect(fold.yourChoice).toMatch(/Folding gives up too much/);
+    noHoles(fold);
+    // Every option of every answered spot in the fixture renders without gaps.
+    for (const hand of ['KcQd', '9c9d', '4c4h', 'QcJd', 'Td9d']) {
+      const s = flopSpot('BTN', 'AsJh4d', hand);
+      const r = await solverStrategy(s);
+      if (r) for (const a of r.actions) noHoles(T(s, r, a.id));
+    }
+  });
+
+  it('grades a kind of play the solver almost never uses as a mistake, but not a size or a near tie', async () => {
+    const acts = [
+      { id: 'bet:large', label: 'Bet 75%', ev: 3.0, freq: 0.6 },
+      { id: 'bet:small', label: 'Bet 33%', ev: 2.95, freq: 0.35 },
+      { id: 'check', label: 'Check', ev: 2.9, freq: 0.05 },
+    ];
+    const r = { spotId: 'x', source: 'solver', actions: acts, bestId: 'bet:large', confidence: 'clear', facts: {} } as unknown as StrategyResult;
+    expect(gradeAction(r, 'check', 5.9).grade).toBe('mistake'); // 0.1bb, but the solver checks 5%
+    expect(gradeAction(r, 'bet:small', 5.9).grade).toBe('acceptable');
+    const tie = { ...r, actions: [acts[0], acts[1], { ...acts[2], ev: 2.99 }] } as StrategyResult;
+    expect(gradeAction(tie, 'check', 5.9).grade).toBe('acceptable'); // 0.01bb: solver noise
+    const model = { ...r, source: 'model-v1' } as StrategyResult;
+    expect(gradeAction(model, 'check', 5.9).grade).toBe('acceptable');
   });
 
   it('gives no answer for unsolved flops, other openers or hands outside the range', async () => {

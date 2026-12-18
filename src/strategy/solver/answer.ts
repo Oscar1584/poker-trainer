@@ -14,6 +14,7 @@ import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
 import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
 import type { ActionEval, ActionId, HandGroup, HistoryItem, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
+import { type ResponseSignal, solverReasoning } from './reasoning';
 import { canonicalPerms, flopFile, inversePerm, permCard, solverIndex, turnFile } from './store';
 
 /*
@@ -270,27 +271,47 @@ function villainResponses(L: Located, heroIds: Map<string, ActionId>): Record<st
   return out;
 }
 
-/** The hero hand's equity against the hands that call or raise each of its bets and raises. */
-function continueEquities(L: Located, td: TreeData, heroCombo: number, ids: Map<string, ActionId>): Record<string, number> {
-  const out: Record<string, number> = {};
+/**
+ * What happens after each of the hero's bets and raises, against the hero's exact cards: the share
+ * of the opponent's range that folds (with card removal), and the hero's equity against the hands
+ * that continue and against the hands that fold.
+ */
+function responseSignals(L: Located, td: TreeData, heroCombo: number, ids: Map<string, ActionId>): Record<string, ResponseSignal> {
+  const out: Record<string, ResponseSignal> = {};
   const one = new Float64Array(NUM_COMBOS);
   one[heroCombo] = 1;
+  const [ha, hb] = COMBO_CARDS[heroCombo];
   for (const t of L.node.actions) {
     if (!/^[BRA]/.test(t)) continue;
     const child = L.file.nodes.get([...L.line, t].join(' '));
     if (!child) continue;
     const list = L.flop.hands!.cards[child.player];
     const cont = new Float64Array(NUM_COMBOS);
+    const fold = new Float64Array(NUM_COMBOS);
+    let wAll = 0;
+    let wFold = 0;
+    const iF = child.actions.indexOf('F');
     for (let h = 0; h < child.n; h++) {
       if (!child.reach[h]) continue;
-      let f = 0;
-      child.actions.forEach((x, a) => {
-        if (x !== 'F') f += child.freq[a * child.n + h];
-      });
-      if (f > 0) cont[comboIndex(list[2 * h], list[2 * h + 1])] = (child.reach[h] * f) / (255 * 255);
+      const x = list[2 * h];
+      const y = list[2 * h + 1];
+      const r = child.reach[h] / 255;
+      const f = iF >= 0 ? child.freq[iF * child.n + h] / 255 : 0;
+      const c = comboIndex(x, y);
+      cont[c] = r * (1 - f);
+      fold[c] = r * f;
+      if (x === ha || x === hb || y === ha || y === hb) continue;
+      wAll += r;
+      wFold += r * f;
     }
-    const eq = sweepPrepared(td.prep, one, cont).heroEquity;
-    if (Number.isFinite(eq)) out[ids.get(t) ?? tokenId(t)] = r3(eq);
+    const sig: ResponseSignal = { fold: r3(wAll > 0 ? wFold / wAll : 0) };
+    const eqC = sweepPrepared(td.prep, one, cont).heroEquity;
+    if (Number.isFinite(eqC)) sig.eqCont = r3(eqC);
+    if (wFold > 0) {
+      const eqF = sweepPrepared(td.prep, one, fold).heroEquity;
+      if (Number.isFinite(eqF)) sig.eqFold = r3(eqF);
+    }
+    out[ids.get(t) ?? tokenId(t)] = sig;
   }
   return out;
 }
@@ -366,6 +387,9 @@ function handPlanOf(group: HandGroup, bestId: ActionId, eq: number): string {
   if (group === 'draw') return 'draw';
   return 'give_up';
 }
+
+/** "Bet 33% (1.9bb)" -> "33%". */
+const sizeLabel = (label: string): string => label.match(/(\d+)%/)?.[1].concat('%') ?? label.toLowerCase();
 
 const mixText = (pairs: [string, number][]): string =>
   pairs
@@ -448,32 +472,79 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     opponentLineShare: r3(lineShare),
   };
   if (uncertainWhy) facts.uncertainWhy = uncertainWhy;
-  const eqVsCont = continueEquities(L, td, heroCombo, e.tokens);
+  const signals = responseSignals(L, td, heroCombo, e.tokens);
+  const eqVsCont: Record<string, number> = {};
+  for (const [id, sg] of Object.entries(signals)) if (sg.eqCont !== undefined) eqVsCont[id] = sg.eqCont;
   if (Object.keys(eqVsCont).length) facts.eqVsCont = eqVsCont;
   if (spot.toCall > 0) facts.potOdds = r3(spot.toCall / (spot.pot + spot.toCall));
 
-  // Reasons (rendered by the explanation templates).
+  // Reasons (rendered by the explanation templates). First the reasoning in words, then the numbers.
   const byId = new Map(actions.map((a) => [a.id, a]));
-  const reasons: Reason[] = [];
   const heroMix = mixText(actions.map((a) => [a.label, a.freq]));
   const rangeMixText = mixText(node.actions.map((t, a) => [byId.get(e.tokens.get(t)!)!.label, mix[a]]));
-  reasons.push({ key: 'range_solver', level: 'short', vars: { hero: spot.hero, villain, heq: Math.round(eq.heroEquity * 100), veq: Math.round((1 - eq.heroEquity) * 100) } });
-  reasons.push({ key: 'nut_solver', level: 'short', vars: { hero: spot.hero, villain, hnut: Math.round(nut(heroRange, th) * 100), vnut: Math.round(nut(villRange, tv) * 100) } });
-  reasons.push({ key: 'solver_hand', level: 'short', vars: { hand: hc.label, eq: Math.round((Number.isFinite(heroEq) ? heroEq : 0) * 100), villain } });
-  reasons.push({ key: heroMix.includes(',') ? 'solver_hand_mix' : 'solver_hand_pure', level: 'short', vars: { mix: heroMix || actions[0].label } });
+  const aggrTokens = node.actions.map((t, a) => ({ id: e.tokens.get(t)!, f: mix[a] })).filter((x) => actionKind(x.id) === 'aggressive');
+  const mainAggr = aggrTokens.sort((x, y) => y.f - x.f)[0];
+  const lastVillain = [...spot.history.filter((h) => h.street !== 'preflop')].reverse().find((h) => h.seat !== spot.hero && ['bet', 'raise', 'allin'].includes(h.action.kind));
+  // When facing a bet or raise: how much of the opponent's range took that exact bet or raise.
+  let villainAggrShare = 0;
+  if (spot.toCall > 0) {
+    for (let k = L.line.length - 1; k >= 0; k--) {
+      const prev = L.flop.nodes.get(L.line.slice(0, k).join(' ')) ?? L.turn?.nodes.get(L.line.slice(0, k).join(' '));
+      if (!prev || prev.player === heroP) continue;
+      const a = prev.actions.indexOf(L.line[k]);
+      villainAggrShare = a >= 0 ? rangeMix(prev)[a] : 0;
+      break;
+    }
+  }
+  const villainAllIn = Math.min(st.stacks[spot.opener], st.stacks.BB) <= 1e-6 || spot.toCall >= (st.stacks[spot.hero] ?? Infinity) - 1e-6;
+  const reasoning = solverReasoning({
+    hero: spot.hero,
+    villain,
+    villainAggrShare,
+    made: !['ace_high', 'king_high', 'no_pair', 'board_plays'].includes(hc.made),
+    noMoreBetting: spot.toCall > 0 && villainAllIn,
+    villainAction: lastVillain ? (lastVillain.action.kind === 'bet' ? 'betting' : lastVillain.action.kind === 'raise' ? 'raising' : 'all-in') : 'betting',
+    heroIsRaiser: spot.hero === spot.opener,
+    facing: spot.toCall > 0,
+    checkEndsStreet: spot.toCall === 0 && spot.hero === spot.opener,
+    street: spot.board.length === 3 ? 'flop' : 'turn',
+    boardType,
+    hand: hc.label.charAt(0).toUpperCase() + hc.label.slice(1),
+    group,
+    heroEq: Number.isFinite(heroEq) ? heroEq : 0,
+    outs: hc.outs,
+    rangeEq: eq.heroEquity,
+    heroNut: nut(heroRange, th),
+    villainNut: nut(villRange, tv),
+    rangeAggr: aggrTokens.reduce((x, y) => x + y.f, 0),
+    rangeMainSize: mainAggr ? sizeLabel(byId.get(mainAggr.id)?.label ?? '') : '',
+    potOdds: spot.toCall > 0 ? spot.toCall / (spot.pot + spot.toCall) : undefined,
+    actions,
+    bestId,
+    signals,
+    noise: EV_NOISE,
+  });
+  facts.handRole = reasoning.role;
+  facts.whyNot = reasoning.whyNot;
+  const reasons: Reason[] = [...reasoning.reasons];
   const evs = actions.map((a) => a.ev);
   const spread = Math.max(...evs) - Math.min(...evs);
-  if (actions.length > 1) {
-    if (spread <= acceptableLoss(spot.pot)) reasons.push({ key: 'solver_all_close', level: 'short', vars: { spread: spread.toFixed(2) } });
-    else {
-      // Whether to bet (or fold, call, raise) first; the size second.
-      const top = [...actions].sort((a, b) => b.ev - a.ev)[0];
-      const other = actions.filter((a) => actionKind(a.id) !== actionKind(top.id)).sort((a, b) => b.ev - a.ev)[0];
-      const gap = decisionGap(actions);
-      if (other && gap > EV_NOISE) reasons.push({ key: 'solver_gap', level: 'short', vars: { best: top.label, second: other.label, gap: gap.toFixed(2) } });
-      const sz = sizeGap(actions);
-      if (sz) reasons.push({ key: sz.gap <= EV_NOISE ? 'solver_size_close' : 'solver_size_gap', level: 'short', vars: { best: sz.best.label, second: sz.other.label, gap: sz.gap.toFixed(2) } });
-    }
+  const sz = sizeGap(actions);
+  // Fourth bullet: the bet size when there is a choice of sizes, else a note when every option is close.
+  const pure = confidence === 'clear';
+  if (sz && bestId === sz.best.id && reasoning.whyNot[sz.other.id]) reasons.push({ key: reasoning.whyNot[sz.other.id].key, level: 'short', vars: reasoning.whyNot[sz.other.id].vars });
+  else if (actions.length > 1 && spread <= acceptableLoss(spot.pot) && !pure) reasons.push({ key: 'solver_all_close', level: 'short', vars: { spread: spread.toFixed(2) } });
+  if (actions.length > 1 && spread <= acceptableLoss(spot.pot) && pure) reasons.push({ key: 'solver_all_close_pure', level: 'detail', vars: { spread: spread.toFixed(2) } });
+  reasons.push({ key: 'range_solver', level: 'detail', vars: { hero: spot.hero, villain, heq: Math.round(eq.heroEquity * 100), veq: Math.round((1 - eq.heroEquity) * 100) } });
+  reasons.push({ key: 'nut_solver', level: 'detail', vars: { hero: spot.hero, villain, hnut: Math.round(nut(heroRange, th) * 100), vnut: Math.round(nut(villRange, tv) * 100) } });
+  reasons.push({ key: 'solver_hand', level: 'detail', vars: { hand: hc.label, eq: Math.round((Number.isFinite(heroEq) ? heroEq : 0) * 100), villain } });
+  reasons.push({ key: heroMix.includes(',') ? 'solver_hand_mix' : 'solver_hand_pure', level: 'detail', vars: { mix: heroMix || actions[0].label } });
+  if (actions.length > 1 && spread > acceptableLoss(spot.pot)) {
+    const top = [...actions].sort((a, b) => b.ev - a.ev)[0];
+    const other = actions.filter((a) => actionKind(a.id) !== actionKind(top.id)).sort((a, b) => b.ev - a.ev)[0];
+    const gap = decisionGap(actions);
+    if (other && gap > EV_NOISE) reasons.push({ key: 'solver_gap', level: 'detail', vars: { best: top.label, second: other.label, gap: gap.toFixed(2) } });
+    if (sz) reasons.push({ key: sz.gap <= EV_NOISE ? 'solver_size_close' : 'solver_size_gap', level: 'detail', vars: { best: sz.best.label, second: sz.other.label, gap: sz.gap.toFixed(2) } });
   }
   for (const [id, resp] of Object.entries(villainResponse)) {
     const parts = Object.entries(resp)

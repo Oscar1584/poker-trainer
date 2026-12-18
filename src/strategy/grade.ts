@@ -18,6 +18,15 @@ export const GRADE_RULES = {
   clearGapPotShare: 0.08,
   standardGapBB: 0.15,
   standardGapPotShare: 0.025,
+  /**
+   * Solver answers: a kind of play (check or bet; fold, call or raise; any size) the solver uses at
+   * most this often with the hand is a mistake, however small its EV cost. Solver EV gaps are mostly
+   * a fraction of a percent of the pot, so the loss rule alone would accept almost anything; the
+   * kind of play is the fundamental decision. Sizes keep the loss rule.
+   */
+  solverRareKindFreq: 0.1,
+  /** Below this EV loss the solver is indifferent (rounding noise), so no mistake. */
+  solverNoiseBB: 0.02,
 } as const;
 
 export const mixDelta = (pot: number): number => Math.max(GRADE_RULES.mixDeltaBB, GRADE_RULES.mixDeltaPotShare * pot);
@@ -144,6 +153,8 @@ export function gradeAction(result: StrategyResult, chosen: ActionId, pot: numbe
   else if (result.source === 'chart') {
     const accepted = (result.facts.accepted as ActionId[] | undefined) ?? [];
     grade = accepted.includes(chosen) ? 'acceptable' : 'mistake';
+  } else if (result.source === 'solver' && kindFreq(result.actions, chosen) <= GRADE_RULES.solverRareKindFreq && evLoss > GRADE_RULES.solverNoiseBB) {
+    grade = 'mistake';
   } else grade = mine.freq >= GRADE_RULES.acceptableFreq || evLoss <= acceptableLoss(pot) ? 'acceptable' : 'mistake';
   return { grade, evLoss: grade === 'best' ? 0 : evLoss, chosen, bestId: result.bestId };
 }

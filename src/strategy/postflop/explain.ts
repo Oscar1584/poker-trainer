@@ -89,6 +89,16 @@ function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, 
     potOdds: pct((f.potOdds as number) ?? 0),
     villain,
   };
+  const whyNot = (f.whyNot as Record<string, { key: string; vars: Record<string, string | number> }> | undefined)?.[chosen.id];
+  if (result.source === 'solver' && grade.grade !== 'best' && whyNot && T.reasons[whyNot.key]) {
+    const why = fill(T.reasons[whyNot.key], whyNot.vars);
+    if (chosen.freq >= 0.25) {
+      // Part of the solver's mix: a reason against it would only repeat that it earns about the same.
+      const extra = whyNot.key === 'whynot_mixed' || whyNot.key === 'whynot_size_tie' ? '' : ` ${why}`;
+      return fill(T.yourChoice.solver_choice_freq, { ...vars, why: extra });
+    }
+    return fill(T.yourChoice.solver_choice, { ...vars, why });
+  }
   if (grade.grade === 'best') {
     const alt = result.actions.find((a) => a.id !== best.id);
     return alt ? fill(T.yourChoice.best_alt, { alt: alt.label, altLoss: bb2(best.ev - alt.ev) }) : T.yourChoice.best_only;
