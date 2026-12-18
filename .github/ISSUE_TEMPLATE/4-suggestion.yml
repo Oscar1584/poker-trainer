@@ -1,0 +1,25 @@
+name: Suggestion
+description: An idea that would make the app better.
+labels: [enhancement, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Your idea
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it would help
+      description: Optional. What it would let you learn or do better.
+    validations:
+      required: false
+  - type: textarea
+    id: details
+    attributes:
+      label: App details
+      description: Filled in automatically when you report from the app. Otherwise, copy the version from Settings in the app if you can.
+      render: text
+    validations:
+      required: false

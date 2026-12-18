@@ -1,0 +1,34 @@
+name: Explanation is unclear or wrong
+description: An answer's explanation is confusing, doesn't match the grade, or teaches the wrong idea.
+labels: [explanation, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong with the explanation?
+      placeholder: For example, "It says checking keeps the pot small, but the solver bets this hand every time."
+    validations:
+      required: true
+  - type: textarea
+    id: better
+    attributes:
+      label: What would make it clearer?
+      description: Optional. A better sentence, or the idea it should get across.
+    validations:
+      required: false
+  - type: textarea
+    id: spot
+    attributes:
+      label: Spot
+      description: Filled in automatically when you report from the app. Otherwise describe it, for example "BTN vs BB, Ah Kd on As 7d 2c, BB checks".
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: details
+    attributes:
+      label: App details
+      description: Filled in automatically when you report from the app. Otherwise, copy the version from Settings in the app if you can.
+      render: text
+    validations:
+      required: false

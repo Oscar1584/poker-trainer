@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: How the app works
+    url: https://oscar1584.github.io/poker-trainer/#/help
+    about: The Help page explains grades, confidence levels and where the answers come from.

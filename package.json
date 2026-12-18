@@ -2,6 +2,7 @@
   "name": "poker-trainer",
   "private": true,
   "version": "0.1.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "description": "Poker strategy trainer for 8-max MTTs at 30bb: preflop, flop and turn drills with spaced repetition, a skill rating and EV-loss tracking.",
   "scripts": {

@@ -1,0 +1,44 @@
+name: Bug
+description: Something doesn't work, looks broken or crashes.
+labels: [bug, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: Optional. The steps that lead to the problem.
+      placeholder: |
+        1. Open Train and choose Flop.
+        2. Answer the first spot.
+        3. ...
+    validations:
+      required: false
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      description: Optional. For example "iPhone 15, Safari" or "Windows, Chrome".
+    validations:
+      required: false
+  - type: textarea
+    id: spot
+    attributes:
+      label: Spot
+      description: Filled in automatically when you report from the app. Otherwise describe it, for example "BTN vs BB, Ah Kd on As 7d 2c, BB checks".
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: details
+    attributes:
+      label: App details
+      description: Filled in automatically when you report from the app. Otherwise, copy the version from Settings in the app if you can.
+      render: text
+    validations:
+      required: false

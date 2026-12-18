@@ -1,0 +1,26 @@
+name: Other
+description: Anything that doesn't fit the other categories.
+labels: [triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to tell us?
+    validations:
+      required: true
+  - type: textarea
+    id: spot
+    attributes:
+      label: Spot
+      description: Filled in automatically when you report from the app. Otherwise describe it, for example "BTN vs BB, Ah Kd on As 7d 2c, BB checks".
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: details
+    attributes:
+      label: App details
+      description: Filled in automatically when you report from the app. Otherwise, copy the version from Settings in the app if you can.
+      render: text
+    validations:
+      required: false

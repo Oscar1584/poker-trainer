@@ -1,0 +1,34 @@
+name: Solver output not accurate enough
+description: An answer looks wrong, or doesn't match what a solver gives for the same spot.
+labels: [solver-output, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What looks wrong?
+      placeholder: For example, "The app says check is best with this hand, but my solver bets it most of the time."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Your evidence
+      description: Optional. Your own solver's result and its settings (stack depth, bet sizes, accuracy), or the reasoning behind a different answer.
+    validations:
+      required: false
+  - type: textarea
+    id: spot
+    attributes:
+      label: Spot
+      description: Filled in automatically when you report from the app. Otherwise describe it, for example "BTN vs BB, Ah Kd on As 7d 2c, BB checks".
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: details
+    attributes:
+      label: App details
+      description: Filled in automatically when you report from the app. Otherwise, copy the version from Settings in the app if you can.
+      render: text
+    validations:
+      required: false

@@ -5,3 +5,7 @@ coverage/
 .DS_Store
 .env
 .env.*
+
+# Solver data downloaded for local development (see CONTRIBUTING.md)
+public/solver/
+solver.tar
