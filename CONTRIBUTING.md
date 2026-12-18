@@ -77,7 +77,7 @@ All three commands must pass before a pull request can be merged. They also run 
 - **Keeps answers repeatable.** Strategy and spot code must give the same answer every time: use the seeded random generator in `src/core/rng.ts`, never `Math.random`.
 - **Bumps the content version.** If your change can change any answer or grade, bump `contentVersion` in `content/version.json`. Past decisions are then re-graded against the new content.
 - **Works on a phone.** For screen changes, check a narrow phone-width window as well as a desktop one, and add before and after screenshots to the pull request.
-- **Contains nothing private or borrowed.** No passwords, keys or tokens, no personal data, and no copyrighted material such as charts or text from books, courses or paid tools.
+- **Contains nothing private.** No passwords, keys or tokens, and no personal data.
 
 AI tools are welcome. Whatever tools you use, you are responsible for every line you submit, and you should understand it well enough to answer questions about it.
 

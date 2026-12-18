@@ -14,5 +14,5 @@
 
 - [ ] `npm test`, `npm run typecheck` and `npm run build` pass.
 - [ ] If this can change an answer or grade, `content/version.json` is bumped.
-- [ ] No secrets, personal data or copyrighted material.
+- [ ] No secrets or personal data.
 - [ ] I agree to the [contributor agreement](https://github.com/Oscar1584/poker-trainer/blob/main/CONTRIBUTING.md#contributor-agreement), and that my contribution is published under the project's [licence](https://github.com/Oscar1584/poker-trainer/blob/main/LICENSE).
