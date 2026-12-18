@@ -59,7 +59,12 @@ export interface ReasoningInput {
 export interface WhyNot {
   key: string;
   vars: Record<string, string | number>;
+  /** For a kind of play the solver makes only now and then: why it still makes it sometimes. */
+  rare?: { key: string; vars: Record<string, string | number> };
 }
+
+/** A kind of play the solver uses at least this often (but less than 25%) is "now and then". */
+const RARE_MIN = 0.02;
 
 export interface Reasoning {
   reasons: Reason[];
@@ -143,6 +148,27 @@ function bestOfOtherKinds(i: ReasoningInput): ActionEval[] {
 }
 
 function whyNotFor(i: ReasoningInput, role: string, alt: ActionEval, best: ActionEval): WhyNot {
+  const w = whyNotCore(i, role, alt, best);
+  const altKind = actionKind(alt.id);
+  const kf = kindFreq(i.actions, alt.id);
+  if (altKind === actionKind(best.id) || w.key === 'whynot_mixed' || kf < RARE_MIN || kf >= 0.25) return w;
+  // Why the solver still makes this kind of play now and then: the balance it keeps.
+  const key =
+    alt.id === 'check'
+      ? 'whyrare_check'
+      : alt.id === 'fold'
+        ? 'whyrare_fold'
+        : alt.id === 'call'
+          ? best.id === 'fold'
+            ? 'whyrare_call_not_fold'
+            : 'whyrare_call_not_raise'
+          : i.facing
+            ? 'whyrare_raise'
+            : 'whyrare_bet';
+  return { ...w, rare: { key, vars: { ...w.vars, kf: Math.max(1, pct(kf)) } } };
+}
+
+function whyNotCore(i: ReasoningInput, role: string, alt: ActionEval, best: ActionEval): WhyNot {
   const sig = i.signals[alt.id];
   const vars: Record<string, string | number> = {
     alt: alt.label,

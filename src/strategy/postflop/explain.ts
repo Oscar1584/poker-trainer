@@ -89,7 +89,8 @@ function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, 
     potOdds: pct((f.potOdds as number) ?? 0),
     villain,
   };
-  const whyNot = (f.whyNot as Record<string, { key: string; vars: Record<string, string | number> }> | undefined)?.[chosen.id];
+  type WhyNotText = { key: string; vars: Record<string, string | number>; rare?: { key: string; vars: Record<string, string | number> } };
+  const whyNot = (f.whyNot as Record<string, WhyNotText> | undefined)?.[chosen.id];
   if (result.source === 'solver' && grade.grade !== 'best' && whyNot && T.reasons[whyNot.key]) {
     const why = fill(T.reasons[whyNot.key], whyNot.vars);
     if (chosen.freq >= 0.25) {
@@ -97,7 +98,9 @@ function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, 
       const extra = whyNot.key === 'whynot_mixed' || whyNot.key === 'whynot_size_tie' ? '' : ` ${why}`;
       return fill(T.yourChoice.solver_choice_freq, { ...vars, why: extra });
     }
-    return fill(T.yourChoice.solver_choice, { ...vars, why });
+    // A play the solver makes only now and then: also say why it is in its strategy at all.
+    const rare = whyNot.rare && T.reasons[whyNot.rare.key] ? ` ${fill(T.reasons[whyNot.rare.key], whyNot.rare.vars)}` : '';
+    return fill(T.yourChoice.solver_choice, { ...vars, why: why + rare });
   }
   if (grade.grade === 'best') {
     const alt = result.actions.find((a) => a.id !== best.id);

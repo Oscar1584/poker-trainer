@@ -5,7 +5,7 @@ import { canonicalFlop } from '../src/core/board';
 import { cardToString, parseCards } from '../src/core/cards';
 import { rngFromString } from '../src/core/rng';
 import { clearSolvedDecks, makeDeck, solvedDeck } from '../src/spots/solved';
-import { gradeAction } from '../src/strategy/grade';
+import { actionKind, gradeAction, kindFreq } from '../src/strategy/grade';
 import { explainPostflop } from '../src/strategy/postflop/explain';
 import { strategyAny } from '../src/strategy/postflop/router';
 import { locate, solverActions, solverNodeContext, solverStrategy } from '../src/strategy/solver/answer';
@@ -123,6 +123,29 @@ describe('solver answers', () => {
       const r = await solverStrategy(s);
       if (r) for (const a of r.actions) noHoles(T(s, r, a.id));
     }
+  });
+
+  it('says why the solver still makes a rare play now and then', async () => {
+    let seen = 0;
+    const R = 'AKQJT98765432';
+    const hands: string[] = [];
+    for (let x = 0; x < 13; x++) for (let y = x; y < 13; y++) hands.push(`${R[x]}c${R[y]}d`, x === y ? `${R[x]}h${R[y]}s` : `${R[x]}c${R[y]}c`);
+    const spots = hands.filter((h) => !/As|Jh|4d/.test(h)).flatMap((h) => [flopSpot('BTN', 'AsJh4d', h), flopSpot('BTN', 'AsJh4d', h, ['bet:small'])]);
+    for (const s of spots) {
+      const r = await solverStrategy(s);
+      if (!r) continue;
+      for (const a of r.actions) {
+        const kf = kindFreq(r.actions, a.id);
+        const rare = actionKind(a.id) !== actionKind(r.bestId) && kf >= 0.02 && kf < 0.25 && gradeAction(r, a.id, s.pot).grade !== 'best';
+        const e = explainPostflop(r, gradeAction(r, a.id, s.pot), s);
+        if (rare && a.freq < 0.25) {
+          seen++;
+          expect(e.yourChoice).toMatch(/Why the solver still \w+ (it )?about \d+% of the time/);
+          expect(e.yourChoice).not.toMatch(/\{\w+\}|NaN|undefined/);
+        } else expect(e.yourChoice).not.toMatch(/Why the solver still/);
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   it('grades a kind of play the solver almost never uses as a mistake, but not a size or a near tie', async () => {
