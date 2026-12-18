@@ -9,3 +9,4 @@ coverage/
 # Solver data downloaded for local development (see CONTRIBUTING.md)
 public/solver/
 solver.tar
+.solver-download.tar

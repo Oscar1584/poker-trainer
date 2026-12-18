@@ -42,14 +42,15 @@ You need [Node.js](https://nodejs.org/) 22 and [Git](https://git-scm.com/).
    npm run dev
    ```
 
-That's all you need. Two parts are optional:
+Two parts are optional:
 
-- **Solver answers (optional).** Postflop answers on solved boards come from precomputed solver data that is too large for the repository. Without it, every postflop answer comes from the built-in estimate model, which is fine for most work. To add the data, install the [GitHub CLI](https://cli.github.com/), then run:
+- **Solver answers (optional).** Flop and turn answers on solved boards come from solver data that is too large for the repository, so it is published as a GitHub release. Without it, those answers come from the built-in estimate model, which is fine for most work. To download it (about 150 MB):
 
   ```
-  gh release download "$(node -p "require('./content/solver-data.json').release")" --repo Oscar1584/poker-trainer --pattern solver.tar
-  tar -xf solver.tar -C public
+  npm run solver-data
   ```
+
+  Once it is installed, `npm run dev` updates it by itself whenever `content/solver-data.json` names a newer release, for example after a `git pull`.
 
 - **Sync between devices (optional).** Sync needs your own Firebase project and is off unless `VITE_FIREBASE_CONFIG` is set. You don't need it to work on the app: progress is saved in the browser either way.
 
