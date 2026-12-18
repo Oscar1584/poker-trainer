@@ -54,7 +54,6 @@ Run `npm test`, `npm run typecheck` and `npm run build` before you say a change 
 - Commit secrets: passwords, API keys, tokens, service-account files, `.env` files or a real Firebase user id. `firestore.rules` uses placeholders on purpose.
 - Weaken `firestore.rules`. The data must stay readable and writable only by its owner.
 - Commit build output (`dist/`), downloaded solver data (`public/solver/`, `solver.tar`) or anyone's progress data.
-- Add copyrighted material, such as charts or text from books, courses or paid tools.
 - Edit `.github/` workflows, `LICENSE` or `CODEOWNERS` unless the task is explicitly about them.
 - Add dependencies without a clear need. Say why in the pull request.
 
