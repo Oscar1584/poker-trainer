@@ -16,7 +16,8 @@ Every answer is graded **best**, **acceptable** or **mistake** with its EV loss 
 ## How the answers are made
 
 - **Preflop** answers come from fixed 30bb charts (opening ranges corrected for a 2.2x open; big blind defence widened for the smaller open and not independently verified).
-- **Postflop** answers come from my own estimate model, not a solver. For each spot it computes exact range-vs-range equities (every runout, with card removal), then works out an EV for every legal action using fold equity, equity realisation by hand type, position and stack-to-pot ratio, and a few rounds of best responses between the two players. Frequencies are derived from those EVs, and grades come from EV loss, so the grade, the numbers and the explanation always agree. Spots where the model is shaky are labelled **uncertain**.
+- **Postflop** answers come from precomputed solver output where it exists, labelled **Solver output**. The flops and turns are solved on the exact game tree the trainer uses (30bb, 2.2x open, flop bets 33/55/75%, turn bets 60/85% plus all-in, raises to 3x) to within about 0.3% of the pot. Drills and full hands deal from these solved boards, with a few turn cards stored for each flop. The data ships as a release asset and is unpacked into the site when it deploys.
+- Anything else (a line or turn card that isn't stored, or a board whose data isn't available offline) falls back to my own estimate model. For each spot it computes exact range-vs-range equities (every runout, with card removal), then works out an EV for every legal action using fold equity, equity realisation by hand type, position and stack-to-pot ratio, and a few rounds of best responses between the two players. Frequencies are derived from those EVs, and grades come from EV loss, so the grade, the numbers and the explanation always agree. Spots where the model is shaky are labelled **uncertain**.
 - The same spot always gets the same answer for a given content version. When the content changes, past decisions are re-graded and the original grade is kept.
 
 ## Learning and stats
@@ -54,7 +55,8 @@ Content lives in `content/` (ranges, config, board types, explanation texts, mod
 ## Known limitations
 
 - Only single-raised pots, opener vs big blind, at 30bb. No river, 3-bet pots, multiway pots or other stack depths yet (the code is set up for them).
-- Postflop answers are estimates. Known weak points: bet-size choices are often close, the raiser can split its sizes by hand strength more than a solver would, and some turn lines are labelled uncertain.
+- Solver output covers a sample of flops and a few turn cards per flop, not every board. Offline, only boards you've already loaded have solver answers.
+- Model answers (the fallback) are estimates. Known weak points: bet-size choices are often close, the raiser can split its sizes by hand strength more than a solver would, and some turn lines are labelled uncertain.
 - After an all-in the board isn't dealt out.
 
 ## Contact

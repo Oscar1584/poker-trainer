@@ -8,8 +8,8 @@ Vite + Preact + TypeScript (strict), shipped as a PWA on GitHub Pages. Everythin
 |---|---|
 | `core/` | Cards (`rank * 4 + suit`, rank 0 = 2 … 12 = A), the 169 hand classes and 1,326 combos, a fast 7-card evaluator, ranges as `Float64Array(1326)`, board and hand classification, seeded RNG. |
 | `equity/` | Exact range-vs-range equity: one sorted sweep per runout with card-removal correction. `prepared.ts` caches the sort order of every runout of a board so repeated sweeps are cheap. |
-| `strategy/` | `getStrategy(spot)` is the single entry point. `preflop.ts` answers from the charts; `postflop/` is the estimate model (below). `actions.ts` builds the legal option list for every node, `grade.ts` holds the grading rules, `game.ts` the chip accounting. The postflop model runs in a Web Worker (`worker.ts`, `client.ts`). |
-| `spots/` | Concept keys, the curriculum, seeded spot generation (deals hands that really reach a node, using the model's own ranges and frequencies) and spot selection. |
+| `strategy/` | `getStrategy(spot)` is the single entry point. `preflop.ts` answers from the charts; `solver/` answers from precomputed solver data and `postflop/` is the estimate model (both below); `postflop/router.ts` tries the solver first and falls back to the model. `actions.ts` builds the legal option list for every node, `grade.ts` holds the grading rules, `game.ts` the chip accounting. The postflop model runs in a Web Worker (`worker.ts`, `client.ts`). |
+| `spots/` | Concept keys, the curriculum, seeded spot generation (deals hands that really reach a node, using the solver's or the model's ranges and frequencies), the solved-board deck (`solved.ts`) and spot selection. |
 | `learn/` | FSRS scheduling, Glicko-2 ratings, spot difficulty and EV-loss stats. All of it is derived by replaying the event log (`derive.ts`). |
 | `data/` | The append-only, versioned event log in IndexedDB, Firebase sync, exports, the copy-for-Claude text and re-grading. |
 | `session/` | The session controller (practice/rated, guided/quick, full hands, limits, summary). |
@@ -17,7 +17,20 @@ Vite + Preact + TypeScript (strict), shipped as a PWA on GitHub Pages. Everythin
 
 `core`, `equity`, `strategy` and `learn` are pure TypeScript with no DOM or storage access, so they run the same in the app, in the worker and in the tests.
 
+## Solver data
+
+Flops and turns are solved offline on the trainer's exact tree and published as a GitHub release asset (`solver.tar`). `content/solver-data.json` names the release; the deploy workflow downloads it and unpacks it into `public/solver/` before the build.
+
+- `solver/index.json` lists the solved flops per opener and the turn cards stored for each. Every other file sits under a versioned folder, `solver/<dataVersion>/30/<opener>/<flop>/`, so a new data set never mixes with cached old files.
+- `flop.bin.gz` holds every flop decision node; `{x,s,m,l}-<card>.bin.gz` hold the turn after check-check or a called 33/55/75% bet. The binary format is read by `strategy/solver/format.ts`.
+- Boards are stored in one suit-canonical form; `store.ts` maps the dealt board onto it and the answer's grids back to the dealt suits.
+- `answer.ts` builds the same `StrategyResult` as the model: EVs per action (relative to folding), the solver's frequencies for the exact hand, range aggregates and facts for the explanation. Best is the most-played action among those within 0.02bb of the top EV. Lines the solver reaches less than 2% of the time are labelled `uncertain`.
+- `spots/solved.ts` deals boards by the natural frequency of their board type and turns by the natural frequency of their turn type, among the stored ones.
+- The service worker caches data files as they are used (cache first), so solved boards keep working offline once loaded.
+
 ## The postflop model
+
+Used where there is no solver data.
 
 One model for every flop and turn node, driven by `content/strategy/params.json`:
 
@@ -50,4 +63,4 @@ Spots where the model is known to be weak (anchor misses, rare lines, oscillatio
 
 ## Adding later
 
-The types already allow more nodes and streets. A river street, other stack depths (a new config file), 3-bet pots, multiway pots or a solver adapter (another implementation behind `getStrategy`) can be added without changing existing spots or past results.
+The types already allow more nodes and streets. A river street, other stack depths (a new config file), 3-bet pots, multiway pots or more solver data can be added without changing existing spots or past results.
