@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Mode, Style } from '../../session/types';
 import { Modal, Seg, downloadText } from '../components/Controls';
+import { ReportButton } from '../components/ReportButton';
+import { appDetails } from '../../data/report';
 import { Cards } from '../components/PlayingCard';
 import { useSyncStatus } from '../components/SyncChip';
 import { invalidateData, loadData } from '../data';
@@ -84,6 +86,7 @@ export default function SettingsScreen() {
       <ExportSection />
       <ImportSection />
       <ResetSection />
+      <AboutSection />
     </main>
   );
 }
@@ -447,6 +450,17 @@ function ResetSection() {
           </div>
         </Modal>
       )}
+    </section>
+  );
+}
+
+function AboutSection() {
+  return (
+    <section class="panel">
+      <h2>About</h2>
+      <pre class="report-preview">{appDetails()}</pre>
+      <p class="muted">Found a problem or have an idea? Reports become public issues on the project's GitHub page, where anyone can help.</p>
+      <ReportButton class="btn" />
     </section>
   );
 }

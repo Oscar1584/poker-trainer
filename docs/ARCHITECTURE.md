@@ -11,7 +11,7 @@ Vite + Preact + TypeScript (strict), shipped as a PWA on GitHub Pages. Everythin
 | `strategy/` | `getStrategy(spot)` is the single entry point. `preflop.ts` answers from the charts; `solver/` answers from precomputed solver data and `postflop/` is the estimate model (both below); `postflop/router.ts` tries the solver first and falls back to the model. `actions.ts` builds the legal option list for every node, `grade.ts` holds the grading rules, `game.ts` the chip accounting. The postflop model runs in a Web Worker (`worker.ts`, `client.ts`). |
 | `spots/` | Concept keys, the curriculum, seeded spot generation (deals hands that really reach a node, using the solver's or the model's ranges and frequencies), the solved-board deck (`solved.ts`) and spot selection. |
 | `learn/` | FSRS scheduling, Glicko-2 ratings, spot difficulty and EV-loss stats. All of it is derived by replaying the event log (`derive.ts`). |
-| `data/` | The append-only, versioned event log in IndexedDB, Firebase sync, exports, the copy-for-Claude text and re-grading. |
+| `data/` | The append-only, versioned event log in IndexedDB, Firebase sync, exports, the copy-for-Claude text, re-grading and problem reports (`report.ts` builds a report and its pre-filled GitHub issue link; `report-send.ts` saves it to Firestore, and `scripts/reports-to-issues.mjs`, run hourly by a GitHub Action, turns saved reports into issues). |
 | `session/` | The session controller (practice/rated, guided/quick, full hands, limits, summary). |
 | `ui/` | Screens and components. Heavy code is loaded on demand; the first load is about 17 kB of gzipped JS. |
 

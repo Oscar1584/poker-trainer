@@ -1,4 +1,5 @@
 import { useEffect } from 'preact/hooks';
+import { ReportButton } from '../components/ReportButton';
 import { CONFIDENCE } from '../names';
 
 const SECTIONS = [
@@ -9,6 +10,7 @@ const SECTIONS = [
   { id: 'install', title: 'Install the app' },
   { id: 'sync', title: 'Sync setup' },
   { id: 'keys', title: 'Keyboard shortcuts' },
+  { id: 'report', title: 'Report a problem' },
 ];
 
 export default function HelpScreen({ query }: { query: URLSearchParams }) {
@@ -220,6 +222,23 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section class="panel" id="help-report">
+        <h2>Report a problem</h2>
+        <p>
+          If an explanation is unclear, an answer looks wrong or something doesn't work, use <b>Report a problem</b> after any answer, or the button below. Reports
+          made after an answer include the spot, so it can be repeated exactly.
+        </p>
+        <p>
+          You see everything that will be sent before you send it. It contains no personal details unless you type them. Each report becomes a public issue on
+          the project's{' '}
+          <a href="https://github.com/Oscar1584/poker-trainer/issues" target="_blank" rel="noopener">
+            GitHub page
+          </a>
+          , where anyone can help with it. You can add your GitHub username so people can ask you follow-up questions.
+        </p>
+        <ReportButton class="btn" />
       </section>
     </main>
   );

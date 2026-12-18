@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCards, type Card } from '../src/core/cards';
 import { detectPlatform, historyLines, openClaudeUrl, PROMPT_MAX_CHARS, spotPromptForClaude } from '../src/data/aiprompt';
+import { buildReport, spotDetails } from '../src/data/report';
 import type { Feedback } from '../src/session/types';
 import { legalActions } from '../src/strategy/actions';
 import { configFor, replay, spotId, srpPreflopHistory } from '../src/strategy/game';
@@ -208,5 +209,21 @@ describe('openClaudeUrl', () => {
     expect(openClaudeUrl(t, android)).toBe('https://claude.ai/new');
     expect(openClaudeUrl(t, linux)).toBeNull();
     expect(openClaudeUrl(t, null)).toBeNull();
+  });
+});
+
+describe('report spot details', () => {
+  const result = fakeResult(cbet, { check: 3.05, 'bet:small': 3.31, 'bet:medium': 3.2, 'bet:large': 2.4 });
+  const fb = feedbackFor(cbet, result, 'check', ['short']);
+  it('describes the spot and carries the exact data to replay it', () => {
+    const text = spotDetails(fb);
+    expect(text).toContain('BTN vs BB');
+    expect(text).toContain('Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks');
+    expect(text).toMatch(/Chosen: Check, graded \w+/);
+    expect(text).toContain(`Spot id: ${cbet.id}`);
+    const data = JSON.parse(text.split('Spot data: ')[1]);
+    expect(data).toMatchObject({ node: 'flop_cbet', opener: 'BTN', hero: 'BTN', cards: 'AsKd', board: 'Ah7c2d' });
+    expect(data.history).toEqual(cbet.history);
+    expect(buildReport({ category: 'explanation', text: 'x', feedback: fb }).spot).toBe(text);
   });
 });

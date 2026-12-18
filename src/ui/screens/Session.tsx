@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { Feedback, PresentedSpot, SessionController } from '../../session/types';
 import type { ActionId } from '../../strategy/types';
 import { Modal, copyText, shortcutsBlocked } from '../components/Controls';
+import { ReportButton } from '../components/ReportButton';
 import { Table } from '../components/Table';
 import { invalidateData } from '../data';
 import { fmtClock } from '../format';
@@ -373,6 +374,7 @@ function Running({ active }: { active: ActiveSession }) {
                   <button class="btn small" onClick={copyForClaude}>
                     Copy for Claude <span class="kbd">C</span>
                   </button>
+                  <ReportButton feedback={feedback} />
                   <span class="spacer" />
                   <button class="btn primary next-btn" onClick={() => void loadNext()} disabled={loading}>
                     {loading ? <span class="spinner light" /> : nextLabel(feedback)} <span class="kbd">Space</span>

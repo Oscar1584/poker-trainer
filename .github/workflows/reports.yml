@@ -1,0 +1,35 @@
+name: Reports from the app
+
+# Copies problem reports sent from the app into issues, once an hour.
+# Setup: the reports bot's email and password are stored as the Actions secrets REPORTS_BOT_EMAIL and
+# REPORTS_BOT_PASSWORD. Without them the job does nothing.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: reports
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    if: github.repository == 'Oscar1584/poker-trainer'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/reports-to-issues.mjs
+        env:
+          FIREBASE_CONFIG: ${{ vars.FIREBASE_CONFIG }}
+          REPORTS_BOT_EMAIL: ${{ secrets.REPORTS_BOT_EMAIL }}
+          REPORTS_BOT_PASSWORD: ${{ secrets.REPORTS_BOT_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}

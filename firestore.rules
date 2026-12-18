@@ -1,15 +1,21 @@
 rules_version = '2';
 
-// Firestore rules for Poker Trainer sync.
+// Firestore rules for Poker Trainer: sync and problem reports.
 //
-// Only the owner's account may read or write, and only its own logs:
+// Sync: only the owner's account may read or write, and only its own logs:
 //   users/{uid}/logs/{yyyy-mm-dd}_{deviceId}[_{part}]
 // Each document holds one device's events for one day:
 //   { device, day, events: { [eventId]: eventJson }, updatedAt, count }
 //
-// OWNER_UID_HERE is a placeholder. Replace it with your account's uid (Firebase console >
-// Authentication > Users) when publishing these rules in the Firebase console. Do not commit the
-// real uid to the repo.
+// Reports: any signed-in player (anonymous sign-in is enough) may create a report, at most one a
+// minute, and can never read one back. Only the reports bot account may read and delete them; a
+// scheduled GitHub Action signs in as that bot and turns each report into a public issue.
+//   reports/{autoId}: { category, title, text, details, github?, spot?, createdAt }
+//   reportLimits/{uid}: { last } (the time of that player's last report)
+//
+// OWNER_UID_HERE and REPORTS_BOT_UID_HERE are placeholders. Replace them with the real uids
+// (Firebase console > Authentication > Users) when publishing these rules in the Firebase console.
+// Do not commit the real uids to the repo.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -31,6 +37,47 @@ service cloud.firestore {
         && (!('count' in d) || (d.count is int && d.count >= 0))
         // updatedAt must be the server's time: the pull cursor relies on it.
         && d.updatedAt == request.time;
+    }
+
+    function isReportsBot() {
+      return request.auth != null && request.auth.uid == 'REPORTS_BOT_UID_HERE';
+    }
+
+    function optionalString(d, key, max) {
+      return !(key in d) || (d[key] is string && d[key].size() <= max);
+    }
+
+    function validReport() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['category', 'title', 'text', 'details', 'github', 'spot', 'createdAt'])
+        && d.keys().hasAll(['category', 'title', 'text', 'details', 'createdAt'])
+        && d.category in ['explanation', 'solver', 'bug', 'suggestion', 'other']
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 100
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 3000
+        && d.details is string && d.details.size() <= 1000
+        && optionalString(d, 'spot', 4000)
+        && (!('github' in d) || (d.github is string && d.github.matches('^[A-Za-z0-9][A-Za-z0-9-]{0,38}$')))
+        && d.createdAt == request.time;
+    }
+
+    // The same write must set this player's reportLimits timestamp to now (see below).
+    function rateLimited() {
+      return getAfter(/databases/$(database)/documents/reportLimits/$(request.auth.uid)).data.last == request.time;
+    }
+
+    match /reports/{id} {
+      allow create: if request.auth != null && validReport() && rateLimited();
+      allow read, delete: if isReportsBot();
+    }
+
+    match /reportLimits/{uid} {
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['last'])
+        && request.resource.data.last == request.time;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['last'])
+        && request.resource.data.last == request.time
+        && request.time > resource.data.last + duration.value(60, 's');
     }
 
     match /users/{uid}/logs/{docId} {

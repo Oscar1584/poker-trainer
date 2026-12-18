@@ -1,0 +1,60 @@
+/**
+ * Sends a report to the project's Firebase project, where a scheduled GitHub Action turns it into a
+ * public issue (scripts/reports-to-issues.mjs). The player signs in anonymously, so no account is
+ * needed; firestore.rules only lets them create a report (never read one) and at most one a minute.
+ *
+ * Uses a separate Firebase app instance, so the anonymous sign-in never touches the sync account.
+ */
+import type { Auth } from 'firebase/auth';
+import { firebaseConfig } from './firebase-config';
+import type { Report } from './report';
+
+export const reportSendingAvailable = (): boolean => !!firebaseConfig;
+
+let authPromise: Promise<Auth> | null = null;
+
+async function reportsAuth(): Promise<Auth> {
+  if (!authPromise) {
+    authPromise = (async () => {
+      const { getApps, initializeApp } = await import('firebase/app');
+      const { initializeAuth, browserLocalPersistence } = await import('firebase/auth');
+      const app = getApps().find((a) => a.name === 'reports') ?? initializeApp(firebaseConfig!, 'reports');
+      const auth = initializeAuth(app, { persistence: browserLocalPersistence });
+      await auth.authStateReady();
+      return auth;
+    })();
+    authPromise.catch(() => (authPromise = null));
+  }
+  return authPromise;
+}
+
+export async function sendReport(r: Report): Promise<void> {
+  if (!firebaseConfig) throw new Error('Sending reports is not set up in this build.');
+  const auth = await reportsAuth();
+  const { signInAnonymously } = await import('firebase/auth');
+  const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
+  const { getFirestore, collection, doc, serverTimestamp, writeBatch } = await import('firebase/firestore/lite');
+  const db = getFirestore(auth.app);
+  const batch = writeBatch(db);
+  // The rules accept a report only together with this per-player timestamp, at most once a minute.
+  batch.set(doc(db, 'reportLimits', user.uid), { last: serverTimestamp() });
+  batch.set(doc(collection(db, 'reports')), {
+    category: r.category,
+    title: r.title,
+    text: r.text,
+    details: r.details,
+    ...(r.github ? { github: r.github } : {}),
+    ...(r.spot ? { spot: r.spot } : {}),
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
+/** A failure in words for the player. */
+export function reportErrorMessage(e: unknown): string {
+  const code = (e as { code?: string })?.code ?? '';
+  if (code.includes('permission-denied')) return 'It was refused. If you sent another report less than a minute ago, wait a moment and try again.';
+  if (code.includes('network') || code.includes('unavailable')) return 'You seem to be offline.';
+  if (code.includes('admin-restricted') || code.includes('operation-not-allowed')) return 'Sending reports is not switched on yet. Use "Open on GitHub instead".';
+  return (e as Error)?.message || 'Something went wrong.';
+}
