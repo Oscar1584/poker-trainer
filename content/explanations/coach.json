@@ -31,7 +31,7 @@
       "The hands that call {bet} are mostly {callers}, and {hand} still wins about {eqC}% against them, so the bet makes money."
     ],
     "strong_draw": [
-      "{hand} is a favourite even when called: against {callers} you still win about {eqC}% thanks to the draw. Bet while you're ahead; the folds from {folders2} are a bonus.",
+      "{hand} holds up even when called: against {callers} you still win about {eqC}% thanks to the draw. Bet it like a made hand; the folds from {folders2} are a bonus.",
       "Your draw makes {hand} stronger than it looks: about {eqC}% against the hands that call ({callers}). That's a hand that wants the pot to grow."
     ],
     "semibluff": [
@@ -39,7 +39,7 @@
       "A bet wins the pot right away {foldW}, mostly from {folders2}, and the draw gives {hand} about {eqC}% when it gets called."
     ],
     "deny": [
-      "{hand} is ahead of {foldersBeat}, but not by much: they still have about {eqFoBeat}% against you. A bet folds them out and takes the pot now.",
+      "{hand} is ahead of {foldersBeat}, but those hands still win about {eqFoBeat}% against you. A bet takes the pot from them now.",
       "The point of betting {hand} is the folds: {folders} give up {foldW}, and as a group they still had about {eqFo}% against you."
     ],
     "bluff": [
@@ -95,7 +95,7 @@
       "Raising wins the pot {foldW}, mostly against {folders2}, which are ahead of you ({eqF}% for you), and {hand} still has about {eqC}% against the hands that continue."
     ],
     "check_value": [
-      "{hand} could bet for value: {callersBeat} would call, and you're well ahead of those. But {callersBehind} make up {behindShare}% of the calls, and you're crushed by them, so the bet earns no more than a check.",
+      "{hand} could bet for value: {callersBeat} would call, and you're well ahead of those. But {callersBehind} make up {behindShare}% of the calls, and you're crushed by them, so the bet earns about the same as a check.",
       "A bet gets paid by {callersBeat}, but it also runs into {callersBehind}, about {behindShare}% of the hands that call, and those have you crushed. That's why checking does just as well."
     ],
     "fold_realise_made": [
@@ -221,20 +221,20 @@
       "On paper it's close; it's the betting still to come that makes the call lose."
     ],
     "deny_called_small": [
-      "When {villain} does call, it's usually with {callersBehind}, and you're behind ({eqC}%). That's why the bet is small: {betAmt} already folds out {fold}% of {villain}'s hands, and it costs less when it doesn't.",
+      "When {villain} calls, it's mostly with {callersBehind} (you win {eqC}% against those), so keep the bet small: {betAmt} already gets {fold}% folds.",
       "The calls mostly come from {callersBehind}, which have you beat ({eqC}% for you). So keep it cheap: {betAmt} already gets {fold}% folds."
     ],
     "close_range": [
-      "Every option is within {spread}bb here, so it isn't a big decision. It's a habit: {hero} bets {rangeWord} on this board, {hand} included.",
-      "All the options are within {spread}bb, so don't sweat the choice. The habit is the lesson: {hero} bets {rangeWord} here."
+      "{hero} bets {rangeWord} here, {hand} included, because {missed}% of {villain}'s hands have no pair.",
+      "That's why {hero} bets {rangeWord} on this board: {missed}% of {villain}'s hands have no pair."
     ],
     "close": [
-      "Every option here is within {spread}bb, so this one is close: {bestNoun} is only slightly better.",
-      "It's close: all the options are within {spread}bb."
+      "The edge is small (every option is within {spread}bb), but the reason above is the one that carries to other boards.",
+      "All the options are within {spread}bb, so the edge is small. The reason is what to keep."
     ],
     "check_vs_strong_draw": [
-      "Checking gives up building a pot while you're the favourite.",
-      "Check, and you miss the chance to grow the pot while you're ahead."
+      "Checking gives up building a pot when the hands that call aren't ahead of you.",
+      "Check, and you miss the chance to grow the pot while the callers have no edge on you."
     ],
     "fold_vs_call_ahead": [
       "Folding gives up a pot you're winning most of the time.",
@@ -247,6 +247,10 @@
     "call_vs_raise_draw": [
       "Just calling ({gapWord}) gives up the folds the raise gets.",
       "Calling ({gapWord}) only wins when you hit; the raise also wins when they fold."
+    ],
+    "deny_called": [
+      "When {villain} calls, it's mostly with {callersBehind} (you win {eqC}% against those), so the bet earns its money from the folds.",
+      "The calls mostly come from {callersBehind}, which have you beat ({eqC}% for you). The folds are what pay."
     ]
   },
   "rare": {
@@ -273,8 +277,8 @@
   },
   "rule": {
     "range_bet": [
-      "When {villain} has missed almost everything ({missed}% of its hands are unpaired here), bet small with your whole range. The cheap bet wins often enough on its own.",
-      "On boards where {villain} rarely has a pair ({missed}% of its hands don't), bet small with everything. You don't need a hand; the bet does the work."
+      "When the board misses {villain} almost completely, bet small with your whole range. The cheap bet wins often enough on its own.",
+      "On boards that miss {villain}, bet small with everything. You don't need a hand; the bet does the work."
     ],
     "value_small": [
       "Size your value bets for the hands that call. A small bet keeps worse pairs paying.",
@@ -289,8 +293,8 @@
       "Ask who calls: if it's mostly worse hands, bet."
     ],
     "strong_draw": [
-      "A big draw is a favourite even against a pair: bet it like a strong hand.",
-      "Combo draws aren't bluffs. Against one pair they're often ahead, so bet them for value."
+      "A big draw with half the equity against the hands that call is a value hand: bet it like one.",
+      "Strong draws aren't bluffs. Against one pair they often have half the equity or more, so bet them for value."
     ],
     "semibluff": [
       "Bet your draws when a bet folds out a lot of hands. Check them when it doesn't.",

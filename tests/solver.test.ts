@@ -96,7 +96,7 @@ describe('solver answers', () => {
     const noHoles = (e: ReturnType<typeof explainPostflop>) => {
       expect([e.headline, ...e.short, e.rule ?? '', ...e.detail, e.yourChoice, ...e.caveats].join(' ')).not.toMatch(/\{\w+\}|NaN|undefined/);
       // The main card stays short, and every solver answer leaves a rule to take to the table.
-      expect(e.short.join(' ').split(/\s+/).length).toBeLessThanOrEqual(115);
+      expect([...e.short, e.rule ?? ''].join(' ').split(/\s+/).length).toBeLessThanOrEqual(115);
       expect(e.rule).toBeTruthy();
     };
     // Top pair, top kicker: a value bet; checking gives worse hands a free card and is a mistake.

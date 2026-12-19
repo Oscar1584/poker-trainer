@@ -55,7 +55,9 @@ type Story =
 const DRAW_OUTS = 8;
 /** A group must be at least this share of a set of hands to be named. */
 const NAME_MIN = 0.08;
-const UNPAIRED = new Set(['ace-high', 'king-high', 'hands with nothing']);
+/** Words on the main card, rule included. */
+const WORD_BUDGET = 110;
+const UNPAIRED = new Set(['ace-high', 'king-high', 'hands with nothing', 'lower unpaired hands', 'higher unpaired hands', 'other unpaired hands']);
 
 function hash(s: string): number {
   let h = 2166136261;
@@ -204,9 +206,23 @@ function whyCoversAlt(story: Story, alt: ActionId): boolean {
   return alt === 'call' && story === 'fold_realise';
 }
 
+/**
+ * When the hero's hand is itself in the "hands with nothing" group, that name reads oddly
+ * ("Q8 is ahead of hands with nothing"), so split it into lower and higher unpaired hands.
+ */
+function renameOwnGroup(c: CoachFacts): CoachFacts {
+  if (c.heroBucket !== 'hands with nothing') return c;
+  const fix = (bs: Bucket[]): Bucket[] =>
+    bs.map((b) => (b.name !== 'hands with nothing' ? b : { ...b, name: b.eq === undefined ? 'other unpaired hands' : b.eq >= 0.5 ? 'lower unpaired hands' : 'higher unpaired hands' }));
+  const actions: CoachFacts['actions'] = {};
+  for (const [id, a] of Object.entries(c.actions)) actions[id] = { ...a, folds: fix(a.folds), conts: fix(a.conts) };
+  return { ...c, villainRange: fix(c.villainRange), actions };
+}
+
 export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Coaching | null {
-  const c = r.facts.coach as CoachFacts | undefined;
-  if (!c || r.source !== 'solver') return null;
+  const raw = r.facts.coach as CoachFacts | undefined;
+  if (!raw || r.source !== 'solver') return null;
+  const c = renameOwnGroup(raw);
   const byId = new Map(r.actions.map((a) => [a.id, a]));
   const best = byId.get(r.bestId)!;
   const chosen = byId.get(g.chosen)!;
@@ -293,6 +309,12 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   };
 
   const main: string[] = [];
+  // Sentences that can go when the card runs long, in the order they are dropped.
+  const optional: { text: string; drop: number }[] = [];
+  const opt = (text: string, drop: number): void => {
+    main.push(text);
+    optional.push({ text, drop });
+  };
   // 1. For a play that wasn't the best: what it cost, or that it's fine.
   const chosenKf = kindFreq(r.actions, chosen.id);
   if (g.grade === 'mistake') main.push(pick(P.open, g.evLoss < 0.1 && chosenKf < 0.05 ? 'mistake_small' : 'mistake'));
@@ -307,14 +329,24 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   // A deny bet that gets called by better hands: why it is small.
   const bets0 = r.actions.filter((a) => actionKind(a.id) === 'aggressive' && a.id !== 'allin');
   const smallest0 = [...bets0].sort((a, b) => sizeNum(a.label) - sizeNum(b.label))[0];
-  if (story === 'deny' && ref?.eqCont !== undefined && ref.eqCont < 0.45 && best.id === smallest0?.id && bets0.length > 1 && !(g.grade !== 'best' && actionKind(chosen.id) === 'aggressive')) main.push(pick(P.alt, 'deny_called_small'));
-  if (alt && !whyCoversAlt(story, alt.id)) main.push(altSentence(r, c, story, best, alt, pick, facing, spot, g.grade !== 'best'));
+  if (story === 'deny' && ref?.eqCont !== undefined && ref.eqCont < 0.45 && !(g.grade !== 'best' && actionKind(chosen.id) === 'aggressive')) {
+    // Only say the small size is better when the numbers say so: it beats every bigger size by
+    // more than noise, and the solver rarely uses the bigger ones with this hand.
+    const bigger = bets0.filter((a) => a.id !== best.id);
+    const smallWins = best.id === smallest0?.id && bigger.length > 0 && bigger.every((a) => best.ev - a.ev > 0.02 && a.freq < 0.1);
+    opt(pick(P.alt, smallWins ? 'deny_called_small' : 'deny_called'), 2);
+  }
+  if (alt && !whyCoversAlt(story, alt.id)) {
+    const t = altSentence(r, c, story, best, alt, pick, facing, spot, g.grade !== 'best');
+    if (g.grade === 'best') opt(t, 3);
+    else main.push(t);
+  }
   // Everything within a few cents: say so, and name the habit when the whole range plays one way.
   const evs = r.actions.filter((a) => a.id !== 'allin').map((a) => a.ev);
   const spread = Math.max(...evs) - Math.min(...evs);
   if (g.grade === 'best' && evs.length > 2 && spread <= 0.05) {
-    const rangeBets = actionKind(best.id) === 'aggressive' && !facing && c.rangeAggr >= 0.9;
-    main.push(pick(P.alt, rangeBets ? 'close_range' : 'close', { spread: bb(spread), rangeWord: c.rangeAggr >= 0.98 ? 'every hand' : 'almost every hand' }));
+    const rangeBets = actionKind(best.id) === 'aggressive' && !facing && c.rangeAggr >= 0.9 && missed >= 0.6;
+    opt(pick(P.alt, rangeBets ? 'close_range' : 'close', { spread: bb(spread), rangeWord: c.rangeAggr >= 0.98 ? 'every hand' : 'almost every hand' }), rangeBets ? 4 : 1);
   }
 
   // 4. The rule.
@@ -345,6 +377,13 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
     if (t) more.push(t);
   }
   // Capitalise every sentence (group names such as "hands with nothing" can start one).
+  // Keep the card short: the paragraph and the rule together stay near 100 words.
+  const words = (t: string): number => (t ? t.split(/\s+/).length : 0);
+  const total = (): number => main.reduce((n, t) => n + words(t), 0) + words(rule);
+  for (const o of [...optional].sort((a, b) => a.drop - b.drop)) {
+    if (total() <= WORD_BUDGET) break;
+    main.splice(main.indexOf(o.text), 1);
+  }
   const caps = (t: string): string => upper(t).replace(/([.!?:;] )([a-z])/g, (_, p: string, ch: string) => (p.startsWith(':') || p.startsWith(';') ? p + ch : p + ch.toUpperCase()));
   return { main: main.filter(Boolean).map(caps), rule: caps(rule), more: more.map(caps) };
 }

@@ -18,7 +18,7 @@ interface Templates {
 }
 const T = templates as unknown as Templates;
 /** Detail reasons of a solver answer kept under "More detail" next to the coach's text (the numbers). */
-const SOLVER_NUMBERS = new Set(['solver_all_close_pure', 'range_solver', 'nut_solver', 'solver_hand_mix', 'solver_hand_pure', 'solver_range_mix', 'solver_evs']);
+const SOLVER_NUMBERS = new Set([ 'range_solver', 'nut_solver', 'solver_hand_mix', 'solver_hand_pure', 'solver_range_mix', 'solver_evs']);
 
 /** Replace {name} placeholders. Unknown names are left visible so missing data is easy to spot. */
 export function fill(template: string, vars: Record<string, string | number>): string {

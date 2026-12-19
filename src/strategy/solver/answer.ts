@@ -14,7 +14,7 @@ import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
 import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
 import type { ActionEval, ActionId, HandGroup, HistoryItem, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
-import { describeRange, shareBeatenNow } from './buckets';
+import { bucketOf, describeRange, shareBeatenNow } from './buckets';
 import type { CoachAction, CoachFacts } from './coachfacts';
 import { type ResponseSignal, solverReasoning } from './reasoning';
 import { canonicalPerms, flopFile, inversePerm, permCard, solverIndex, turnFile } from './store';
@@ -495,6 +495,7 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     actions: coachActions,
     outs: hc.outs,
     made: hc.made,
+    heroBucket: bucketOf(COMBO_CARDS[heroCombo] as [number, number], L.board),
     rangeAggr: r3(node.actions.reduce((x, t, a) => x + (actionKind(e.tokens.get(t)!) === 'aggressive' ? mix[a] : 0), 0)),
   } satisfies CoachFacts;
   const eqVsCont: Record<string, number> = {};

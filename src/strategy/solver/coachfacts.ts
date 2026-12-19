@@ -22,6 +22,8 @@ export interface CoachFacts {
   outs: number;
   made: string;
   /** Share of the hero's whole range that bets or raises here. */
+  /** The group the hero's own hand falls in (bucketOf). */
+  heroBucket?: string;
   rangeAggr: number;
 }
 

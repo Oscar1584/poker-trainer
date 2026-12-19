@@ -96,13 +96,40 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
   }
   if (!(total > 0)) return [];
   const out: Bucket[] = [...share].map(([name, s]) => ({ name, share: Math.round((s / total) * 1000) / 1000 })).sort((a, b) => b.share - a.share);
-  const one = new Float64Array(NUM_COMBOS);
-  one[heroCombo] = 1;
+  const vs = heroVsEach(prep, heroCombo);
   for (const b of out.slice(0, withEq)) {
-    const e = sweepPrepared(prep, one, byName.get(b.name)!).heroEquity;
-    if (Number.isFinite(e)) b.eq = Math.round(e * 1000) / 1000;
+    // Every compatible pair of combos shares the same runouts, so the equity against a group is
+    // the weighted mean of the equity against each of its combos.
+    const ws = byName.get(b.name)!;
+    let sw = 0;
+    let se = 0;
+    for (let c = 0; c < NUM_COMBOS; c++) {
+      if (!(ws[c] > 0) || Number.isNaN(vs[c])) continue;
+      sw += ws[c];
+      se += ws[c] * vs[c];
+    }
+    if (sw > 0) b.eq = Math.round((se / sw) * 1000) / 1000;
   }
   return out;
+}
+
+// One sweep per board and hero hand: the hero's equity against every single combo.
+const vsCache = new WeakMap<PreparedBoard, Map<number, Float64Array>>();
+function heroVsEach(prep: PreparedBoard, heroCombo: number): Float64Array {
+  let m = vsCache.get(prep);
+  if (!m) vsCache.set(prep, (m = new Map()));
+  let vs = m.get(heroCombo);
+  if (!vs) {
+    const one = new Float64Array(NUM_COMBOS);
+    one[heroCombo] = 1;
+    const all = new Float64Array(NUM_COMBOS).fill(1);
+    const villainEq = sweepPrepared(prep, one, all).villainCombo;
+    vs = new Float64Array(NUM_COMBOS);
+    for (let c = 0; c < NUM_COMBOS; c++) vs[c] = 1 - villainEq[c];
+    if (m.size > 8) m.clear();
+    m.set(heroCombo, vs);
+  }
+  return vs;
 }
 
 /** Share of a range the hero's hand beats right now (made-hand strength; ties count half). */
