@@ -14,6 +14,8 @@ import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
 import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
 import type { ActionEval, ActionId, HandGroup, HistoryItem, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
+import { describeRange, shareBeatenNow } from './buckets';
+import type { CoachAction, CoachFacts } from './coachfacts';
 import { type ResponseSignal, solverReasoning } from './reasoning';
 import { canonicalPerms, flopFile, inversePerm, permCard, solverIndex, turnFile } from './store';
 
@@ -276,7 +278,13 @@ function villainResponses(L: Located, heroIds: Map<string, ActionId>): Record<st
  * of the opponent's range that folds (with card removal), and the hero's equity against the hands
  * that continue and against the hands that fold.
  */
-function responseSignals(L: Located, td: TreeData, heroCombo: number, ids: Map<string, ActionId>): Record<string, ResponseSignal> {
+function responseSignals(
+  L: Located,
+  td: TreeData,
+  heroCombo: number,
+  ids: Map<string, ActionId>,
+  sets?: Record<string, { cont: Float64Array; fold: Float64Array }>,
+): Record<string, ResponseSignal> {
   const out: Record<string, ResponseSignal> = {};
   const one = new Float64Array(NUM_COMBOS);
   one[heroCombo] = 1;
@@ -312,6 +320,7 @@ function responseSignals(L: Located, td: TreeData, heroCombo: number, ids: Map<s
       if (Number.isFinite(eqF)) sig.eqFold = r3(eqF);
     }
     out[ids.get(t) ?? tokenId(t)] = sig;
+    if (sets) sets[ids.get(t) ?? tokenId(t)] = { cont, fold };
   }
   return out;
 }
@@ -472,7 +481,22 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     opponentLineShare: r3(lineShare),
   };
   if (uncertainWhy) facts.uncertainWhy = uncertainWhy;
-  const signals = responseSignals(L, td, heroCombo, e.tokens);
+  const sets: Record<string, { cont: Float64Array; fold: Float64Array }> = {};
+  const signals = responseSignals(L, td, heroCombo, e.tokens, sets);
+  // Who folds and who continues, by kind of hand, for the explanations.
+  const coachActions: Record<string, CoachAction> = {};
+  for (const [id, st2] of Object.entries(sets)) {
+    const sg = signals[id];
+    coachActions[id] = { fold: sg.fold, eqCont: sg.eqCont, eqFold: sg.eqFold, folds: describeRange(td.prep, st2.fold, L.board, heroCombo, 3), conts: describeRange(td.prep, st2.cont, L.board, heroCombo, 4) };
+  }
+  facts.coach = {
+    villainRange: describeRange(td.prep, villRange, L.board, heroCombo, 5),
+    beatNow: shareBeatenNow(td.prep, villRange, heroCombo),
+    actions: coachActions,
+    outs: hc.outs,
+    made: hc.made,
+    rangeAggr: r3(node.actions.reduce((x, t, a) => x + (actionKind(e.tokens.get(t)!) === 'aggressive' ? mix[a] : 0), 0)),
+  } satisfies CoachFacts;
   const eqVsCont: Record<string, number> = {};
   for (const [id, sg] of Object.entries(signals)) if (sg.eqCont !== undefined) eqVsCont[id] = sg.eqCont;
   if (Object.keys(eqVsCont).length) facts.eqVsCont = eqVsCont;

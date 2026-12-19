@@ -246,7 +246,7 @@ export function spotReviewPrompt(feedback: Feedback): string {
     'Explain why the best play is right, whether you agree with the trainer, and what concept I should learn; be concrete.',
   ];
 
-  const explain = explanation.short.map((s) => `- ${clip(s, 320)}`);
+  const explain = [...explanation.short, ...(explanation.rule ? [`Rule: ${explanation.rule}`] : [])].map((s) => `- ${clip(s, 640)}`);
   const build = (factsOn: boolean, bullets: string[]): string =>
     [
       ...head,

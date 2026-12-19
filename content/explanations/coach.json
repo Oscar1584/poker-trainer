@@ -1,0 +1,388 @@
+{
+  "$comment": "Wording for solver-backed flop and turn explanations, written like a coach talking across the table. Each key holds one or more variants; the spot picks one (always the same one for the same spot). {name} is filled from the solver's numbers for the spot: keep the placeholders, change anything else. Sentences are only used when the data behind them holds (see src/strategy/postflop/coach.ts).",
+  "version": 1,
+  "open": {
+    "mistake": [
+      "{Chosen} costs {loss}bb.",
+      "{Chosen} gives up {loss}bb here.",
+      "That's {loss}bb worse than {bestNoun}."
+    ],
+    "mistake_small": [
+      "{Chosen} only costs {loss}bb, but the solver almost never does it with this hand, so here's why.",
+      "The cost is small ({loss}bb), but {chosen} is something the solver hardly ever does with this hand."
+    ],
+    "acceptable_mix": [
+      "{Chosen} is fine: the solver does it {f}% of the time with this hand, and it's {behind}.",
+      "No problem with {chosen}: it's part of the solver's mix ({f}%), {behind}."
+    ],
+    "acceptable_close": [
+      "{Chosen} is fine too: it's {behind}.",
+      "{Chosen} is close enough: {behind}."
+    ]
+  },
+  "why": {
+    "value": [
+      "{hand} is way ahead, and the hands that call {bet} are worse: {callers}. You have about {eqC}% against them, so every call pays you.",
+      "With {cls} you want calls, and you'll get them from {callers}. You win about {eqC}% against those hands.",
+      "{villain} calls {bet} with {callers}, and {hand} beats them about {eqC}% of the time. That's who you're betting into, and they're paying."
+    ],
+    "value_thin": [
+      "{hand} is ahead of most of what calls {bet}: {callers}, where you have about {eqC}%. That's enough of an edge to bet for value.",
+      "The hands that call {bet} are mostly {callers}, and {hand} still wins about {eqC}% against them, so the bet makes money."
+    ],
+    "strong_draw": [
+      "{hand} is a favourite even when called: against {callers} you still win about {eqC}% thanks to the draw. Bet while you're ahead; the folds from {folders2} are a bonus.",
+      "Your draw makes {hand} stronger than it looks: about {eqC}% against the hands that call ({callers}). That's a hand that wants the pot to grow."
+    ],
+    "semibluff": [
+      "{hand} doesn't win much by checking, but a bet folds out {folders2} {foldW}, and when {villain} calls you can still hit (about {eqC}% against the callers).",
+      "A bet wins the pot right away {foldW}, mostly from {folders2}, and the draw gives {hand} about {eqC}% when it gets called."
+    ],
+    "deny": [
+      "{hand} is ahead of {foldersBeat}, but not by much: they still have about {eqFoBeat}% against you. A bet folds them out and takes the pot now.",
+      "The point of betting {hand} is the folds: {folders} give up {foldW}, and as a group they still had about {eqFo}% against you."
+    ],
+    "bluff": [
+      "{hand} rarely wins at showdown, but {folders} fold to a bet {foldW}, and those are hands that beat you (you'd win only {eqF}% against them). That's what a good bluff looks like.",
+      "Checked down, {hand} usually loses. Bet, and {villain} folds {foldW}: {folders}, hands you'd only beat {eqF}% of the time."
+    ],
+    "pot_control": [
+      "{hand} beats {beat}% of {villain}'s range, but a bet changes who you're up against: {folders} fold, and you were already ahead of those ({eqF}%), while {callers} call, and you have only about {eqC}% against them.",
+      "Think about who answers a bet. {folders} fold, and {hand} was beating them anyway; {callers} call, and against those you're down to about {eqC}%."
+    ],
+    "showdown_air": [
+      "{hand} looks like nothing, but it beats {beat}% of {villain}'s range right now. A bet only folds the hands you already beat ({folders}, {eqF}% for you) and gets called by {callers}, where you have about {eqC}%.",
+      "Even {cls} has some showdown value here: it beats {beat}% of {villain}'s hands. Betting throws that away, because {folders} fold and {callers} call (about {eqC}% for you)."
+    ],
+    "trap": [
+      "A bet folds {fold}% of {villain}'s hands, and those are hands you crush ({eqF}% for you). Checking keeps them in the pot.",
+      "{hand} doesn't need protection here: the hands that fold to a bet are ones you crush ({eqF}%), so a check gives up nothing and keeps them around."
+    ],
+    "free_card": [
+      "{hand} would rather see the next card for free: a bet folds {villain} only {foldW}, and the hands that call ({callers}) leave you with about {eqC}%.",
+      "A bet doesn't fold enough here ({foldW}), and {callers} call, where your draw has about {eqC}%. Take the free card."
+    ],
+    "give_up": [
+      "{hand} is behind most of what {villain} has, and a bet won't fix that: it folds out only {foldW}, and the callers ({callers}) leave you with about {eqC}%.",
+      "There isn't a good bet with {hand}: {villain} folds only {foldW}, and when it calls with {callers} you're at about {eqC}%."
+    ],
+    "call_ahead": [
+      "{villain} {vbets} with {vrange}. {hand} beats {beat}% of that range, so this is an easy call.",
+      "{villain}'s {vbetN} comes from {vrange}, and {hand} beats {beat}% of those hands. Call and keep them in."
+    ],
+    "bluff_catch": [
+      "{villain} {vbets} with {vrange}. {hand} beats {beat}% of that range, and the price only asks you to win {needPct}%: you win about {eq}% overall.",
+      "You don't need much to call a {vbetN}: {needPct}%. {villain} {vverb} with {vrange}, {hand} beats {beat}% of those hands, and it wins about {eq}% against the whole range."
+    ],
+    "draw_call": [
+      "The price asks you to win {needPct}%, and {hand} wins about {eq}% against {villain}'s betting range ({vrange}). The draw pays for the call.",
+      "{hand} is behind now, but with the draw it wins about {eq}% against {vrange}, more than the {needPct}% the call needs."
+    ],
+    "fold": [
+      "{villain} {vbets} with {vrange}, and {hand} wins only about {eq}% against that, short of the {needPct}% the price asks.",
+      "Against {vrange}, {hand} wins about {eq}%. A {vbetN} needs {needPct}%, so let it go."
+    ],
+    "fold_realise": [
+      "On paper {hand} has enough: {eq}% against {villain}'s range, more than the {needPct}% the price asks. But the solver values the call at {evCall}bb: out of position with no pair or real draw, the hand rarely gets to showdown to cash that equity.",
+      "{hand} wins {eq}% against {vrange}, which beats the {needPct}% price on paper, yet the solver values the call at {evCall}bb. With no pair or real draw, out of position, most of that equity never reaches showdown."
+    ],
+    "raise_value": [
+      "{hand} is ahead of the hands that continue against a raise ({callers}, about {eqC}% for you), so raise and build the pot now.",
+      "A raise gets called or shoved on by {callers}, and {hand} has about {eqC}% against those. Put the money in while you're ahead."
+    ],
+    "raise_bluff": [
+      "A raise folds out {folders2} {foldW}, hands that beat you (you'd win only {eqF}% against them), and the draw keeps you alive when called ({eqC}%).",
+      "Raising wins the pot {foldW}, mostly against {folders2}, which are ahead of you ({eqF}% for you), and {hand} still has about {eqC}% against the hands that continue."
+    ],
+    "check_value": [
+      "{hand} could bet for value: {callersBeat} would call, and you're well ahead of those. But {callersBehind} make up {behindShare}% of the calls, and you're crushed by them, so the bet earns no more than a check.",
+      "A bet gets paid by {callersBeat}, but it also runs into {callersBehind}, about {behindShare}% of the hands that call, and those have you crushed. That's why checking does just as well."
+    ],
+    "fold_realise_made": [
+      "On paper {hand} has enough: {eq}% against {villain}'s range, more than the {needPct}% the price asks. But the solver values the call at {evCall}bb: out of position, with more betting to come, this pair often has to fold before showdown.",
+      "{hand} wins {eq}% against {vrange}, which beats the {needPct}% price on paper, yet the solver values the call at {evCall}bb. Out of position, with more betting to come, this pair rarely gets to cash that equity."
+    ],
+    "equity_call": [
+      "{hand} beats almost nothing yet, but the price is cheap: a {vbetN} only asks you to win {needPct}%, and against {villain}'s betting range ({vrange}) you win about {eq}% with the cards to come.",
+      "The call is about price, not strength: you need {needPct}%, and {hand} wins about {eq}% against {vrange} once the turn and river are dealt."
+    ],
+    "fold_realise_ip": [
+      "On paper {hand} has enough: {eq}% against {villain}'s range, more than the {needPct}% the price asks. But the solver values the call at {evCall}bb: facing more betting on the later streets, the hand rarely gets to showdown to cash that equity.",
+      "{hand} wins {eq}% against {vrange}, which beats the {needPct}% price on paper, yet the solver values the call at {evCall}bb. With more betting to come, much of that equity never reaches showdown."
+    ],
+    "plain": [
+      "{Best} is the solver's play with {hand} here, ahead of the other options by {gapBest}.",
+      "With {hand} the solver prefers {bestNoun}, by {gapBest}."
+    ],
+    "fold_even": [
+      "{hand} wins about {eq}% against {villain}'s betting range ({vrange}), right at the {needPct}% the price asks, so a call makes nothing.",
+      "Against {vrange}, {hand} wins about {eq}%: exactly what a {vbetN} asks ({needPct}%). With no edge, folding is the simpler play."
+    ],
+    "raise_deny": [
+      "A raise folds out {folders2} {foldW}. You're ahead of those, but they still have about {eqFo}% against you, and when called the draw keeps you alive ({eqC}%).",
+      "Raising takes the pot right away {foldW}, mostly from {folders2}, hands that still had {eqFo}% against you. When it's called, {hand} still has about {eqC}%."
+    ]
+  },
+  "alt": {
+    "check_vs_value": [
+      "Checking lets those hands off cheaply when they'd have paid you.",
+      "Check, and the hands you beat don't pay anything on this street."
+    ],
+    "check_vs_deny": [
+      "Check instead, and they see the next card for free.",
+      "Checking hands them a free card."
+    ],
+    "check_vs_deny_oop": [
+      "Check instead, and they see the next card cheaply.",
+      "Checking lets them see the next card cheaply."
+    ],
+    "check_vs_bluff": [
+      "Checking gives up the pot: {hand} rarely wins at showdown, and a check makes nobody fold.",
+      "If you check, you'll mostly lose at showdown. The bet is the only way this hand wins."
+    ],
+    "check_vs_draw": [
+      "Checking just hopes to hit, and gives up the folds a bet gets.",
+      "A check only wins when you hit. The bet also wins when they fold."
+    ],
+    "bet_vs_check": [
+      "A bet ({gapWord}) folds the hands you already beat and gets called by the hands that beat you.",
+      "Betting ({gapWord}) turns your hand into a bluff against the hands that call."
+    ],
+    "bet_vs_trap": [
+      "Betting ({gapWord}) folds out exactly the hands you want to keep in.",
+      "A bet ({gapWord}) chases away the weaker hands that would pay you later."
+    ],
+    "bet_vs_giveup": [
+      "Betting ({gapWord}) doesn't fold enough hands to pay for itself.",
+      "A bet ({gapWord}) risks chips into hands that are mostly ahead of you."
+    ],
+    "fold_vs_call": [
+      "Folding gives up a hand that's good enough at this price.",
+      "Folding throws away a call the price pays for."
+    ],
+    "call_vs_fold": [
+      "Calling pays off too often: the hands that bet this way beat you too much of the time.",
+      "A call loses money over time: you're behind too much of what bets."
+    ],
+    "raise_vs_call": [
+      "{AltG} ({gapWord}) folds out the weaker hands you beat and keeps in the ones that beat you.",
+      "{AltG} ({gapWord}) only gets action from better hands; the hands you beat just fold."
+    ],
+    "call_vs_raise": [
+      "Just calling ({gapWord}) lets {villain} off cheap with hands you're ahead of.",
+      "Calling ({gapWord}) is too passive with a hand this strong."
+    ],
+    "fold_vs_raise": [
+      "Folding gives up a hand that can win the pot right now.",
+      "Folding throws away a raise that works."
+    ],
+    "raise_vs_fold": [
+      "{AltG} ({gapWord}) puts more in with a hand that's behind when called.",
+      "{AltG} ({gapWord}) doesn't fold enough to make up for being behind when called."
+    ],
+    "size_bigger_value": [
+      "{Alt} wins {gapWord}: it folds {altFoldW} instead of {bestFoldW}, losing callers you beat.",
+      "Going bigger ({gapWord}) folds more of the hands you want calling: {altFoldW} instead of {bestFoldW}."
+    ],
+    "size_smaller_value": [
+      "{Alt} is {gapWord}: the hands that call would also call more.",
+      "A smaller bet ({gapWord}) leaves money behind: the callers would pay more."
+    ],
+    "size_bigger": [
+      "{Alt} folds a bit more ({altFoldW} instead of {bestFoldW}) but risks more each time it's called, and comes out {gapWord}.",
+      "{Alt} gets more folds ({altFoldW}) but costs more when it doesn't work: {gapWord} overall."
+    ],
+    "size_smaller": [
+      "{Alt} folds {villain} only {altFoldW} instead of {bestFoldW}, {gapWord}.",
+      "A smaller bet folds out less ({altFoldW} instead of {bestFoldW}), {gapWord}."
+    ],
+    "size_tie": [
+      "{Alt} earns the same; the solver uses both sizes with this hand.",
+      "The size barely matters: {alt} earns the same."
+    ],
+    "mixed_check": [
+      "Checking is just as good ({gapWord}): it keeps the pot smaller when {villain} has you beat.",
+      "The case for checking ({gapWord}) is pot size: you don't build a big pot against the hands that beat you."
+    ],
+    "mixed_check_flushes": [
+      "Checking is close ({gapWord}) because flushes make up {flushShare}% of the hands that call a bet, and you're drawing dead against them.",
+      "The check ({gapWord}) is for the flushes: they're {flushShare}% of what calls a bet, and they have you beat."
+    ],
+    "mixed_bet": [
+      "Betting is just as good ({gapWord}): it folds {villain} {altFoldW}, mostly {altFolders}.",
+      "A bet earns about the same ({gapWord}): it folds {altFoldW}, mostly {altFolders}."
+    ],
+    "mixed_other": [
+      "{Alt} earns about the same ({gapWord}), so the solver does both.",
+      "The solver also likes {alt} here ({gapWord})."
+    ],
+    "call_vs_fold_realise": [
+      "The call isn't a big mistake on paper; it just doesn't make money once the later streets are played.",
+      "On paper it's close; it's the betting still to come that makes the call lose."
+    ],
+    "deny_called_small": [
+      "When {villain} does call, it's usually with {callersBehind}, and you're behind ({eqC}%). That's why the bet is small: {betAmt} already folds out {fold}% of {villain}'s hands, and it costs less when it doesn't.",
+      "The calls mostly come from {callersBehind}, which have you beat ({eqC}% for you). So keep it cheap: {betAmt} already gets {fold}% folds."
+    ],
+    "close_range": [
+      "Every option is within {spread}bb here, so it isn't a big decision. It's a habit: {hero} bets {rangeWord} on this board, {hand} included.",
+      "All the options are within {spread}bb, so don't sweat the choice. The habit is the lesson: {hero} bets {rangeWord} here."
+    ],
+    "close": [
+      "Every option here is within {spread}bb, so this one is close: {bestNoun} is only slightly better.",
+      "It's close: all the options are within {spread}bb."
+    ],
+    "check_vs_strong_draw": [
+      "Checking gives up building a pot while you're the favourite.",
+      "Check, and you miss the chance to grow the pot while you're ahead."
+    ],
+    "fold_vs_call_ahead": [
+      "Folding gives up a pot you're winning most of the time.",
+      "Folding throws away a hand that beats most of what bets."
+    ],
+    "fold_vs_call_draw": [
+      "Folding gives up a draw that's getting the right price.",
+      "Folding throws away a draw the price has already paid for."
+    ],
+    "call_vs_raise_draw": [
+      "Just calling ({gapWord}) gives up the folds the raise gets.",
+      "Calling ({gapWord}) only wins when you hit; the raise also wins when they fold."
+    ]
+  },
+  "rare": {
+    "check": [
+      "The solver still checks this hand {kf}% of the time, so its checks aren't only weak hands that fold to a bet.",
+      "The solver does check it {kf}% of the time, which keeps some strong hands in its checks."
+    ],
+    "bet": [
+      "The solver still bets it {kf}% of the time, so its bets aren't only strong hands {villain} can fold against.",
+      "The solver bets it {kf}% of the time anyway, so its betting range isn't easy to read."
+    ],
+    "call": [
+      "The solver still calls {kf}% of the time, so {villain} can't bet any two cards and expect a fold.",
+      "The solver calls it {kf}% of the time, which keeps {villain}'s bluffs from printing money."
+    ],
+    "raise": [
+      "The solver still raises it {kf}% of the time, so its raises aren't only the nuts.",
+      "The solver raises it {kf}% of the time, so {villain} can't fold everything but its best hands."
+    ],
+    "fold": [
+      "The solver still folds it {kf}% of the time: it's near the bottom of the hands that continue.",
+      "The solver folds it {kf}% of the time, because it's one of the weakest hands that continue."
+    ]
+  },
+  "rule": {
+    "range_bet": [
+      "When {villain} has missed almost everything ({missed}% of its hands are unpaired here), bet small with your whole range. The cheap bet wins often enough on its own.",
+      "On boards where {villain} rarely has a pair ({missed}% of its hands don't), bet small with everything. You don't need a hand; the bet does the work."
+    ],
+    "value_small": [
+      "Size your value bets for the hands that call. A small bet keeps worse pairs paying.",
+      "Bet small when your callers are worse pairs. Bet bigger and they fold."
+    ],
+    "value_big": [
+      "When the hands that call can't fold (pairs and draws), bet big with your strong hands.",
+      "If worse hands will call a big bet, make it big."
+    ],
+    "value": [
+      "Bet when worse hands call. That's the whole job of a strong hand.",
+      "Ask who calls: if it's mostly worse hands, bet."
+    ],
+    "strong_draw": [
+      "A big draw is a favourite even against a pair: bet it like a strong hand.",
+      "Combo draws aren't bluffs. Against one pair they're often ahead, so bet them for value."
+    ],
+    "semibluff": [
+      "Bet your draws when a bet folds out a lot of hands. Check them when it doesn't.",
+      "A draw that also wins when they fold is worth betting."
+    ],
+    "deny": [
+      "Bet a hand that's ahead but vulnerable when the hands that fold still have real equity against you.",
+      "A hand that's only slightly ahead wants the pot now, before the other hands catch up."
+    ],
+    "bluff": [
+      "Bluff with hands that can't win at showdown, when the hands that fold are better than yours.",
+      "Your best bluffs are hands that lose when checked down, against hands that fold to a bet."
+    ],
+    "pot_control": [
+      "With a medium hand, ask who answers a bet. If only worse hands fold and only better ones call, check.",
+      "Don't bet a hand that only gets called by better. Check it and take it to showdown."
+    ],
+    "showdown_air": [
+      "High cards that beat the other player's misses are showdown value. Don't turn them into bluffs that only get called by pairs.",
+      "If a bet only folds what you already beat, it isn't a bluff. Check it down."
+    ],
+    "trap": [
+      "When a bet only folds hands you crush, check and keep them in.",
+      "Don't bet a monster just because it's strong: if a bet only folds hands you crush, check."
+    ],
+    "free_card": [
+      "A draw that doesn't get folds is happy to take a free card.",
+      "Bet draws for folds. When the folds aren't there, take the free card."
+    ],
+    "give_up": [
+      "When a bet won't fold enough and the callers have you crushed, check and give up cheaply.",
+      "Not every hand needs a bet. If the folds aren't there, let it go."
+    ],
+    "call_ahead": [
+      "When you beat most of the betting range, call and let them keep betting.",
+      "A hand that beats most of what bets is a call. Raising only folds the hands you beat."
+    ],
+    "bluff_catch": [
+      "Facing a {vbetN} you only need {needPct}%: call with hands that beat a good share of what bets.",
+      "Price first: a {vbetN} asks for {needPct}%. If you beat enough of the betting range, call."
+    ],
+    "draw_call": [
+      "Call with a draw when your equity beats the price.",
+      "Compare your equity with the price: if the draw clears it, call."
+    ],
+    "fold": [
+      "When you're behind the betting range by more than the price allows, fold.",
+      "If you don't beat enough of what bets, the price doesn't matter: fold."
+    ],
+    "fold_realise": [
+      "Raw equity isn't enough out of position. Without a pair or a real draw, fold to big bets.",
+      "Out of position, count only the equity you'll actually get to use. Weak high cards don't get to showdown."
+    ],
+    "raise_value": [
+      "When the hands that continue against a raise are worse, raise.",
+      "Raise strong hands when worse hands will call."
+    ],
+    "raise_bluff": [
+      "Raise draws when the raise folds out better hands.",
+      "A draw that folds out better hands makes a good raise."
+    ],
+    "check_value": [
+      "Before betting for value, count the calls that beat you. If they're a big share, checking does as well.",
+      "A value bet needs the callers to be mostly worse. When a good share of them beat you, check."
+    ],
+    "fold_realise_made": [
+      "A weak pair out of position facing a big bet isn't worth what its equity says: there's more betting to come.",
+      "Out of position, count only the equity you'll get to use. Weak pairs facing big bets often don't reach showdown."
+    ],
+    "value_thin": [
+      "You don't need to be way ahead to bet: if you beat most of the hands that call, bet.",
+      "Bet when you're ahead of most of the calls, even if not by much."
+    ],
+    "equity_call": [
+      "Against a {vbetN}, price matters more than strength: call when your equity beats the {needPct}% it asks.",
+      "A {vbetN} only asks for {needPct}%. Weak draws and overcards can call if they clear that."
+    ],
+    "fold_realise_ip": [
+      "Count only the equity you'll get to use: a hand that can't stand more betting folds, even at a decent price.",
+      "A good price isn't enough if the hand can't take more betting. Fold it."
+    ],
+    "raise_deny": [
+      "Raise a hand that's ahead but vulnerable when the raise folds out hands that would outdraw you.",
+      "A raise that folds out live hands is worth more than letting them see more cards."
+    ],
+    "fold_even": [
+      "When your equity only matches the price, there's no profit in calling: fold and wait for a better spot.",
+      "No edge, no call: if your equity just equals the price, fold."
+    ],
+    "value_flush_mixed": [
+      "When the turn completes a draw, keep betting top pair for value, but check some of the time: flushes are now a real share of the calls.",
+      "A flush card doesn't stop a value bet. Keep betting the hands worse pairs call, and mix in checks because some of the callers now have you beat."
+    ]
+  }
+}

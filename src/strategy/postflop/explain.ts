@@ -1,6 +1,7 @@
 import templates from '../../../content/explanations/postflop.json';
 import type { Explanation } from '../../session/types';
 import { checkBackUndervalued, confidenceForChoice } from '../grade';
+import { coachPostflop } from './coach';
 import type { ActionEval, ActionId, GradeResult, Spot, StrategyResult } from '../types';
 
 /*
@@ -16,6 +17,8 @@ interface Templates {
   caveats: Record<string, string>;
 }
 const T = templates as unknown as Templates;
+/** Detail reasons of a solver answer kept under "More detail" next to the coach's text (the numbers). */
+const SOLVER_NUMBERS = new Set(['solver_all_close_pure', 'range_solver', 'nut_solver', 'solver_hand_mix', 'solver_hand_pure', 'solver_range_mix', 'solver_evs']);
 
 /** Replace {name} placeholders. Unknown names are left visible so missing data is easy to spot. */
 export function fill(template: string, vars: Record<string, string | number>): string {
@@ -34,6 +37,15 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
   const best = byId.get(grade.bestId)!;
   const chosen = byId.get(grade.chosen)!;
   const headline = fill(T.headline[grade.grade], { best: best.label, chosen: chosen.label, loss: bb2(grade.evLoss) });
+
+  // Solver answers: a coach's explanation, with the numbers behind "More detail".
+  const coach = coachPostflop(result, grade, spot);
+  if (coach) {
+    const numbers = result.reasons
+      .filter((r) => r.level === 'detail' && SOLVER_NUMBERS.has(r.key) && T.reasons[r.key])
+      .map((r) => fill(T.reasons[r.key], r.vars ?? {}));
+    return { headline, short: [coach.main.join(' ')], rule: coach.rule || undefined, prose: true, detail: [...coach.more, ...numbers], yourChoice: '', caveats: solverCaveats(result, grade, spot) };
+  }
 
   // Short bullets: range + nut advantage as one bullet, then the hand, the action and the villain.
   const shortParts: string[] = [];

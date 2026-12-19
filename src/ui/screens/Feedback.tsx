@@ -71,12 +71,24 @@ export function FeedbackPanel({
       {confOpen && <p class="conf-help">{conf.help}</p>}
 
       <p class="headline">{ex.headline}</p>
-      {ex.short.length > 0 && (
-        <ul class="bullets">
-          {ex.short.map((s, i) => (
-            <li key={i}>{s}</li>
-          ))}
-        </ul>
+      {ex.prose
+        ? ex.short.map((s, i) => (
+            <p key={i} class="coach">
+              {s}
+            </p>
+          ))
+        : ex.short.length > 0 && (
+            <ul class="bullets">
+              {ex.short.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ul>
+          )}
+      {ex.rule && (
+        <p class="rule">
+          <b>Take to the table: </b>
+          {ex.rule}
+        </p>
       )}
 
       <button type="button" class="linkish" aria-expanded={showDetail} onClick={() => setShowDetail(!showDetail)}>

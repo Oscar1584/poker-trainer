@@ -93,8 +93,12 @@ describe('solver answers', () => {
 
   it("explains the answer in words: the hand's job and why the other plays are worse", async () => {
     const T = (spot: Spot, r: StrategyResult, id: string) => explainPostflop(r, gradeAction(r, id, spot.pot), spot);
-    const noHoles = (e: ReturnType<typeof explainPostflop>) =>
-      expect([e.headline, ...e.short, ...e.detail, e.yourChoice, ...e.caveats].join(' ')).not.toMatch(/\{\w+\}|NaN|undefined/);
+    const noHoles = (e: ReturnType<typeof explainPostflop>) => {
+      expect([e.headline, ...e.short, e.rule ?? '', ...e.detail, e.yourChoice, ...e.caveats].join(' ')).not.toMatch(/\{\w+\}|NaN|undefined/);
+      // The main card stays short, and every solver answer leaves a rule to take to the table.
+      expect(e.short.join(' ').split(/\s+/).length).toBeLessThanOrEqual(115);
+      expect(e.rule).toBeTruthy();
+    };
     // Top pair, top kicker: a value bet; checking gives worse hands a free card and is a mistake.
     const ak = flopSpot('BTN', 'AsJh4d', 'AcKd');
     const rak = (await solverStrategy(ak))!;
@@ -102,8 +106,14 @@ describe('solver answers', () => {
     expect(rak.confidence).toBe('clear');
     const chk = T(ak, rak, 'check');
     expect(gradeAction(rak, 'check', ak.pot).grade).toBe('mistake');
-    expect(chk.yourChoice).toMatch(/free/);
-    expect(chk.short.join(' ')).toMatch(/value hand/);
+    // Wrong answer: the main card opens with what it cost, then names the hands that pay a bet.
+    expect(chk.short[0]).toMatch(/^(Checking costs|Checking gives up|That's) /);
+    expect(chk.short[0]).toMatch(/\d\.\d\dbb/);
+    expect(chk.short[0]).toMatch(/call/);
+    // Right answer: no cost line, and the same spot always reads the same.
+    const right = T(ak, rak, rak.bestId);
+    expect(right.short[0]).not.toMatch(/costs|gives up/);
+    expect(T(ak, rak, rak.bestId)).toEqual(right);
     noHoles(chk);
     // No pair, no real draw: a bet that folds out better hands is a bluff.
     const bl = flopSpot('BTN', 'AsJh4d', '6h5h');
@@ -115,7 +125,7 @@ describe('solver answers', () => {
     const rbb = (await solverStrategy(bb))!;
     expect(rbb.bestId).toBe('call');
     const fold = T(bb, rbb, 'fold');
-    expect(fold.yourChoice).toMatch(/Folding gives up too much/);
+    expect(fold.short[0]).toMatch(/^Folding /);
     noHoles(fold);
     // Every option of every answered spot in the fixture renders without gaps.
     for (const hand of ['KcQd', '9c9d', '4c4h', 'QcJd', 'Td9d']) {
@@ -140,9 +150,10 @@ describe('solver answers', () => {
         const e = explainPostflop(r, gradeAction(r, a.id, s.pot), s);
         if (rare && a.freq < 0.25) {
           seen++;
-          expect(e.yourChoice).toMatch(/Why the solver still \w+ (it )?about \d+% of the time/);
-          expect(e.yourChoice).not.toMatch(/\{\w+\}|NaN|undefined/);
-        } else expect(e.yourChoice).not.toMatch(/Why the solver still/);
+          const note = e.detail.find((d) => /^The solver (still )?\w+s (it|this hand )?.*\d+% of the time/.test(d));
+          expect(note).toBeTruthy();
+          expect(note).not.toMatch(/\{\w+\}|NaN|undefined/);
+        } else expect(e.detail.join(' ')).not.toMatch(/^The solver still/m);
       }
     }
     expect(seen).toBeGreaterThan(0);
