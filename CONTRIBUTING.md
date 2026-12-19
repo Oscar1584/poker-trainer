@@ -44,7 +44,7 @@ You need [Node.js](https://nodejs.org/) 22 and [Git](https://git-scm.com/).
 
 Two parts are optional:
 
-- **Solver answers (optional).** Flop and turn answers on solved boards come from solver data that is too large for the repository, so it is published as a GitHub release. Without it, those answers come from the built-in estimate model, which is fine for most work. To download it (about 120 MB):
+- **Solver answers (optional).** Flop and turn answers on solved boards come from solver data that is too large for the repository, so it is published as a GitHub release. Without it, those answers come from the built-in estimate model, which is fine for most work. To download it (about 210 MB):
 
   ```
   npm run solver-data

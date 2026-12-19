@@ -31,13 +31,13 @@ if (installed === release) {
   process.exit(0);
 }
 if (ifInstalled && !installed) {
-  console.log('Solver data: not installed, so flop and turn answers use the estimate model. Run "npm run solver-data" to download it (about 120 MB).');
+  console.log('Solver data: not installed, so flop and turn answers use the estimate model. Run "npm run solver-data" to download it (about 210 MB).');
   process.exit(0);
 }
 
 try {
   const url = `https://github.com/${REPO}/releases/download/${release}/solver.tar`;
-  console.log(`Solver data: downloading ${release} (about 120 MB)...`);
+  console.log(`Solver data: downloading ${release} (about 210 MB)...`);
   const res = await fetch(url);
   if (!res.ok || !res.body) throw new Error(`download failed: HTTP ${res.status} for ${url}`);
   const pub = join(root, 'public');

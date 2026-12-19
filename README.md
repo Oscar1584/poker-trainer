@@ -51,7 +51,7 @@ You need [Node.js](https://nodejs.org/) 22 and [Git](https://git-scm.com/).
    npm ci
    ```
 
-2. Optional: download the solver data (about 120 MB). Without it, flop and turn answers use the estimate.
+2. Optional: download the solver data (about 210 MB). Without it, flop and turn answers use the estimate.
 
    ```
    npm run solver-data
