@@ -57,7 +57,7 @@ Two parts are optional:
 ## Run the tests
 
 ```
-npm test            # every test (takes a few minutes)
+npm test            # unit and integration tests (takes a few minutes)
 npm run typecheck   # TypeScript checks
 npm run build       # typecheck and production build
 ```
@@ -69,6 +69,8 @@ npx vitest run tests/hand.test.ts
 ```
 
 All three commands must pass before a pull request can be merged. They also run automatically on every pull request.
+
+For changes to sync or reports, run `npm run test:rules` separately with the Firebase CLI and Java 25 on your PATH. This starts a local Firestore emulator with the placeholder IDs. It takes just over a minute to check the reporting cooldown. No Firebase account is needed.
 
 ## What a good pull request looks like
 

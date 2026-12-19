@@ -50,7 +50,8 @@ Spots where the model is known to be weak (anchor misses, rare lines, oscillatio
 
 - Every answer, flag and setting is an event in an append-only log. Stats are never stored, only derived.
 - Sync writes one Firestore document per device per day (`users/{uid}/logs/{day}_{device}`) and pulls by a server-timestamp cursor. Merging is a union of events by id.
-- `firestore.rules` restricts all reads and writes to the owner's account.
+- Only the owner can read, write or reset their progress. Signed-in players (including anonymous accounts) can submit one report per minute per account. Only the reports bot can read or delete reports.
+- Deploy the app before publishing `firestore.rules`. The sender writes the new report ID and a server timestamp to `reportLimits/{uid}` in the same batch as the report. During rollout it retries a refused batch once with the old timestamp-only format. After the rules update, older clients need to reload the app.
 
 ## Content
 

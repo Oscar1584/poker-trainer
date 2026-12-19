@@ -1,5 +1,4 @@
 import 'fake-indexeddb/auto';
-import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { allEvents, appendEvents, closeDb, getMeta, unsyncedIds } from '../src/data/db';
 import { createEvent, type PokerEvent } from '../src/data/events';
@@ -149,15 +148,9 @@ describe('sync helpers', () => {
     expect(dayDocId('2026-12-16', 'dev-a', 2)).toBe('2026-12-16_dev-a_2');
   });
 
-  it('document ids pass the id pattern in firestore.rules (device ids are UUIDs)', () => {
-    const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
-    const m = /docId\.matches\('(\^\[0-9\][^']*\$)'\)/.exec(rules);
-    expect(m).not.toBeNull();
-    const re = new RegExp(m![1]);
+  it('preserves UUIDs and multi-digit part numbers in sync paths', () => {
     const device = crypto.randomUUID();
-    expect(device.length).toBeLessThanOrEqual(64);
-    for (const part of [0, 1, 37]) expect(re.test(dayDocId(utcDay(T0), device, part))).toBe(true);
-    expect(re.test(dayDocId(utcDay(T0), 'bad_device'))).toBe(false);
+    expect(dayDocId('2026-12-16', device, 37)).toBe(`2026-12-16_${device}_37`);
   });
 
   it('orders cursors by time then id', () => {

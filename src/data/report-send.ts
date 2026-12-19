@@ -43,10 +43,9 @@ export async function sendReport(r: Report): Promise<void> {
   const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
   const { getFirestore, collection, doc, serverTimestamp, writeBatch } = await import('firebase/firestore/lite');
   const db = getFirestore(auth.app);
-  const batch = writeBatch(db);
-  // The rules accept a report only together with this per-player timestamp, at most once a minute.
-  batch.set(doc(db, 'reportLimits', user.uid), { last: serverTimestamp() });
-  batch.set(doc(collection(db, 'reports')), {
+  const report = doc(collection(db, 'reports'));
+  const limit = doc(db, 'reportLimits', user.uid);
+  const data = {
     category: r.category,
     title: r.title,
     text: r.text,
@@ -54,8 +53,21 @@ export async function sendReport(r: Report): Promise<void> {
     ...(r.github ? { github: r.github } : {}),
     ...(r.spot ? { spot: r.spot } : {}),
     createdAt: serverTimestamp(),
-  });
-  await batch.commit();
+  };
+  const commit = (stamp: { last: ReturnType<typeof serverTimestamp>; reportId?: string }) => {
+    const batch = writeBatch(db);
+    batch.set(limit, stamp);
+    batch.set(report, data);
+    return batch.commit();
+  };
+  const last = serverTimestamp();
+  try {
+    await commit({ last, reportId: report.id });
+  } catch (error) {
+    // During rollout, older rules accept only the timestamp. Never retry an ambiguous network failure.
+    if ((error as { code?: string }).code !== 'permission-denied') throw error;
+    await commit({ last });
+  }
 }
 
 /** A failure in words for the player. */

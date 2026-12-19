@@ -4,7 +4,7 @@ import { classifyFlop } from '../../core/board';
 import type { Card } from '../../core/cards';
 import { cardToString } from '../../core/cards';
 import { classifyHand } from '../../core/handclass';
-import { ALL_CLASSES, CLASS_COMBOS, COMBO_CARDS, NUM_COMBOS, comboIndex } from '../../core/hands';
+import { COMBO_CARDS, NUM_COMBOS, comboIndex } from '../../core/hands';
 import { type PreparedBoard, prepareBoard, sweepPrepared } from '../../equity/prepared';
 import { handPlanOf } from '../hand-plan';
 import { legalActions } from '../actions';
@@ -13,7 +13,8 @@ import { acceptableLoss, actionKind, decisionGap, finalizeActions, sizeGap, solv
 import type { NodeContext, NodeContextRequest } from '../postflop/context';
 import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
 import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
-import type { ActionEval, ActionId, HandGroup, HistoryItem, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
+import { rangeDisplay } from '../postflop/range-display';
+import type { ActionEval, ActionId, HandGroup, HistoryItem, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
 import { bucketOf, describeRange, heroVsEach, shareBeatenNow } from './buckets';
 import type { CoachAction, CoachFacts } from './coachfacts';
@@ -571,41 +572,14 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   reasons.push({ key: 'solver_evs', level: 'detail', vars: { list: actions.map((a) => `${a.label} ${a.ev >= 0 ? '+' : ''}${a.ev.toFixed(2)} (${Math.round(a.freq * 100)}%)`).join(', ') } });
   if (uncertainWhy) reasons.push({ key: 'uncertain_solver_rare_line', level: 'short', vars: { villain, share: Math.max(0.1, Math.round(lineShare * 1000) / 10) } });
 
-  // Range grids, in the dealt suits.
-  const inv = inversePerm(L.perm);
-  const toDealt = (r: Float64Array): Float64Array => {
-    const out = new Float64Array(NUM_COMBOS);
-    for (let c = 0; c < NUM_COMBOS; c++) {
-      if (!(r[c] > 0)) continue;
-      const [x, y] = COMBO_CARDS[c];
-      out[comboIndex(permCard(x, inv), permCard(y, inv))] = r[c];
-    }
-    return out;
-  };
-  const groupDealt = (p: number): (HandGroup | '')[] => {
-    const out: (HandGroup | '')[] = new Array(NUM_COMBOS).fill('');
-    const side = td.sides[p];
-    for (let i = 0; i < side.combo.length; i++) {
-      if (side.group[i] < 0) continue;
-      const [x, y] = COMBO_CARDS[side.combo[i]];
-      out[comboIndex(permCard(x, inv), permCard(y, inv))] = GROUPS[side.group[i]];
-    }
-    return out;
-  };
-  const heroFreqDealt = (): { ids: ActionId[]; freq: Map<number, number[]> } => {
-    const ids = node.actions.map((t) => e.tokens.get(t)!);
-    const freq = new Map<number, number[]>();
-    const list = L.flop.hands!.cards[heroP];
-    for (let i = 0; i < node.n; i++) {
-      const c = comboIndex(permCard(list[2 * i], inv), permCard(list[2 * i + 1], inv));
-      freq.set(c, node.actions.map((_, a) => node.freq[a * node.n + i] / 255));
-    }
-    return { ids, freq };
-  };
+  // Hand classes are invariant under suit permutations. Keep blockers and ranges in solver suits.
   const labels = rangeLabels(spot, L);
   const display = {
-    hero: rangeDisplay(toDealt(heroRange), groupDealt(heroP), labels.hero, heroFreqDealt(), spot.board),
-    villain: rangeDisplay(toDealt(villRange), groupDealt(1 - heroP), labels.villain, null, [...spot.board, ...spot.heroCards]),
+    hero: rangeDisplay(td.sides[heroP], L.board, labels.hero, (i) => node.reach[i] / 255, {
+      ids: node.actions.map((t) => e.tokens.get(t)!),
+      freq: (i, k) => node.freq[k * node.n + i] / 255,
+    }),
+    villain: rangeDisplay(td.sides[1 - heroP], [...L.board, ha, hb], labels.villain, (i) => node.oppReach[i] / 255),
   };
 
   return {
@@ -621,40 +595,6 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     display,
     aggregates: { heroRange: nodeAggregate, villainResponse },
   };
-}
-
-function rangeDisplay(
-  reach: Float64Array,
-  groups: (HandGroup | '')[],
-  label: string,
-  acts: { ids: ActionId[]; freq: Map<number, number[]> } | null,
-  blocked: readonly Card[],
-): RangeDisplay {
-  const classes: Record<string, RangeCell> = {};
-  for (const cls of ALL_CLASSES) {
-    let live = 0;
-    let w = 0;
-    const a = acts ? new Array(acts.ids.length).fill(0) : [];
-    const hit: Record<string, number> = {};
-    for (const c of CLASS_COMBOS.get(cls)!) {
-      const [x, y] = COMBO_CARDS[c];
-      if (blocked.includes(x) || blocked.includes(y)) continue;
-      live += 1;
-      const r = reach[c];
-      if (!(r > 0)) continue;
-      w += r;
-      const f = acts?.freq.get(c);
-      if (f) f.forEach((v, k) => (a[k] += r * v));
-      const g = groups[c] || 'air';
-      hit[g] = (hit[g] ?? 0) + r;
-    }
-    if (w <= 0) continue;
-    const cell: RangeCell = { weight: r3(live > 0 ? w / live : 0) };
-    if (acts) cell.actions = Object.fromEntries(acts.ids.map((id, k) => [id, r3(a[k] / w)]));
-    cell.hit = Object.fromEntries(Object.entries(hit).map(([g, v]) => [g, r3(v / w)]));
-    classes[cls] = cell;
-  }
-  return { label, classes };
 }
 
 function rangeLabels(spot: Spot, L: Located): { hero: string; villain: string } {

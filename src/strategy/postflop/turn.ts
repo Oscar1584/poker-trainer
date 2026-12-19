@@ -16,7 +16,6 @@ import {
   type Plan,
   type SideData,
   type TreeSolution,
-  aggIp,
   avgBb,
   avgIp,
   bbIterate,
@@ -27,7 +26,6 @@ import {
   cloneIp,
   ipIterate,
   makePlan,
-  maxDiff,
   now,
   oscillationFlags,
   preparedFor,
@@ -278,22 +276,18 @@ function runCheckedPasses(planD: Plan, planP: Plan, ip: SideData, bb: SideData, 
   let lastBbD: BbIter | null = null;
   let prevBbD: BbIter | null = null;
   let lastBbP: IpIter | null = null;
-  let prevBbPAgg: number[] | null = null;
   let prevBbP: IpIter | null = null;
   let lastIpD: IpIter | null = null;
   let prevIpD: IpIter | null = null;
-  let prevIpDAgg: number[] | null = null;
   let lastIpP: BbIter | null = null;
   let prevIpP: BbIter | null = null;
-  let oscD = 0;
-  let oscP = 0;
   for (let k = 1; k <= K; k++) {
     const wk = Math.pow(k, power);
     W += wk;
     // BB: answers in the delay tree, its value of checking, then its probe decision.
-    const bbItD = bbIterate(planD, bb, ipD, widen);
+    const bbItD: BbIter = bbIterate(planD, bb, ipD, widen, prevBbD ?? undefined);
     const cv = checkValues(planD, bb, ipD, bbItD);
-    const bbItP = ipIterate(planP, bb, ipP, widen, null, cv);
+    const bbItP: IpIter = ipIterate(planP, bb, ipP, widen, null, cv, prevBbP ?? undefined);
     const cs = checkShares(bb, bbItP.sigma, A0P, checkP);
     const tabD = bbTablesFrom(planD, bb, bbItD.rho, bbItD.kappa, cs.entry);
     bbD = bbD ? avgBb(bbD, tabD, wk, W) : cloneBb(tabD);
@@ -302,24 +296,14 @@ function runCheckedPasses(planD: Plan, planP: Plan, ip: SideData, bb: SideData, 
     else for (let g = 0; g < reach.length; g++) reach[g] += (cs.bucket[g] - reach[g]) * (wk / W);
     prevBbD = lastBbD;
     lastBbD = bbItD;
-    const aggP = aggIp(planP.tree, bb, bbItP.sigma);
-    if (k === K && prevBbPAgg) oscP = maxDiff(aggP, prevBbPAgg);
-    if (k === K - 1) {
-      prevBbPAgg = aggP;
-      prevBbP = bbItP;
-    }
+    prevBbP = lastBbP;
     lastBbP = bbItP;
     // Raiser: the delay tree against the BB's checking range, and its answers to the probes.
-    const ipItD = ipIterate(planD, ip, bbD, widen, reach);
-    const ipItP = bbIterate(planP, ip, bbP, widen);
+    const ipItD: IpIter = ipIterate(planD, ip, bbD, widen, reach, null, prevIpD ?? undefined);
+    const ipItP: BbIter = bbIterate(planP, ip, bbP, widen, prevIpP ?? undefined);
     ipD = k === 1 ? cloneIp(ipItD.tables) : avgIp(ipD, ipItD.tables, wk, W);
     ipP = k === 1 ? cloneBb(ipItP.tables) : avgBb(ipP, ipItP.tables, wk, W);
-    const aggD = aggIp(planD.tree, ip, ipItD.sigma);
-    if (k === K && prevIpDAgg) oscD = maxDiff(aggD, prevIpDAgg);
-    if (k === K - 1) {
-      prevIpDAgg = aggD;
-      prevIpD = ipItD;
-    }
+    prevIpD = lastIpD;
     lastIpD = ipItD;
     prevIpP = lastIpP;
     lastIpP = ipItP;
@@ -331,9 +315,9 @@ function runCheckedPasses(planD: Plan, planP: Plan, ip: SideData, bb: SideData, 
   const ipFinD = ipIterate(planD, ip, bbD!, 1, reach);
   const ipFinP = bbIterate(planP, ip, bbP!);
   const reachEntry = Float64Array.from(bb.bucket, (g) => reach![g]);
-  const flagsD = oscillationFlags(planD.tree, ip, bb, ipD, lastBbD, prevBbD, lastIpD, prevIpD, oscD, reachEntry);
+  const flagsD = oscillationFlags(planD.tree, ip, bb, ipD, lastBbD, prevBbD, lastIpD, prevIpD, reachEntry);
   // Probe tree: the bettor is the BB; its raise answers are the raiser's (bbIterate on the raiser).
-  const flagsP = oscillationFlags(planP.tree, bb, ip, bbP!, lastIpP, prevIpP, lastBbP, prevBbP, oscP);
+  const flagsP = oscillationFlags(planP.tree, bb, ip, bbP!, lastIpP, prevIpP, lastBbP, prevBbP);
   const delay: TreeSolution = {
     ...base,
     tree: planD.tree,

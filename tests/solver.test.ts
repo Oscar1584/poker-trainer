@@ -56,6 +56,7 @@ describe('solver answers', () => {
     const b = await solverStrategy(flopSpot('BTN', 'AhJs4c', 'JdTd'));
     expect(a?.source).toBe('solver');
     expect(b?.actions).toEqual(a?.actions);
+    expect(b?.display).toEqual(a?.display);
     const ids = a!.actions.map((x) => x.id).sort();
     expect(ids).toEqual(['bet:large', 'bet:small', 'check']);
     // Best: among the options within 0.02bb of the top EV, the one the solver plays most.

@@ -1346,17 +1346,6 @@ export function priorIp(plan: Plan, ip: SideData, facts: BoardFacts): IpTables {
 // ---------------------------------------------------------------------------------------------
 // Aggregates
 
-export function aggIp(tree: StreetTree, ip: SideData, sigma: Float64Array): number[] {
-  const A0 = tree.ipActs.length;
-  const out = new Array(A0).fill(0);
-  let tot = 0;
-  for (let i = 0; i < ip.n; i++) {
-    tot += ip.w[i];
-    for (let a = 0; a < A0; a++) out[a] += ip.w[i] * sigma[i * A0 + a];
-  }
-  return tot > 0 ? out.map((x) => x / tot) : out;
-}
-
 export function aggRows(w: Float64Array, reach: Float64Array | null, f: Float64Array, L: number): number[] {
   const out = new Array(L).fill(0);
   let tot = 0;
@@ -1368,7 +1357,7 @@ export function aggRows(w: Float64Array, reach: Float64Array | null, f: Float64A
   return tot > 0 ? out.map((x) => x / tot) : out;
 }
 
-export const maxDiff = (a: number[], b: number[]): number => a.reduce((m, x, i) => Math.max(m, Math.abs(x - b[i])), 0);
+const maxDiff = (a: number[], b: number[]): number => a.reduce((m, x, i) => Math.max(m, Math.abs(x - b[i])), 0);
 
 // ---------------------------------------------------------------------------------------------
 // Solve
@@ -1423,9 +1412,7 @@ export function runPasses(plan: Plan, ip: SideData, bb: SideData, facts: BoardFa
   let lastIp: IpIter | null = null;
   let lastBb: BbIter | null = null;
   let prevBb: BbIter | null = null;
-  let prevIpAgg: number[] | null = null;
   let prevIp: IpIter | null = null;
-  let oscCbet = 0;
   let W = 0;
   for (let k = 1; k <= K; k++) {
     const wk = Math.pow(k, power);
@@ -1435,20 +1422,16 @@ export function runPasses(plan: Plan, ip: SideData, bb: SideData, facts: BoardFa
     bbAvg = bbAvg ? avgBb(bbAvg, bbIt.tables, wk, W) : cloneBb(bbIt.tables);
     prevBb = lastBb;
     lastBb = bbIt;
-    const ipIt: IpIter = ipIterate(plan, ip, bbAvg, widen, null, null, k === K ? undefined : lastIp ?? undefined);
+    const ipIt: IpIter = ipIterate(plan, ip, bbAvg, widen, null, null, prevIp ?? undefined);
     ipAvg = k === 1 ? cloneIp(ipIt.tables) : avgIp(ipAvg, ipIt.tables, wk, W);
-    if (k === K && prevIpAgg) oscCbet = maxDiff(aggIp(tree, ip, ipIt.sigma), prevIpAgg);
-    if (k === K - 1) {
-      prevIpAgg = aggIp(tree, ip, ipIt.sigma);
-      prevIp = ipIt;
-    }
+    prevIp = lastIp;
     lastIp = ipIt;
   }
   // Final responder answers to the bettor's average strategy.
   const bbFinal = bbIterate(plan, bb, ipAvg);
   // Final bettor answers to the responder's average (the last pass already is one unless the passes used wider smoothing).
   const ipFinal = widen === 1 ? lastIp! : ipIterate(plan, ip, bbAvg!);
-  const flags = oscillationFlags(tree, ip, bb, ipAvg, widen === 1 ? bbFinal : lastBb, widen === 1 ? lastBb : prevBb, lastIp, prevIp, oscCbet);
+  const flags = oscillationFlags(tree, ip, bb, ipAvg, widen === 1 ? bbFinal : lastBb, widen === 1 ? lastBb : prevBb, lastIp, prevIp);
   return { ipAvg, bbAvg: bbAvg!, ipFinal, bbFinal, flags };
 }
 
@@ -1465,9 +1448,10 @@ export function oscillationFlags(
   bbPrev: BbIter | null,
   lastIp: IpIter | null,
   prevIp: IpIter | null,
-  oscCbet: number,
   bbReach?: Float64Array | null,
 ): Flags {
+  const sizeMix = (it: IpIter) => aggRows(ip.w, null, it.sigma, tree.ipActs.length);
+  const oscCbet = lastIp && prevIp ? maxDiff(sizeMix(lastIp), sizeMix(prevIp)) : 0;
   const oscBb = tree.bets.map((B, k) => {
     if (!B || !bbLast || !bbPrev) return 0;
     const L = B.bbActs.length;

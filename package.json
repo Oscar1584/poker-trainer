@@ -12,6 +12,7 @@
     "check:build": "node scripts/check-build.mjs",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:rules": "firebase emulators:exec --config firebase.test.json --only firestore --project demo-poker-trainer \"node --test tests/firestore-rules.mjs\"",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "solver-data": "node scripts/solver-data.mjs"

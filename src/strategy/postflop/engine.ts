@@ -3,13 +3,14 @@ import contentVersionFile from '../../../content/version.json';
 import type { Card } from '../../core/cards';
 import { rankOf, suitOf } from '../../core/cards';
 import type { HandClass } from '../../core/handclass';
-import { ALL_CLASSES, CLASS_COMBOS, COMBO_CARDS, comboIndex, NUM_COMBOS } from '../../core/hands';
+import { COMBO_CARDS, comboIndex, NUM_COMBOS } from '../../core/hands';
 import type { RfiSeat } from '../../core/rangedata';
 import { legalActions } from '../actions';
 import { handPlanOf } from '../hand-plan';
 import { configFor, replay } from '../game';
 import { confidenceFromGap, finalizeActions, freqsFromEvs } from '../grade';
-import type { ActionEval, ActionId, Confidence, HandGroup, HistoryItem, NodeId, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
+import { rangeDisplay } from './range-display';
+import type { ActionEval, ActionId, Confidence, HandGroup, HistoryItem, NodeId, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { TURN_TAG_NAMES } from '../../core/board';
 import { cardToString } from '../../core/cards';
 import { classifyHand } from '../../core/handclass';
@@ -421,73 +422,25 @@ function nodeRangeEquity(sol: TreeSolution, ref: NodeRef): number {
   return c > 0 ? w / c : 0.5;
 }
 
-function shareAbove(side: SideData, reach: Float64Array, threshold: number, prepStrength: (c: number) => number): number {
+function shareAbove(side: SideData, reach: Float64Array, threshold: number, strength: Uint16Array): number {
   let s = 0;
   let t = 0;
   for (let i = 0; i < side.n; i++) {
     t += reach[i];
-    if (prepStrength(side.combo[i]) >= threshold) s += reach[i];
+    if (strength[side.combo[i]] >= threshold) s += reach[i];
   }
   return t > 0 ? s / t : 0;
 }
 
-function categoryShares(side: SideData, reach: Float64Array): Record<Category, number> {
-  const out = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>;
-  let t = 0;
-  for (let i = 0; i < side.n; i++) {
-    out[CATEGORIES[side.cat[i]]] += reach[i];
-    t += reach[i];
+function shares<T extends string>(labels: readonly T[], indices: ArrayLike<number>, reach: Float64Array): Record<T, number> {
+  const out = Object.fromEntries(labels.map((key) => [key, 0])) as Record<T, number>;
+  let total = 0;
+  for (let i = 0; i < reach.length; i++) {
+    out[labels[indices[i]]] += reach[i];
+    total += reach[i];
   }
-  for (const c of CATEGORIES) out[c] = t > 0 ? r3(out[c] / t) : 0;
+  if (total > 0) for (const key of labels) out[key] = r3(out[key] / total);
   return out;
-}
-
-function groupShares(side: SideData, reach: Float64Array): Record<HandGroup, number> {
-  const out = Object.fromEntries(GROUPS.map((c) => [c, 0])) as Record<HandGroup, number>;
-  let t = 0;
-  for (let i = 0; i < side.n; i++) {
-    out[GROUPS[side.group[i]]] += reach[i];
-    t += reach[i];
-  }
-  for (const g of GROUPS) out[g] = t > 0 ? r3(out[g] / t) : 0;
-  return out;
-}
-
-/** Made-hand strength on the board (the ordering used for the nut threshold). */
-const strengthNowOf = (sol: TreeSolution) => (c: number): number => sol.strengthNow[c];
-
-/** Display grid for a side's range at the node. */
-function rangeDisplay(side: SideData, reach: Float64Array, label: string, acts: { ids: ActionId[]; freq: Float64Array } | null, blocked: readonly Card[]): RangeDisplay {
-  const classes: Record<string, RangeCell> = {};
-  const L = acts ? acts.ids.length : 0;
-  for (const cls of ALL_CLASSES) {
-    let live = 0;
-    let w = 0;
-    const a = new Array(L).fill(0);
-    const hit = new Array(GROUPS.length).fill(0);
-    for (const c of CLASS_COMBOS.get(cls)!) {
-      const [x, y] = COMBO_CARDS[c];
-      const i = side.loc[c];
-      if (blocked.includes(x) || blocked.includes(y)) continue;
-      if (i < 0) {
-        // Not in the range: still a live combo unless it uses a board card (board-dead combos never reach loc).
-        live += 1;
-        continue;
-      }
-      live += 1;
-      const r = reach[i];
-      if (r <= 0) continue;
-      w += r;
-      for (let k = 0; k < L; k++) a[k] += r * acts!.freq[i * L + k];
-      hit[side.group[i]] += r;
-    }
-    if (w <= 0) continue;
-    const cell: RangeCell = { weight: r3(live > 0 ? w / live : 0) };
-    if (acts) cell.actions = Object.fromEntries(acts.ids.map((id, k) => [id, r3(a[k] / w)]));
-    cell.hit = Object.fromEntries(GROUPS.map((g, k) => [g, r3(hit[k] / w)]).filter(([, v]) => (v as number) > 0));
-    classes[cls] = cell;
-  }
-  return { label, classes };
 }
 
 const STRONG_SET = (hc: HandClass): boolean =>
@@ -619,7 +572,7 @@ export function postflopStrategyLocal(spot: Spot): StrategyResult {
   const vr = villainReach(sol, ref);
   const side = heroIsIp ? sol.ip : sol.bb;
   const opp = heroIsIp ? sol.bb : sol.ip;
-  const strength = strengthNowOf(sol);
+  const strength = sol.strengthNow;
   const thr = sol.facts.nutThreshold;
   const heroRangeEq = nodeRangeEquity(sol, ref);
   const villainName = seatName(heroIsIp ? sol.tree.resp : sol.tree.first);
@@ -644,8 +597,8 @@ export function postflopStrategyLocal(spot: Spot): StrategyResult {
   }
   Object.assign(facts, {
     twoPairPlus: { hero: r3(twoPairPlus(side, hr)), villain: r3(twoPairPlus(opp, vr)) },
-    categories: { hero: categoryShares(side, hr), villain: categoryShares(opp, vr) },
-    groups: { hero: groupShares(side, hr), villain: groupShares(opp, vr) },
+    categories: { hero: shares(CATEGORIES, side.cat, hr), villain: shares(CATEGORIES, opp.cat, vr) },
+    groups: { hero: shares(GROUPS, side.group, hr), villain: shares(GROUPS, opp.group, vr) },
     nodeAggregate: Object.fromEntries(Object.entries(agg).map(([k, v]) => [k, r3(v)])),
     targetBetFrequency: r3(sol.facts.targetBet),
     oscillation: r3(osc),
@@ -687,8 +640,11 @@ export function postflopStrategyLocal(spot: Spot): StrategyResult {
   const arr = nodeArrays(sol, ref);
   const labels = rangeLabels(spot, sol, ref, turn);
   const display = {
-    hero: rangeDisplay(side, hr, labels.hero, { ids: arr.acts.map((a) => a.id), freq: arr.freq }, spot.board),
-    villain: rangeDisplay(opp, vr, labels.villain, null, [...spot.board, ...spot.heroCards]),
+    hero: rangeDisplay(side, spot.board, labels.hero, (i) => hr[i], {
+      ids: arr.acts.map((a) => a.id),
+      freq: (i, k) => arr.freq[i * arr.acts.length + k],
+    }),
+    villain: rangeDisplay(opp, [...spot.board, ...spot.heroCards], labels.villain, (i) => vr[i]),
   };
 
   return {
@@ -873,13 +829,13 @@ function villainResponseAgg(sol: TreeSolution, ref: NodeRef): Record<string, Rec
 }
 
 /** Share of the villain's strongest hands (above the nut threshold) that the hero's cards remove. */
-function blockerShare(combo: number, opp: SideData, vr: Float64Array, thr: number, strength: (c: number) => number): Record<string, number | string> {
+function blockerShare(combo: number, opp: SideData, vr: Float64Array, thr: number, strength: Uint16Array): Record<string, number | string> {
   const [h1, h2] = COMBO_CARDS[combo];
   let strong = 0;
   let blocked = 0;
   for (let j = 0; j < opp.n; j++) {
     const c = opp.combo[j];
-    if (strength(c) < thr || vr[j] <= 0) continue;
+    if (strength[c] < thr || vr[j] <= 0) continue;
     strong += vr[j];
     const [a, b] = COMBO_CARDS[c];
     if (a === h1 || a === h2 || b === h1 || b === h2) blocked += vr[j];
