@@ -209,6 +209,7 @@ interface Prepared {
   scopedEvents: (EventBase & { kind: string })[];
   decisions: DecisionRecord[];
   byId: Map<string, DecisionEvent>;
+  regrades: Map<string, DerivedState['regraded'][number]>;
   flags: FlagEvent[];
   summary: ScopeSummary;
 }
@@ -228,7 +229,8 @@ function prepare(events: readonly unknown[], opts: ExportOptions, deps: ExportDe
   }
   const decisions = state.decisions.filter((d) => inScope(d, opts));
   const flags = state.flags.filter((f) => inScope(f, opts));
-  return { opts, now, state, scopedEvents, decisions, byId, flags, summary: summarise(state, decisions) };
+  const regrades = new Map(state.regraded.map(row => [row.id, row]));
+  return { opts, now, state, regrades, scopedEvents, decisions, byId, flags, summary: summarise(state, decisions) };
 }
 
 function filename(opts: ExportOptions, now: number, ext: string, kind = 'export'): string {
@@ -338,8 +340,8 @@ function buildCsv(p: Prepared): ExportFile {
 const REVIEW_PROMPT =
   'You are a poker coach reviewing my 30bb MTT study session. The game: 8-max MTT, everyone starts with 30bb, ' +
   '1bb big-blind ante paid by the BB, 2.2bb opens, single-raised pots where the opener (UTG, HJ or BTN) is in position ' +
-  "against the big blind (pot 5.9bb on the flop, SPR about 4.5). The trainer's answers and EVs are estimates from its own " +
-  'model (preflop answers come from range charts), not solver output. Please check whether the trainer\'s answers look ' +
+  "against the big blind (pot 5.9bb on the flop, SPR about 4.5). Preflop answers come from charts. Postflop answers can be solver output " +
+  'or model estimates. Please check whether the trainer\'s answers look ' +
   'right, explain the concepts behind my most expensive mistakes, and suggest what to study next.';
 
 function scopeText(p: Prepared): string {
@@ -368,10 +370,11 @@ function mistakeBlock(p: Prepared, d: DecisionRecord, n: number): string {
   const stacks = Object.entries(spot.stacks)
     .map(([seat, v]) => `${seat} ${bb(v as number)}bb`)
     .join(', ');
-  const regraded = p.state.regraded.find((r) => r.id === d.id);
+  const regraded = p.regrades.get(d.id);
   const lines = [
     `${n}. **−${r2(d.evLoss)}bb** · ${conceptLabel(d.dims)} · ${isoMinute(d.t)}${d.counted ? '' : ' · exact repeat'}`,
     `   - ${spot.hero} holds ${cardsText(spot.heroCards)}${board}${bt}${hg}`,
+    ...(e.source ? ['   - Original answer source: ' + (e.source === 'model-v1' ? 'model estimate' : e.source)] : []),
     `   - Action: ${historyLines(spot).join(' | ')}`,
     `   - Pot ${bb(spot.pot)}bb, ${spot.toCall > 0 ? `${bb(spot.toCall)}bb to call` : 'nothing to call'}; stacks ${stacks}`,
     `   - Chose **${actionLabelFor(spot, d.chosen)}**, best **${actionLabelFor(spot, d.bestId)}**; confidence ${CONFIDENCE_TEXT[e.confidence] ?? e.confidence}` +
@@ -446,7 +449,7 @@ function buildMd(p: Prepared): ExportFile {
     );
   }
 
-  const mistakes = p.decisions.filter((d) => d.grade === 'mistake' && p.byId.has(d.id)).sort((a, b) => b.evLoss - a.evLoss || a.t - b.t);
+  const mistakes = p.decisions.filter((d) => d.counted && d.grade === 'mistake' && p.byId.has(d.id)).sort((a, b) => b.evLoss - a.evLoss || a.t - b.t);
   const flags = p.flags;
 
   const tables = [
@@ -473,7 +476,7 @@ function buildMd(p: Prepared): ExportFile {
       const rest = mistakes.slice(mistakeLimit);
       if (rest.length) {
         const lost = rest.reduce((a, d) => a + d.evLoss, 0);
-        const byConcept = groupBy(rest.map((d) => ({ ...d, counted: true })), (d) => d.conceptKey, (_, d) => conceptLabel(d.dims));
+        const byConcept = groupBy(rest, (d) => d.conceptKey, (_, d) => conceptLabel(d.dims));
         out.push(
           '',
           `…and ${rest.length} smaller mistakes (${r2(lost)}bb in total), by concept: ` +
@@ -544,7 +547,7 @@ export async function exportData(opts: ExportOptions, format: ExportFormat, deps
  * Imports a backup (or a JSON export) into the local log. Events already stored are skipped, so
  * importing the same file twice adds nothing. Imported events are queued for sync like local ones.
  */
-export async function importBackup(text: string, deps: { dbName?: string } = {}): Promise<{ added: number; total: number }> {
+export async function importBackup(text: string, deps: { dbName?: string } = {}): Promise<{ added: number; total: number; skipped?: number }> {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -560,6 +563,8 @@ export async function importBackup(text: string, deps: { dbName?: string } = {})
     events = d.events;
   }
   if (!Array.isArray(events)) throw new Error('This file is not a Poker Trainer backup.');
-  const added = await appendEvents(events, { dbName: deps.dbName });
-  return { added: added.length, total: events.length };
+  const valid = events.filter(isEventLike);
+  const skipped = events.length - valid.length;
+  const added = await appendEvents(valid, { dbName: deps.dbName });
+  return { added: added.length, total: valid.length, ...(skipped ? { skipped } : {}) };
 }

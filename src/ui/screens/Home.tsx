@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Mode, SessionOptions, Style } from '../../session/types';
 import type { Module, Seat } from '../../strategy/types';
 import { ChipSelect, Seg, shortcutsBlocked } from '../components/Controls';
 import { SyncChip } from '../components/SyncChip';
-import { type TodayStats, todayStats } from '../data';
+import { dataVersion, type TodayStats, todayStats } from '../data';
 import { fmtBB, lossTrendDirection } from '../format';
 import { MODULES, TRAINED_SEATS, loadBoardTypes } from '../names';
 import { navigate } from '../router';
@@ -26,10 +26,11 @@ export function Home() {
   const [style, setStyle] = useState<Style>(settings.defaultStyle);
   // Guided questions can give the answer away, so Rated always plays the Default ('quick') style.
   const effectiveStyle: Style = mode === 'rated' ? 'quick' : style;
-  const [available, setAvailable] = useState<Module[]>(['preflop', 'flop']);
+  const [available, setAvailable] = useState<Module[]>([]);
   const [boardTypes, setBoardTypes] = useState<{ id: string; name: string }[]>([]);
   const [stats, setStats] = useState<TodayStats | null | 'error'>(null);
   const [starting, setStarting] = useState(false);
+  const mounted = useRef(true);
 
   useEffect(() => {
     // Sessions have no length: leaving one ends it. One still open here (left some other way) is closed.
@@ -38,22 +39,33 @@ export function Home() {
       void open.controller.end().catch(() => undefined);
       sessionStore.set(null);
     }
+    mounted.current = true;
     preloadSessionEngine();
-    void import('./Session'); // warm the session screen so Start is instant
-    void availableModules().then(setAvailable);
-    void loadBoardTypes().then(setBoardTypes, () => setBoardTypes([]));
-    todayStats().then(setStats, (err) => {
-      console.warn('Stats unavailable', err);
-      setStats('error');
+    void import('./Session').catch(() => undefined);
+    void availableModules().then(m => mounted.current && setAvailable(m), () => {
+      if (mounted.current) toast('Could not load training options. Check your connection.', {
+        timeout: 0, action: { label: 'Reload', run: () => location.reload() },
+      });
     });
+    void loadBoardTypes().then(bt => mounted.current && setBoardTypes(bt), () => undefined);
+    return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => setMode(settings.defaultMode), [settings.defaultMode]);
+  useEffect(() => setStyle(settings.defaultStyle), [settings.defaultStyle]);
+  const version = useStore(dataVersion);
+  useEffect(() => {
+    let active = true;
+    todayStats().then(s => active && setStats(s), () => active && setStats('error'));
+    return () => { active = false; };
+  }, [version]);
 
   const modules = settings.modules.filter((m): m is Module => available.includes(m as Module));
   const effectiveModules: Module[] = modules.length ? modules : available.includes('flop') ? ['flop'] : available.slice(0, 1);
   const showBoards = effectiveModules.some((m) => POSTFLOP.includes(m));
 
   const start = async () => {
-    if (starting) return;
+    if (starting || !available.length) return;
     setStarting(true);
     const options: SessionOptions = {
       mode,
@@ -64,29 +76,33 @@ export function Home() {
     };
     try {
       const { controller, demo } = await createSessionController(options);
+      if (!mounted.current) {
+        await controller.end();
+        return;
+      }
       sessionStore.set({ controller, demo, options, startedAt: Date.now() });
       navigate('session');
     } catch (err) {
       console.error(err);
       toast(`Could not start the session: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
     } finally {
-      setStarting(false);
+      if (mounted.current) setStarting(false);
     }
   };
 
+  const startRef = useRef(start);
+  startRef.current = start;
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (shortcutsBlocked(e)) return;
-      const tag = (e.target as HTMLElement)?.tagName;
-      // Enter starts (Space still toggles a focused control); links and the filter summary keep Enter.
-      if (e.key === 'Enter' && tag !== 'A' && tag !== 'SUMMARY') {
+      if (e.key === 'Enter') {
         e.preventDefault();
-        void start();
+        void startRef.current();
       }
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  });
+  }, []);
 
   return (
     <main class="page home">
@@ -97,8 +113,8 @@ export function Home() {
       </div>
 
       <section class="panel start-panel">
-        <button class="btn primary start-btn" onClick={() => void start()} disabled={starting}>
-          {starting ? <span class="spinner light" aria-label="Starting" /> : 'Start'}
+        <button class="btn primary start-btn" onClick={() => void start()} disabled={starting || !available.length}>
+          {starting || !available.length ? <span class="spinner light" aria-label="Starting" /> : 'Start'}
         </button>
 
         <div class="setup">
@@ -161,7 +177,7 @@ export function Home() {
                   id: m.id,
                   label: m.label,
                   disabled: !available.includes(m.id),
-                  note: available.includes(m.id) ? undefined : 'coming soon',
+                  note: !available.length || available.includes(m.id) ? undefined : 'coming soon',
                 }))}
               />
             </div>
@@ -209,7 +225,7 @@ function TodayPanel({ stats }: { stats: TodayStats | null | 'error' }) {
       <div class="grid2 today">
         <div class="stat">
           <div class="v">{s ? (s.rating !== null ? Math.round(s.rating) : '–') : <span class="skeleton" />}</div>
-          <div class="k">{s?.rating !== null && s?.rd ? `Rating · ±${Math.round(s.rd)}` : 'Rating (after your first spots)'}</div>
+          <div class="k">{!s ? 'Rating' : s.rating !== null && s.rd ? `Rating · ±${Math.round(s.rd)}` : 'Rating (after your first spots)'}</div>
         </div>
         <div class="stat" title="bb lost per 100 decisions over your last 100 decisions; the arrow is the trend over all your history (down is better)">
           <div class="v">

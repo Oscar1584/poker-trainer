@@ -21,9 +21,11 @@ import { dirname, join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const eval7 = require(join(ROOT, 'node_modules/phe/lib/evaluator7.js'));
+const { evaluateCardCodes } = require('phe');
+const eval7 = (...cards) => evaluateCardCodes(cards);
 
 const TRIALS = Number(process.argv[2] ?? 6000);
+if (!Number.isSafeInteger(TRIALS) || TRIALS <= 0) throw new Error('Trials must be a positive integer');
 const RANKS = '23456789TJQKA';
 const SEATS = ['UTG', 'UTG+1', 'LJ', 'HJ', 'CO', 'BTN'];
 
@@ -170,6 +172,7 @@ function shareIn(h, w, sub) {
 const S = cfg.startingStack;
 const bbAllInTotal = S - cfg.ante.amount; // BB street total when all-in (ante came from its stack)
 const openTo = cfg.openSize.UTG;
+if (SEATS.some(seat => cfg.openSize[seat] !== openTo)) throw new Error('Equity generation needs a common opening size');
 const jamPot = 2 * bbAllInTotal + cfg.ante.amount + cfg.blinds.sb;
 const jamCallPrice = (bbAllInTotal - openTo) / jamPot; // 26.8 / 59.5
 const THREE_BET_CONTINUE = 0.4; // between the call price vs 8bb (~33%) and the stack-off price (~45%)

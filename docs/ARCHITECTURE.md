@@ -13,17 +13,19 @@ Vite + Preact + TypeScript (strict), shipped as a PWA on GitHub Pages. Everythin
 | `learn/` | FSRS scheduling, Glicko-2 ratings, spot difficulty and EV-loss stats. All of it is derived by replaying the event log (`derive.ts`). |
 | `data/` | The append-only, versioned event log in IndexedDB, Firebase sync, exports, the Copy for AI Review text, re-grading and problem reports (`report.ts` builds a report and its pre-filled GitHub issue link; `report-send.ts` saves it to Firestore, and `scripts/reports-to-issues.mjs`, run hourly by a GitHub Action, turns saved reports into issues). |
 | `session/` | The session controller (practice/rated, guided/quick, full hands, summary; sessions run until the player stops). |
-| `ui/` | Screens and components. Heavy code is loaded on demand; the first load is about 17 kB of gzipped JS. |
+| `ui/` | Screens and components. Heavy code is loaded on demand; the main entry is about 17 kB of gzipped JS. After building, `npm run check:build` checks the 20 KiB entry budget and service worker caches. |
 
 `core`, `equity`, `strategy` and `learn` are pure TypeScript with no DOM or storage access, so they run the same in the app, in the worker and in the tests.
 
 ## Solver data
 
-Flops and turns are solved offline on the trainer's exact tree and published as a GitHub release asset (`solver.tar`). `content/solver-data.json` names the release; the deploy workflow downloads it and unpacks it into `public/solver/` before the build.
+Flops and turns are solved offline on the trainer's exact tree and published as a GitHub release asset (`solver.tar`). The release name and the SHA-256 checksum of the archive are pinned together in `content/solver-data.json`. The installer checks the checksum and reads the staged index before replacing `public/solver/`. Update both pins when publishing new data, and bump the content version when answers can change.
+
+The app and the strategy worker register `data/solver-loader.ts` to download and decompress files. The strategy store shares requests in flight and allows retries after temporary errors.
 
 - `solver/index.json` lists the solved flops per opener and the turn cards stored for each. Every other file sits under a versioned folder, `solver/<dataVersion>/30/<opener>/<flop>/`, so a new data set never mixes with cached old files.
 - `flop.bin.gz` holds every flop decision node; `{x,s,l}-<card>.bin.gz` hold the turn after check-check or a called 33% or 75% bet. The binary format is read by `strategy/solver/format.ts`.
-- Boards are stored in one suit-canonical form; `store.ts` maps the dealt board onto it and the answer's grids back to the dealt suits.
+- Boards are stored in one suit-canonical form; `suits.ts` maps the dealt board onto it and the answer's grids back to the dealt suits.
 - `answer.ts` builds the same `StrategyResult` as the model: EVs per action (relative to folding), the solver's frequencies for the exact hand, range aggregates and facts for the explanation. Best is the most-played action among those within 0.02bb of the top EV. Lines the solver reaches less than 2% of the time are labelled `uncertain`.
 - `reasoning.ts` turns the solver's numbers into words: the hand's job (value, protection, bluff, pot control, bluff-catch, ...) from what the opponent does against each bet (fold share and the hand's equity against the hands that fold and the hands that continue, with card removal), and a reason for every other option. Templates live in `content/explanations/postflop.json`.
 - Grading on solver answers: a kind of play (fold, check or call, bet or raise) the solver uses 10% of the time or less is a mistake once it costs more than 0.02bb; otherwise the EV-loss rule applies.

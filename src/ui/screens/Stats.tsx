@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { bucketStart, DAY_MS, type DecisionRecord, type Period, type RatingDim, type RatingTrack } from '../../learn/derive';
+import { bbPer100, bucketDecisions, bucketTrend, evLossTrend, bucketStart, DAY_MS, type DecisionRecord, type Period, type RatingDim, type RatingTrack } from '../../learn/derive';
 import { BarChart, LineChart, MiniBar } from '../components/Charts';
-import { Modal, Seg, copyText, downloadText } from '../components/Controls';
+import { Modal, Seg, moveChoice, copyText, downloadText } from '../components/Controls';
 import { dailySeries } from '../chart';
-import { type LoadedData, conceptNamesFromSummaries, loadData } from '../data';
+import { dataVersion, type LoadedData, conceptNamesFromSummaries, loadData } from '../data';
 import { accuracy, bucketLabel, fmtBB, fmtDate, fmtDateTime, fmtPct, plural } from '../format';
 import { boardTypeName, conceptLabelFromDims, loadBoardTypes, matchupName, moduleName, nodeName } from '../names';
-import { loadExport } from '../integrations';
 import { navigate } from '../router';
-import { toast } from '../store';
+import { toast, useStore } from '../store';
 
 type Tab = 'rating' | 'ev' | 'leaks' | 'sessions' | 'boards';
 const TABS: { id: Tab; label: string }[] = [
@@ -19,23 +18,26 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'boards', label: 'Board types' },
 ];
 
-type Derive = typeof import('../../learn/derive');
-
 export default function StatsScreen({ query }: { query: URLSearchParams }) {
   const tab = (TABS.find((t) => t.id === query.get('tab'))?.id ?? 'rating') as Tab;
-  const [data, setData] = useState<{ d: LoadedData; derive: Derive } | null>(null);
+  const [data, setData] = useState<LoadedData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [boardTypes, setBoardTypes] = useState<{ id: string; name: string }[]>([]);
 
+  const version = useStore(dataVersion);
   useEffect(() => {
-    Promise.all([loadData(), import('../../learn/derive'), loadBoardTypes().catch(() => [])]).then(
-      ([d, derive, bt]) => {
+    let active = true;
+    setError(null);
+    Promise.all([loadData(), loadBoardTypes().catch(() => [])]).then(
+      ([d, bt]) => {
+        if (!active) return;
         setBoardTypes(bt);
-        setData({ d, derive });
+        setData(d);
       },
-      (err) => setError(String(err?.message ?? err)),
+      (err) => active && setError(String(err?.message ?? err)),
     );
-  }, []);
+    return () => { active = false; };
+  }, [version]);
 
   const setTab = (t: Tab) => {
     const q: Record<string, string> = { tab: t };
@@ -46,37 +48,39 @@ export default function StatsScreen({ query }: { query: URLSearchParams }) {
   return (
     <main class="page wide stats">
       <h1>Stats</h1>
-      {data?.d.demo && <p class="demo-banner">Demo data (generated log, development only).</p>}
-      <div class="tabs" role="tablist">
+      {data?.demo && <p class="demo-banner">Demo data (generated log, development only).</p>}
+      <div class="tabs" role="tablist" aria-label="Statistics" onKeyDown={moveChoice}>
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} class={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+          <button key={t.id} role="tab" id={'tab-' + t.id} tabIndex={tab === t.id ? 0 : -1} aria-controls="stats-panel" aria-selected={tab === t.id} class={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
             {t.label}
           </button>
         ))}
       </div>
-      {error && <p class="wrong">Could not load your stats: {error}</p>}
-      {!data && !error && (
-        <div class="center-load">
-          <span class="spinner" />
-        </div>
-      )}
-      {data && data.d.state.decisions.length === 0 && (
-        <section class="panel">
-          <p>No decisions yet. Your charts appear here after your first session.</p>
-          <button class="btn primary" onClick={() => navigate('home')}>
-            Start training
-          </button>
-        </section>
-      )}
-      {data && data.d.state.decisions.length > 0 && (
-        <>
-          {tab === 'rating' && <RatingTab data={data.d} />}
-          {tab === 'ev' && <EvTab data={data.d} derive={data.derive} boardTypes={boardTypes} />}
-          {tab === 'leaks' && <LeaksTab data={data.d} />}
-          {tab === 'sessions' && <SessionsTab data={data.d} />}
-          {tab === 'boards' && <BoardsTab data={data.d} boardTypes={boardTypes} />}
-        </>
-      )}
+      <div role="tabpanel" id="stats-panel" aria-labelledby={'tab-' + tab}>
+        {error && <p class="wrong">Could not load your stats: {error}</p>}
+        {!data && !error && (
+          <div class="center-load">
+            <span class="spinner" />
+          </div>
+        )}
+        {data && data.state.decisions.length === 0 && (
+          <section class="panel">
+            <p>No decisions yet. Your charts appear here after your first session.</p>
+            <button class="btn primary" onClick={() => navigate('home')}>
+              Start training
+            </button>
+          </section>
+        )}
+        {data && data.state.decisions.length > 0 && (
+          <>
+            {tab === 'rating' && <RatingTab data={data} />}
+            {tab === 'ev' && <EvTab data={data} boardTypes={boardTypes} />}
+            {tab === 'leaks' && <LeaksTab data={data} />}
+            {tab === 'sessions' && <SessionsTab data={data} />}
+            {tab === 'boards' && <BoardsTab data={data} boardTypes={boardTypes} />}
+          </>
+        )}
+      </div>
     </main>
   );
 }
@@ -204,8 +208,8 @@ function RatingTab({ data }: { data: LoadedData }) {
           </thead>
           <tbody>
             {values.map(([k, t]) => (
-              <tr key={k} class={k === selectedKey ? 'sel' : ''} onClick={() => setValue(k)}>
-                <td>{dimValueName(dim, k)}</td>
+              <tr key={k} class={k === selectedKey ? 'sel' : ''}>
+                <td><button class="linkish" onClick={() => setValue(k)}>{dimValueName(dim, k)}</button></td>
                 <td class="num">{Math.round(t.rating.r)}</td>
                 <td class="num">{Math.round(t.rating.rd)}</td>
                 <td class="num">{t.games}</td>
@@ -222,7 +226,7 @@ function RatingTab({ data }: { data: LoadedData }) {
 
 const localOffset = (t: number) => -new Date(t).getTimezoneOffset();
 
-function EvTab({ data, derive, boardTypes }: { data: LoadedData; derive: Derive; boardTypes: { id: string; name: string }[] }) {
+function EvTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: string; name: string }[] }) {
   const [period, setPeriod] = useState<Period>('day');
   const [module, setModule] = useState('');
   const [position, setPosition] = useState('');
@@ -235,13 +239,13 @@ function EvTab({ data, derive, boardTypes }: { data: LoadedData; derive: Derive;
       ),
     [data, module, position, board],
   );
-  const buckets = useMemo(() => derive.bucketDecisions(filtered, period, localOffset), [derive, filtered, period]);
-  const trend = derive.bucketTrend(buckets);
+  const buckets = useMemo(() => bucketDecisions(filtered, period, localOffset), [filtered, period]);
+  const trend = bucketTrend(buckets);
   const total = filtered.reduce((s, d) => s + d.evLoss, 0);
-  const overall = derive.bbPer100(total, filtered.length);
-  const fit = derive.evLossTrend(filtered);
+  const overall = bbPer100(total, filtered.length);
+  const fit = evLossTrend(filtered);
   const boardIds = [...byDim.boardType.keys()];
-  const boardOpts = boardTypes.length ? boardTypes.filter((b) => boardIds.includes(b.id)) : boardIds.map((id) => ({ id, name: boardTypeName(id) }));
+  const boardOpts = boardIds.map(id => boardTypes.find(b => b.id === id) ?? { id, name: boardTypeName(id) });
 
   return (
     <section class="panel">
@@ -290,23 +294,25 @@ function EvTab({ data, derive, boardTypes }: { data: LoadedData; derive: Derive;
           </select>
         </label>
       </div>
-      <div class="big-num">
-        {fmtBB(overall)} <span class="muted">bb lost per 100 decisions</span>
-        <span class="note"> · {plural(filtered.length, 'decision')}</span>
-      </div>
-      {fit && (
-        <p class="note">
-          Trend over these decisions: {fmtBB(fit.bbPer100Start)} → {fmtBB(fit.bbPer100End)} bb/100{' '}
-          {fit.bbPer100End < fit.bbPer100Start ? <b class="right">(improving)</b> : fit.bbPer100End > fit.bbPer100Start ? <b class="wrong">(getting worse)</b> : null}
-        </p>
-      )}
-      <BarChart
-        yTitle="bb lost / 100"
-        xTitle={period === 'day' ? 'Day' : period === 'week' ? 'Week (starting Monday)' : 'Month'}
-        trend={trend}
-        bars={buckets.map((b) => ({ value: b.bbPer100, label: bucketLabel(b.key, period), title: `${bucketLabel(b.key, period)}: ${fmtBB(b.bbPer100)} bb/100 over ${plural(b.n, 'decision')}` }))}
-      />
-      <p class="note">Lower is better. The line is a least-squares fit across the buckets. Practice and rated decisions count; exact repeats do not.</p>
+      {!filtered.length ? <p role="status">No decisions match these filters.</p> : <>
+        <div class="big-num">
+          {fmtBB(overall)} <span class="muted">bb lost per 100 decisions</span>
+          <span class="note"> · {plural(filtered.length, 'decision')}</span>
+        </div>
+        {fit && (
+          <p class="note">
+            Trend over these decisions: {fmtBB(fit.bbPer100Start)} → {fmtBB(fit.bbPer100End)} bb/100{' '}
+            {fit.bbPer100End < fit.bbPer100Start ? <b class="right">(improving)</b> : fit.bbPer100End > fit.bbPer100Start ? <b class="wrong">(getting worse)</b> : null}
+          </p>
+        )}
+        <BarChart
+          yTitle="bb lost / 100"
+          xTitle={period === 'day' ? 'Day' : period === 'week' ? 'Week (starting Monday)' : 'Month'}
+          trend={trend}
+          bars={buckets.map((b) => ({ value: b.bbPer100, label: bucketLabel(b.key, period), title: `${bucketLabel(b.key, period)}: ${fmtBB(b.bbPer100)} bb/100 over ${plural(b.n, 'decision')}` }))}
+        />
+        <p class="note">Lower is better. The line is a least-squares fit across the buckets. Practice and rated decisions count; exact repeats do not.</p>
+      </>}
     </section>
   );
 }
@@ -343,7 +349,9 @@ function LeaksTab({ data }: { data: LoadedData }) {
                 <td class="num">{l.avgEvLoss.toFixed(2)}</td>
                 <td class="num">{l.n}</td>
                 <td>
-                  {l.improving === null ? (
+                  {l.recentAvg === 0 && l.previousAvg === 0 ? (
+                    <span class="chip clear">No recent loss</span>
+                  ) : l.improving === null ? (
                     <span class="chip" title="Needs at least 20 spots on this concept">
                       too few spots
                     </span>
@@ -479,8 +487,7 @@ function SessionExport({ sessionId, when, onClose }: { sessionId: string; when: 
   const run = async (kind: SessionExportKind) => {
     setBusy(kind);
     try {
-      const mod = await loadExport();
-      if (!mod) throw new Error('export is not available in this build');
+      const mod = await import('../../data/export');
       const file = await mod.exportData({ scope: 'session', sessionId }, kind === 'review' ? 'md' : kind);
       if (kind === 'review') {
         const ok = await copyText(file.text);
@@ -523,7 +530,7 @@ function BoardsTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: s
       r.loss += d.evLoss;
       m.set(d.dims.boardType, r);
     }
-    const ids = boardTypes.length ? boardTypes.map((b) => b.id) : [...m.keys()];
+    const ids = [...new Set([...boardTypes.map(b => b.id), ...m.keys()])];
     return ids.map((id) => ({ id, name: boardTypes.find((b) => b.id === id)?.name ?? boardTypeName(id), ...(m.get(id) ?? { n: 0, good: 0, loss: 0 }) }));
   }, [data, pos, boardTypes]);
   const seen = rows.filter((r) => r.n > 0).length;

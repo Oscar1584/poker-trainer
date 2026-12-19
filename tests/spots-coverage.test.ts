@@ -203,7 +203,7 @@ describe('spot coverage table', () => {
     expect(coverage.groups).toEqual([...HAND_GROUPS]);
     for (const node of ['flop_cbet', 'flop_bb_vs_cbet', 'flop_ip_vs_xr'])
       for (const o of OPENERS) for (const bt of BOARD_TYPE_IDS) expect((coverage.table as Record<string, unknown>)[`${node}|${o}|${bt}`], `${node} ${o} ${bt}`).toBeDefined();
-    if (coverage.paramsHash !== paramsHash) console.warn('content/strategy/params.json changed since src/spots/coverage.json was built: rebuild it (see tests/spots-coverage.test.ts).');
+    expect(coverage.paramsHash, 'Rebuild spot coverage after changing strategy params').toBe(paramsHash);
   });
 
   it('the curriculum only holds flop concepts whose hand group really comes up', () => {

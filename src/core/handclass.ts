@@ -291,7 +291,11 @@ function madeHand(hole: readonly Card[], board: readonly Card[], heroVal: number
 
   switch (cat) {
     case CAT.STRAIGHT_FLUSH:
-      if (improves) return { made: 'straight_flush', detail: 'straight flush', holeCardsUsed: 1, group: 'value' };
+      if (improves) {
+        const window = STRAIGHT_WINDOWS[WINDOW_HIGH.indexOf(lead(heroVal))];
+        const both = suitOf(hole[0]) === suitOf(hole[1]) && hr.every(r => window & (1 << r));
+        return { made: 'straight_flush', detail: 'straight flush', holeCardsUsed: both ? 2 : 1, group: 'value' };
+      }
       break;
     case CAT.QUADS: {
       const q = lead(heroVal);

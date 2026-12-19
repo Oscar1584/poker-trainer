@@ -5,8 +5,14 @@ coverage/
 .DS_Store
 .env
 .env.*
+*.local
+firebase-config.local.json
+progress/
+scratch/
+tests/zz-*
 
 # Solver data downloaded for local development (see CONTRIBUTING.md)
 public/solver/
 solver.tar
 .solver-download.tar
+.solver-install-*/

@@ -63,7 +63,12 @@ function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyRes
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage({ ...req, id });
+    try {
+      w.postMessage({ ...req, id });
+    } catch (error) {
+      pending.delete(id);
+      reject(error);
+    }
   });
 }
 

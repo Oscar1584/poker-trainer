@@ -5,7 +5,7 @@
 // and nothing else, creates one issue per report and then deletes the report.
 //
 // Everything in a report is untrusted text from the public, so the issue body quotes it and
-// neutralises @mentions. Only the optional, validated GitHub username is mentioned on purpose.
+// neutralises @mentions. A supplied username is an unverified link, never a notification.
 //
 // Environment:
 //   FIREBASE_CONFIG        the public Firebase web config (JSON with apiKey and projectId)
@@ -14,6 +14,7 @@
 //   GITHUB_TOKEN           token allowed to create issues
 //   GITHUB_REPOSITORY      owner/name
 
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 /** At most this many issues per run, so a flood of reports can't flood the issue list. */
@@ -29,7 +30,7 @@ const CATEGORIES = {
 
 const GITHUB_USER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
-const clip = (s, max) => (s.length <= max ? s : s.slice(0, max - 1).trimEnd() + '…');
+const clip = (s, max) => (s.length <= max ? s : s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…');
 
 /** Stops "@someone" from notifying anyone, and keeps text from closing a code block. */
 export function neutralise(s) {
@@ -39,12 +40,6 @@ export function neutralise(s) {
     .replace(/\r\n?/g, '\n');
 }
 
-const quote = (s) =>
-  neutralise(s)
-    .split('\n')
-    .map((l) => `> ${l}`)
-    .join('\n');
-
 const block = (s) => '```text\n' + neutralise(s) + '\n```';
 
 /** The issue for one report (fields as stored in Firestore). */
@@ -52,11 +47,11 @@ export function formatIssue(r) {
   const cat = CATEGORIES[r.category] ?? CATEGORIES.other;
   const title = clip(neutralise(r.title || `${cat.label}: report from the app`).replace(/\n/g, ' '), 100);
   const parts = ['_Sent from the app with "Report a problem"._', '', `**Category:** ${cat.label}`, ''];
-  parts.push('### What the player wrote', '', quote(clip(r.text ?? '', 3000)), '');
+  parts.push('### What the player wrote', '', block(clip(r.text ?? '', 3000)), '');
   if (r.spot) parts.push('### Spot', '', block(clip(r.spot, 4000)), '');
   if (r.details) parts.push('### App details', '', block(clip(r.details, 1000)), '');
   const user = typeof r.github === 'string' && GITHUB_USER.test(r.github) ? r.github : null;
-  parts.push(user ? `Reported by @${user}.` : 'Reported anonymously.');
+  parts.push(user ? `GitHub username (unverified): [${user}](https://github.com/${user}).` : 'Reported anonymously.');
   return { title, body: parts.join('\n'), labels: [...cat.labels, 'from-app', 'triage'] };
 }
 
@@ -77,14 +72,14 @@ async function json(res, what) {
   return text ? JSON.parse(text) : {};
 }
 
-async function main() {
-  const env = process.env;
+export async function main(env = process.env) {
   if (!env.FIREBASE_CONFIG || !env.REPORTS_BOT_EMAIL || !env.REPORTS_BOT_PASSWORD) {
     console.log('Reports are not set up (missing FIREBASE_CONFIG or the bot secrets). Nothing to do.');
     return;
   }
   const { apiKey, projectId } = JSON.parse(env.FIREBASE_CONFIG);
   const repo = env.GITHUB_REPOSITORY;
+  if (!repo || !env.GITHUB_TOKEN) throw new Error('Missing GitHub repository or token');
 
   const auth = await json(
     await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
@@ -106,12 +101,39 @@ async function main() {
     'X-GitHub-Api-Version': '2022-11-28',
     'Content-Type': 'application/json',
   };
-  for (const d of docs) {
-    const issue = formatIssue(fromFirestore(d.fields));
-    const made = await json(await fetch(`https://api.github.com/repos/${repo}/issues`, { method: 'POST', headers: ghHeaders, body: JSON.stringify(issue) }), 'Creating an issue');
-    console.log(`Created issue #${made.number}.`);
-    await json(await fetch(`https://firestore.googleapis.com/v1/${d.name}`, { method: 'DELETE', headers: fsHeaders }), 'Deleting the report');
+  if (!docs.length) return;
+  const endpoint = `https://api.github.com/repos/${repo}/issues`;
+  // The workflow serializes runs. Include closed issues so a failed delete is safe to retry.
+  const copied = new Set();
+  for (let page = 1; ; page++) {
+    const url = `${endpoint}?state=all&creator=github-actions%5Bbot%5D&per_page=100&page=${page}`;
+    const issues = await json(await fetch(url, { headers: ghHeaders }), 'Checking previous issues');
+    for (const issue of issues) {
+      const marker = issue.body?.match(/^<!-- report:([a-f0-9]{64}) -->/);
+      if (marker) copied.add(marker[1]);
+    }
+    if (issues.length < 100) break;
   }
+  let failures = 0;
+  for (const d of docs) {
+    try {
+      const id = createHash('sha256').update(d.name).digest('hex');
+      const key = d.name.split('/').pop();
+      if (!/^[a-zA-Z0-9_-]+$/.test(key)) throw new Error('Unexpected report id');
+      if (!copied.has(id)) {
+        const issue = formatIssue(fromFirestore(d.fields));
+        issue.body = `<!-- report:${id} -->\n${issue.body}`;
+        const made = await json(await fetch(endpoint, { method: 'POST', headers: ghHeaders, body: JSON.stringify(issue) }), 'Creating an issue');
+        copied.add(id);
+        console.log(`Created issue #${made.number}.`);
+      }
+      await json(await fetch(`${base}/reports/${key}`, { method: 'DELETE', headers: fsHeaders }), 'Deleting the report');
+    } catch (error) {
+      failures++;
+      console.error(error.message);
+    }
+  }
+  if (failures) throw new Error(`${failures} reports could not be processed`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

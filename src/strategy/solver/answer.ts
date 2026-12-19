@@ -6,6 +6,7 @@ import { cardToString } from '../../core/cards';
 import { classifyHand } from '../../core/handclass';
 import { ALL_CLASSES, CLASS_COMBOS, COMBO_CARDS, NUM_COMBOS, comboIndex } from '../../core/hands';
 import { type PreparedBoard, prepareBoard, sweepPrepared } from '../../equity/prepared';
+import { handPlanOf } from '../hand-plan';
 import { legalActions } from '../actions';
 import { configFor, replay, srpPreflopHistory as srpPreflop } from '../game';
 import { acceptableLoss, actionKind, decisionGap, finalizeActions, sizeGap, solverConfidence } from '../grade';
@@ -14,10 +15,11 @@ import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
 import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
 import type { ActionEval, ActionId, HandGroup, HistoryItem, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
-import { bucketOf, describeRange, shareBeatenNow } from './buckets';
+import { bucketOf, describeRange, heroVsEach, shareBeatenNow } from './buckets';
 import type { CoachAction, CoachFacts } from './coachfacts';
-import { type ResponseSignal, solverReasoning } from './reasoning';
-import { canonicalPerms, flopFile, inversePerm, permCard, solverIndex, turnFile } from './store';
+import { solverReasoning } from './reasoning';
+import { canonicalPerms, inversePerm, permCard } from './suits';
+import { flopFile, solverIndex, turnFile } from './store';
 
 /*
  * Answers from the precomputed solver files: a spot on a solved flop (and stored turn card) is
@@ -79,7 +81,14 @@ function token(h: HistoryItem): string {
   return '?';
 }
 
-const LINE_KEYS: Record<string, string> = { 'X X': 'x', 'X B195 C': 's', 'X B443 C': 'l' };
+function lineKey(depth: number, opener: Seat, line: string): string | null {
+  if (line === 'X X') return 'x';
+  const cfg = configFor(depth);
+  const pot = replay(cfg, srpPreflop(cfg, opener)).pot;
+  const keys: Record<string, string> = { small: 's', medium: 'm', large: 'l' };
+  const size = cfg.postflop.betSizes.flop.find(s => line === 'X B' + Math.round(s.potFraction * pot * 100) + ' C');
+  return size ? keys[size.id] ?? null : null;
+}
 
 /** Is this flop (and turn card) solved for the opener? */
 export async function solverHas(depth: number, opener: Seat, board: readonly Card[]): Promise<boolean> {
@@ -113,7 +122,7 @@ export async function locate(depth: number, opener: Seat, board: readonly Card[]
   let turn: SolverFile | null = null;
   let line: string[];
   if (board.length === 4) {
-    const key = LINE_KEYS[flopTok.join(' ')];
+    const key = lineKey(depth, opener, flopTok.join(' '));
     if (!key) return null;
     turn = await turnFile(depth, opener, canon, key, turnStr);
     if (!turn) return null;
@@ -283,12 +292,9 @@ function responseSignals(
   td: TreeData,
   heroCombo: number,
   ids: Map<string, ActionId>,
-  sets?: Record<string, { cont: Float64Array; fold: Float64Array }>,
-): Record<string, ResponseSignal> {
-  const out: Record<string, ResponseSignal> = {};
-  const one = new Float64Array(NUM_COMBOS);
-  one[heroCombo] = 1;
-  const [ha, hb] = COMBO_CARDS[heroCombo];
+): Record<string, CoachAction> {
+  const out: Record<string, CoachAction> = {};
+  const vs = heroVsEach(td.prep, heroCombo);
   for (const t of L.node.actions) {
     if (!/^[BRA]/.test(t)) continue;
     const child = L.file.nodes.get([...L.line, t].join(' '));
@@ -296,7 +302,9 @@ function responseSignals(
     const list = L.flop.hands!.cards[child.player];
     const cont = new Float64Array(NUM_COMBOS);
     const fold = new Float64Array(NUM_COMBOS);
-    let wAll = 0;
+    let wCont = 0;
+    let eqCont = 0;
+    let eqFold = 0;
     let wFold = 0;
     const iF = child.actions.indexOf('F');
     for (let h = 0; h < child.n; h++) {
@@ -306,21 +314,22 @@ function responseSignals(
       const r = child.reach[h] / 255;
       const f = iF >= 0 ? child.freq[iF * child.n + h] / 255 : 0;
       const c = comboIndex(x, y);
+      // Incompatible combos (blocked by the board or hero) have no equity.
+      if (!Number.isFinite(vs[c])) continue;
       cont[c] = r * (1 - f);
       fold[c] = r * f;
-      if (x === ha || x === hb || y === ha || y === hb) continue;
-      wAll += r;
-      wFold += r * f;
+      wCont += cont[c];
+      wFold += fold[c];
+      eqCont += cont[c] * vs[c];
+      eqFold += fold[c] * vs[c];
     }
-    const sig: ResponseSignal = { fold: r3(wAll > 0 ? wFold / wAll : 0) };
-    const eqC = sweepPrepared(td.prep, one, cont).heroEquity;
-    if (Number.isFinite(eqC)) sig.eqCont = r3(eqC);
-    if (wFold > 0) {
-      const eqF = sweepPrepared(td.prep, one, fold).heroEquity;
-      if (Number.isFinite(eqF)) sig.eqFold = r3(eqF);
-    }
-    out[ids.get(t) ?? tokenId(t)] = sig;
-    if (sets) sets[ids.get(t) ?? tokenId(t)] = { cont, fold };
+    out[ids.get(t) ?? tokenId(t)] = {
+      fold: wFold ? r3(wFold / (wCont + wFold)) : 0,
+      eqCont: wCont ? r3(eqCont / wCont) : undefined,
+      eqFold: wFold ? r3(eqFold / wFold) : undefined,
+      folds: describeRange(td.prep, fold, L.board, heroCombo, 3),
+      conts: describeRange(td.prep, cont, L.board, heroCombo, 4),
+    };
   }
   return out;
 }
@@ -359,6 +368,8 @@ async function evaluate(spot: Spot): Promise<Evaluated | null> {
     actions.push({ id: l.id, action: l.action, label: l.label, ev: r2(L.node.ev[k * L.node.n + heroIdx] / 100), freq: r3(L.node.freq[k * L.node.n + heroIdx] / 255) });
   }
   if (actions.length !== L.node.actions.length) return null;
+  const total = actions.reduce((sum, a) => sum + a.freq, 0);
+  if (total > 0) for (const a of actions) a.freq /= total;
   const { actions: sorted, bestId } = pickBest(actions);
   return { L, heroIdx, actions: sorted, bestId, tokens };
 }
@@ -381,21 +392,6 @@ export async function solverActions(spot: Spot): Promise<{ actions: ActionEval[]
 }
 
 const BOARD_TYPE_NAMES = new Map((boardTypes as { types: { id: string; name: string }[] }).types.map((t) => [t.id, t.name]));
-const isAggr = (id: ActionId): boolean => id.startsWith('bet') || id.startsWith('raise') || id === 'allin';
-
-function handPlanOf(group: HandGroup, bestId: ActionId, eq: number): string {
-  if (isAggr(bestId)) {
-    if (group === 'value') return 'value';
-    if (group === 'medium' || group === 'weak') return eq >= 0.4 ? 'protection' : 'bluff';
-    return 'bluff';
-  }
-  if (bestId === 'fold') return 'give_up';
-  if (bestId === 'call') return group === 'draw' ? 'draw' : group === 'value' ? 'value' : 'bluff_catch';
-  if (group === 'value') return 'value';
-  if (group === 'medium' || group === 'weak') return 'bluff_catch';
-  if (group === 'draw') return 'draw';
-  return 'give_up';
-}
 
 /** "Bet 33% (1.9bb)" -> "33%". */
 const sizeLabel = (label: string): string => label.match(/(\d+)%/)?.[1].concat('%') ?? label.toLowerCase();
@@ -431,6 +427,7 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   const tot = (r: Float64Array) => r.reduce((x, y) => x + y, 0);
   const th = tot(heroRange);
   const tv = tot(villRange);
+  if (!(th > 0 && tv > 0)) return null;
   const items: { s: number; x: number }[] = [];
   for (let c = 0; c < NUM_COMBOS; c++) {
     if (heroRange[c] > 0) items.push({ s: s[c], x: heroRange[c] / th / 2 });
@@ -481,18 +478,11 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     opponentLineShare: r3(lineShare),
   };
   if (uncertainWhy) facts.uncertainWhy = uncertainWhy;
-  const sets: Record<string, { cont: Float64Array; fold: Float64Array }> = {};
-  const signals = responseSignals(L, td, heroCombo, e.tokens, sets);
-  // Who folds and who continues, by kind of hand, for the explanations.
-  const coachActions: Record<string, CoachAction> = {};
-  for (const [id, st2] of Object.entries(sets)) {
-    const sg = signals[id];
-    coachActions[id] = { fold: sg.fold, eqCont: sg.eqCont, eqFold: sg.eqFold, folds: describeRange(td.prep, st2.fold, L.board, heroCombo, 3), conts: describeRange(td.prep, st2.cont, L.board, heroCombo, 4) };
-  }
+  const signals = responseSignals(L, td, heroCombo, e.tokens);
   facts.coach = {
     villainRange: describeRange(td.prep, villRange, L.board, heroCombo, 5),
     beatNow: shareBeatenNow(td.prep, villRange, heroCombo),
-    actions: coachActions,
+    actions: signals,
     outs: hc.outs,
     made: hc.made,
     heroBucket: bucketOf(COMBO_CARDS[heroCombo] as [number, number], L.board),
@@ -554,7 +544,7 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   const reasons: Reason[] = [...reasoning.reasons];
   const evs = actions.map((a) => a.ev);
   const spread = Math.max(...evs) - Math.min(...evs);
-  const sz = sizeGap(actions);
+  const sz = sizeGap(actions, bestId);
   // Fourth bullet: the bet size when there is a choice of sizes, else a note when every option is close.
   const pure = confidence === 'clear';
   if (sz && bestId === sz.best.id && reasoning.whyNot[sz.other.id]) reasons.push({ key: reasoning.whyNot[sz.other.id].key, level: 'short', vars: reasoning.whyNot[sz.other.id].vars });
@@ -565,9 +555,9 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   reasons.push({ key: 'solver_hand', level: 'detail', vars: { hand: hc.label, eq: Math.round((Number.isFinite(heroEq) ? heroEq : 0) * 100), villain } });
   reasons.push({ key: heroMix.includes(',') ? 'solver_hand_mix' : 'solver_hand_pure', level: 'detail', vars: { mix: heroMix || actions[0].label } });
   if (actions.length > 1 && spread > acceptableLoss(spot.pot)) {
-    const top = [...actions].sort((a, b) => b.ev - a.ev)[0];
+    const top = byId.get(bestId)!;
     const other = actions.filter((a) => actionKind(a.id) !== actionKind(top.id)).sort((a, b) => b.ev - a.ev)[0];
-    const gap = decisionGap(actions);
+    const gap = decisionGap(actions, bestId);
     if (other && gap > EV_NOISE) reasons.push({ key: 'solver_gap', level: 'detail', vars: { best: top.label, second: other.label, gap: gap.toFixed(2) } });
     if (sz) reasons.push({ key: sz.gap <= EV_NOISE ? 'solver_size_close' : 'solver_size_gap', level: 'detail', vars: { best: sz.best.label, second: sz.other.label, gap: sz.gap.toFixed(2) } });
   }

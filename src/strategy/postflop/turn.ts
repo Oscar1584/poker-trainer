@@ -3,7 +3,7 @@ import type { Card } from '../../core/cards';
 import { NUM_COMBOS } from '../../core/hands';
 import type { RfiSeat } from '../../core/rangedata';
 import { sweepPrepared } from '../../equity/prepared';
-import { turnConceptTag } from '../../spots/concepts';
+import { turnConceptTag } from '../../core/turn-concept';
 import type { HistoryItem } from '../types';
 import { DEFAULT_PARAMS, type PostflopParams, turnParams } from './params';
 import {
@@ -84,6 +84,7 @@ export interface TurnSolution {
   line: FlopLine;
   /** Postflop history of the flop line (BB check, raiser's action, BB call). */
   flopHistory: HistoryItem[];
+  flopBetLabel: string;
   /** Ranges entering the turn (weights per combo, before removing the turn card). */
   ipRange: Float64Array;
   bbRange: Float64Array;
@@ -436,6 +437,7 @@ export function solveTurn(flop: FlopSolution, line: FlopLine, turn: Card, depth 
     board,
     line,
     flopHistory,
+    flopBetLabel: flop.tree.ipActs[flopActionIndex(flop, line)].label,
     ipRange: entry.ip,
     bbRange: entry.bb,
     lineShare: { ip: entry.shareIp, bb: entry.shareBb },

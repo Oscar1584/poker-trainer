@@ -45,7 +45,7 @@ export function legalActions(spot: Spot): LegalAction[] {
     }
     case 'pf_bb_vs_open': {
       out.push({ id: 'fold', action: { kind: 'fold' }, label: 'Fold', style: 'fold' });
-      out.push({ id: 'call', action: { kind: 'call' }, label: `Call ${fmt(toCall)}`, style: 'passive' });
+      out.push({ id: 'call', action: { kind: 'call' }, label: `Call ${fmt(toCall)}bb`, style: 'passive' });
       const tb = cfg.bbVsOpen.threeBetTo;
       out.push({ id: 'raise:3bet', action: { kind: 'raise', size: '3bet', to: tb }, label: `3-bet to ${fmt(tb)}bb`, style: 'aggr' });
       if (cfg.bbVsOpen.jam) out.push(allin());
@@ -62,18 +62,22 @@ export function legalActions(spot: Spot): LegalAction[] {
   if (toCall === 0) {
     // Checked to the hero (or first to act): check / bet sizes / all-in.
     out.push({ id: 'check', action: { kind: 'check' }, label: 'Check', style: 'passive' });
+    let offerJam = spr <= cfg.postflop.offerAllInWhenSprBelow;
     for (const s of sizes) {
       const amt = round2(s.potFraction * pot);
-      if (amt >= effBehind * cfg.postflop.jamWhenRaiseCommitsFraction * 2) continue; // would be (nearly) all-in anyway
+      if (amt >= effBehind * Math.min(1, cfg.postflop.jamWhenRaiseCommitsFraction * 2)) {
+        offerJam = true;
+        continue;
+      }
       out.push({ id: `bet:${s.id}`, action: { kind: 'bet', size: s.id, to: amt }, label: `Bet ${Math.round(s.potFraction * 100)}% (${fmt(amt)}bb)`, style: 'aggr' });
     }
-    if (spr <= cfg.postflop.offerAllInWhenSprBelow) out.push(allin());
+    if (offerJam) out.push(allin());
     return out;
   }
 
   // Facing a bet: fold / call / raise / all-in.
   out.push({ id: 'fold', action: { kind: 'fold' }, label: 'Fold', style: 'fold' });
-  out.push({ id: 'call', action: { kind: 'call' }, label: `Call ${fmt(toCall)}`, style: 'passive' });
+  out.push({ id: 'call', action: { kind: 'call' }, label: `Call ${fmt(toCall)}bb`, style: 'passive' });
   const canReraise = !spot.history.some((h) => h.street === street && h.seat === hero && (h.action.kind === 'bet' || h.action.kind === 'raise'));
   const raiseTo = round2(villainIn * cfg.postflop.raiseMultiplier); // raise to 3x the bet
   const raiseCommits = raiseTo - heroIn >= effBehind * cfg.postflop.jamWhenRaiseCommitsFraction;

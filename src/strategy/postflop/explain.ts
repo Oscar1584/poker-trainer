@@ -1,5 +1,5 @@
 import templates from '../../../content/explanations/postflop.json';
-import type { Explanation } from '../../session/types';
+import { type Explanation, fill } from '../explanation';
 import { checkBackUndervalued, confidenceForChoice } from '../grade';
 import { coachPostflop } from './coach';
 import type { ActionEval, ActionId, GradeResult, Spot, StrategyResult } from '../types';
@@ -20,10 +20,7 @@ const T = templates as unknown as Templates;
 /** Detail reasons of a solver answer kept under "More detail" next to the coach's text (the numbers). */
 const SOLVER_NUMBERS = new Set([ 'range_solver', 'nut_solver', 'solver_hand_mix', 'solver_hand_pure', 'solver_range_mix', 'solver_evs']);
 
-/** Replace {name} placeholders. Unknown names are left visible so missing data is easy to spot. */
-export function fill(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
-}
+export { fill } from '../explanation';
 
 const pct = (x: number): number => Math.round(x * 100);
 const bb2 = (x: number): string => (Math.round(x * 100) / 100).toFixed(2);
@@ -123,7 +120,7 @@ function yourChoiceText(result: StrategyResult, grade: GradeResult, spot: Spot, 
   const c = chosen.id;
   const b = best.id;
   let key = 'generic';
-  if (c === 'fold' && b !== 'fold') key = 'fold_should_continue';
+  if (c === 'fold' && b !== 'fold') key = isAggr(b) ? 'fold_should_raise' : 'fold_should_continue';
   else if (c === 'call' && b === 'fold') {
     // All-in (either player): no later betting, so equity counts in full. Otherwise name realisation only when the raw price was met.
     const stack = spot.stacks[spot.hero];

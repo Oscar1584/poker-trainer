@@ -1,18 +1,19 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { availableModules, buildSessionDeps, createSessionController, localUtcOffset } from '../src/ui/session-adapter';
+import { defaultDeps } from '../src/session/controller';
+import { availableModules, createSessionController } from '../src/ui/session-adapter';
 import type { SessionOptions } from '../src/session/types';
 
 const opts: SessionOptions = { mode: 'practice', style: 'quick', modules: ['preflop'], newPerDay: 10, maxSpots: 3 };
 
 describe('session adapter with the real engine', () => {
   it('builds dependencies the controller accepts', async () => {
-    const deps = await buildSessionDeps({ seed: 7 });
+    const deps = await defaultDeps();
     expect(typeof deps.now()).toBe('number');
-    expect(deps.seed).toBe(7);
+    expect(Number.isInteger(deps.seed)).toBe(true);
     expect(typeof deps.device).toBe('string');
     expect(typeof deps.model.nodeContext).toBe('function');
-    expect(typeof localUtcOffset(Date.now())).toBe('number');
+    expect(typeof deps.utcOffsetMinutes).toBe('function');
   });
 
   it('offers preflop, and postflop only with a postflop model', async () => {

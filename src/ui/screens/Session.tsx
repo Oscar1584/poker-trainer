@@ -5,24 +5,15 @@ import { Modal, copyText, shortcutsBlocked } from '../components/Controls';
 import { ReportButton } from '../components/ReportButton';
 import { Table } from '../components/Table';
 import { invalidateData } from '../data';
-import { fmtClock } from '../format';
-import { loadPrompt, promptModuleNow } from '../integrations';
+import { fmtClock, fmtLoss } from '../format';
+import { GRADE_LABEL } from '../names';
+import { openClaudeUrl, spotReviewPrompt } from '../../data/aiprompt';
 import { navigate } from '../router';
 import { extras } from '../session-adapter';
 import { type ActiveSession, sessionStore, toast, useStore } from '../store';
 import { FeedbackPanel } from './Feedback';
 import { continuationNote, HandEndPanel } from './HandEnd';
 import { SummaryView } from './Summary';
-
-/** What was on screen per session (kept while the session screen re-renders). */
-interface SavedView {
-  presented: PresentedSpot;
-  feedback: Feedback | null;
-  gIdx: number;
-  gAnswers: Record<string, string>;
-  gRevealed: boolean;
-}
-const SAVED = new Map<string, SavedView>();
 
 const blurActive = () => (document.activeElement as HTMLElement | null)?.blur?.();
 
@@ -58,18 +49,17 @@ function Running({ active }: { active: ActiveSession }) {
   const c: SessionController = active.controller;
   const rated = active.options.mode === 'rated';
 
-  const saved = SAVED.get(c.sessionId);
-  const [presented, setPresented] = useState<PresentedSpot | null>(saved?.presented ?? null);
-  const [loading, setLoading] = useState(!saved);
+  const [presented, setPresented] = useState<PresentedSpot | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [strategyState, setStrategyState] = useState<'computing' | 'ready' | 'failed'>('computing');
   // guided questions
-  const [gIdx, setGIdx] = useState(saved?.gIdx ?? 0);
-  const [gAnswers, setGAnswers] = useState<Record<string, string>>(saved?.gAnswers ?? {});
-  const [gRevealed, setGRevealed] = useState(saved?.gRevealed ?? false);
+  const [gIdx, setGIdx] = useState(0);
+  const [gAnswers, setGAnswers] = useState<Record<string, string>>({});
+  const [gRevealed, setGRevealed] = useState(false);
   // answering
   const [chosen, setChosen] = useState<ActionId | null>(null);
-  const [feedback, setFeedback] = useState<Feedback | null>(saved?.feedback ?? null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [showDetail, setShowDetail] = useState(false);
   const [showRanges, setShowRanges] = useState(false);
   const [flagOpen, setFlagOpen] = useState(false);
@@ -78,6 +68,10 @@ function Running({ active }: { active: ActiveSession }) {
   const [empty, setEmpty] = useState<{ kind: 'rate' | 'done'; more: number } | null>(null);
   const actStart = useRef(0);
   const spotSeq = useRef(0);
+  const current = useCallback(() => {
+    const session = sessionStore.get();
+    return session?.controller === c && !session.summary;
+  }, [c]);
 
   const guided = presented?.guided ?? [];
   const guidedDone = gIdx >= guided.length;
@@ -86,19 +80,18 @@ function Running({ active }: { active: ActiveSession }) {
     setEnding(true);
     try {
       const summary = await c.end();
-      SAVED.delete(c.sessionId);
       invalidateData();
-      sessionStore.set({ ...active, summary });
+      if (current()) sessionStore.set({ ...active, summary });
     } catch (err) {
+      if (!current()) return;
       setError(`Could not end the session: ${(err as Error)?.message ?? err}`);
       setEnding(false);
     }
-  }, [c, active]);
+  }, [c, active, current]);
 
   /** Sessions have no length: leaving one ends it (every answer is already saved). */
   const leave = useCallback(async () => {
     sessionStore.set(null);
-    SAVED.delete(c.sessionId);
     navigate('home');
     await c.end().catch(() => undefined);
     invalidateData();
@@ -107,10 +100,10 @@ function Running({ active }: { active: ActiveSession }) {
   // Left by any other route (browser back, a link): end it too, so there is never an open session.
   useEffect(
     () => () => {
+      spotSeq.current++;
       const s = sessionStore.get();
       if (s && s.controller === c && !s.summary) {
         sessionStore.set(null);
-        SAVED.delete(c.sessionId);
         void c
           .end()
           .catch(() => undefined)
@@ -126,6 +119,7 @@ function Running({ active }: { active: ActiveSession }) {
     setError(null);
     try {
       const p = await c.next();
+      if (!current()) return;
       if (!p) {
         const st = extras(c).status?.();
         if (st && !st.ended && (st.nothingToRate || st.exhausted)) {
@@ -156,33 +150,15 @@ function Running({ active }: { active: ActiveSession }) {
       );
       window.scrollTo(0, 0);
     } catch (err) {
+      if (!current()) return;
       console.error(err);
       setError(`Could not deal the next spot: ${(err as Error)?.message ?? err}`);
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [c, finish]);
+  }, [c, finish, current]);
 
-  useEffect(() => {
-    if (!saved) {
-      void loadNext();
-      return;
-    }
-    // Resuming: the spot is already on screen; only the background answer state is unknown.
-    c.strategy().then(
-      () => setStrategyState('ready'),
-      () => setStrategyState('failed'),
-    );
-  }, []);
-
-  useEffect(() => {
-    if (presented) SAVED.set(c.sessionId, { presented, feedback, gIdx, gAnswers, gRevealed });
-  }, [c, presented, feedback, gIdx, gAnswers, gRevealed]);
-
-  // Preload the copy-prompt module once there is feedback, so copying runs inside the tap (iOS).
-  useEffect(() => {
-    if (feedback) void loadPrompt();
-  }, [feedback]);
+  useEffect(() => { void loadNext(); }, [loadNext]);
 
   const answerGuided = (optionId: string) => {
     if (!presented || gRevealed || guidedDone) return;
@@ -204,8 +180,9 @@ function Running({ active }: { active: ActiveSession }) {
     const ms = Math.round(performance.now() - actStart.current);
     try {
       const fb = await c.answer(id, ms, guided.length ? gAnswers : undefined);
-      setFeedback(fb);
+      if (current()) setFeedback(fb);
     } catch (err) {
+      if (!current()) return;
       console.error(err);
       toast(`Could not grade this answer: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
       setChosen(null);
@@ -214,17 +191,12 @@ function Running({ active }: { active: ActiveSession }) {
 
   const copyForReview = () => {
     if (!feedback) return;
-    const mod = promptModuleNow();
-    if (!mod) {
-      toast('Copy for AI Review is not available in this build yet.');
-      return;
-    }
-    const text = mod.spotReviewPrompt(feedback);
+    const text = spotReviewPrompt(feedback);
     void copyText(text).then((ok) => {
-      const url = ok ? mod.openClaudeUrl(text) : null;
+      const url = ok ? openClaudeUrl(text) : null;
       toast(ok ? 'Copied. Paste it into an AI chat to review the spot.' : 'Could not copy to the clipboard.', {
         timeout: url ? 6000 : 2600,
-        action: url ? { label: 'Open Claude', run: () => window.open(url, '_blank', 'noopener') } : undefined,
+        action: url ? { label: 'Open Claude', run: () => window.open(url, '_blank', 'noopener,noreferrer') } : undefined,
       });
     });
   };
@@ -234,7 +206,7 @@ function Running({ active }: { active: ActiveSession }) {
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => undefined);
   {
     const on = (e: KeyboardEvent) => {
-      if (shortcutsBlocked(e) || !presented || loading) return;
+      if (shortcutsBlocked(e) || !presented || loading || ending || empty || error) return;
       const k = e.key;
       const num = /^[1-9]$/.test(k) ? Number(k) - 1 : -1;
       if (feedback) {
@@ -280,7 +252,10 @@ function Running({ active }: { active: ActiveSession }) {
   const showConcept = !!ctx && (!rated || !!feedback);
 
   return (
-    <div class="session">
+    <main class="session">
+      <div class="sr-only" role="status" aria-atomic="true">
+        {feedback && [GRADE_LABEL[feedback.grade.grade], feedback.grade.grade !== 'best' && fmtLoss(feedback.grade.evLoss), feedback.explanation.headline].filter(Boolean).join(' ')}
+      </div>
       <SessionHeader active={active} index={presented?.index ?? 0} hand={presented?.fullHand} onEnd={() => void finish()} onBack={() => void leave()} ending={ending} />
       {active.demo && <p class="demo-banner">Demo session: these spots and numbers are made up, and nothing is saved.</p>}
       {error && (
@@ -317,12 +292,12 @@ function Running({ active }: { active: ActiveSession }) {
           onHome={() => void leave()}
         />
       )}
-      {presented && !empty && (
+      {presented && !empty && !error && (
         <div class={`session-grid${loading ? ' dealing' : ''}`}>
           <div class="table-col">
             <div class="spot-meta row">
               <span class="chip">{ctx!.matchup}</span>
-              {showConcept ? <span class="concept">{feedback || ctx!.module === 'preflop' ? ctx!.conceptName : ctx!.conceptName.split(' · ').slice(0, -1).join(' · ')}</span> : <span class="concept dim">Concept hidden until you answer</span>}
+              {showConcept ? <span class="concept">{feedback || ctx!.module === 'preflop' || !ctx!.conceptName.includes(' · ') ? ctx!.conceptName : ctx!.conceptName.split(' · ').slice(0, -1).join(' · ')}</span> : <span class="concept dim">Concept hidden until you answer</span>}
               {presented.variant === 'relearn_exact' && <span class="chip close">Same spot again</span>}
             </div>
             {/* At the end of a full hand: the final table with the villain's cards, and the whole line. */}
@@ -387,13 +362,15 @@ function Running({ active }: { active: ActiveSession }) {
                 {continuationNote(feedback) && <p class={`hand-continue ${feedback.continuation}`}>{continuationNote(feedback)}</p>}
                 {feedback.hand?.end && <HandEndPanel end={feedback.hand.end} number={feedback.hand.number} />}
                 <div class="fb-actions">
-                  <button class="btn small" onClick={() => setFlagOpen(true)}>
-                    Flag / I disagree <span class="kbd">F</span>
-                  </button>
-                  <button class="btn small" onClick={copyForReview}>
-                    Copy for AI Review <span class="kbd">C</span>
-                  </button>
-                  <ReportButton feedback={feedback} />
+                  <div class="fb-tools">
+                    <button class="btn small" onClick={() => setFlagOpen(true)}>
+                      Flag / I disagree <span class="kbd">F</span>
+                    </button>
+                    <button class="btn small" onClick={copyForReview}>
+                      Copy for AI Review <span class="kbd">C</span>
+                    </button>
+                    <ReportButton feedback={feedback} />
+                  </div>
                   <span class="spacer" />
                   <button class="btn primary next-btn" onClick={() => void loadNext()} disabled={loading}>
                     {loading ? <span class="spinner light" /> : nextLabel(feedback)} <span class="kbd">Space</span>
@@ -418,7 +395,7 @@ function Running({ active }: { active: ActiveSession }) {
           }}
         />
       )}
-    </div>
+    </main>
   );
 }
 
@@ -588,12 +565,12 @@ function FlagModal({ onClose, onSend }: { onClose: () => void; onSend: (note: st
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return (
-    <Modal title="Flag this spot" onClose={onClose}>
+    <Modal title="Flag this spot" onClose={() => !busy && onClose()}>
       <p class="muted">Think the answer is wrong, or the explanation is unclear? Say why. Flags are kept with the spot so the content can be checked and corrected later.</p>
       <textarea ref={ref} rows={4} value={note} placeholder="e.g. Checking back looks better here because…" onInput={(e) => setNote((e.target as HTMLTextAreaElement).value)} />
       <div class="row modal-actions">
         <span class="spacer" />
-        <button class="btn ghost" onClick={onClose}>
+        <button class="btn ghost" disabled={busy} onClick={onClose}>
           Cancel
         </button>
         <button

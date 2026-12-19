@@ -125,6 +125,7 @@ export function generatePreflopSpot(conceptKey: string, rng: Rng, depth = 30, av
   if (p.module !== 'preflop') throw new Error(`Not a preflop concept: ${conceptKey}`);
   const node = p.node as 'pf_rfi' | 'pf_bb_vs_open';
   const { hands, weights } = preflopHandWeights(node, p.opener, p.group as PreflopGroup);
+  if (!hands.length || !weights.some(w => w > 0)) throw new Error('No playable hands for ' + conceptKey);
   let last: GeneratedSpot | null = null;
   for (let tries = 0; tries < 8; tries++) {
     const hand = hands[pickWeighted(rng, weights)];

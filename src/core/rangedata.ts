@@ -253,7 +253,7 @@ function bbRange(opener: RfiSeat, key: string, f: (x: BbFreqs) => number): Range
 export const bbCallingRange = (opener: RfiSeat): Range => bbRange(opener, 'call', (x) => x.call);
 /** BB 3-bet-to-8bb range (non-all-in raise only). */
 export const bbRaiseRange = (opener: RfiSeat): Range => bbRange(opener, 'raise', (x) => x.raise);
-/** BB 30bb jam range. */
+/** BB jam range (29bb effective after the ante). */
 export const bbAllinRange = (opener: RfiSeat): Range => bbRange(opener, 'allin', (x) => x.allin);
 /** BB re-raising range: 3-bet to 8bb plus jams. */
 export const bbThreeBetRange = (opener: RfiSeat): Range => bbRange(opener, '3bet', (x) => x.raise + x.allin);

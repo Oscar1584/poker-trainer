@@ -53,7 +53,7 @@ describe('flop anchors (UTG / BTN vs BB, 30bb)', () => {
   });
 
   // Expected failure: the sizes are within a few hundredths of a bb for most hands and the model
-  // ends up using the large size most (about 27% small, 25% medium, 47% large).
+  // ends up using the large size most.
   it.fails('BTN vs BB A72r: small the most-used size [known miss: uncertain]', () => {
     expect(cbet('BTN', 'As7h2d').most).toBe('bet:small');
   });

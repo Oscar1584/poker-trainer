@@ -48,7 +48,12 @@ function call(req: DistributiveOmit<EquityRequest, 'id'>, transfer: Transferable
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage({ ...req, id }, transfer);
+    try {
+      w.postMessage({ ...req, id }, transfer);
+    } catch (error) {
+      pending.delete(id);
+      reject(error);
+    }
   });
 }
 

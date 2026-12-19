@@ -12,7 +12,9 @@ const NAMES: Record<string, RouteName> = { '': 'home', session: 'session', stats
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
-  const [path, q = ''] = h.split('?');
+  const split = h.indexOf('?');
+  const path = split < 0 ? h : h.slice(0, split);
+  const q = split < 0 ? '' : h.slice(split + 1);
   const name = NAMES[path.replace(/\/+$/, '')] ?? 'home';
   return { name, query: new URLSearchParams(q) };
 }

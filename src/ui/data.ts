@@ -8,7 +8,7 @@
 import type { StoredEvent } from '../data/db';
 import type { DecisionEvent } from '../data/events';
 import type { DerivedState, GradedValues } from '../learn/derive';
-import { adoptLoggedSettings } from './store';
+import { adoptLoggedSettings, createStore } from './store';
 
 export interface LoadedData {
   events: StoredEvent[];
@@ -18,6 +18,7 @@ export interface LoadedData {
   demo: boolean;
 }
 
+export const dataVersion = createStore(0);
 let cached: Promise<LoadedData> | null = null;
 let cachedDemo = false;
 
@@ -25,7 +26,7 @@ let cachedDemo = false;
 let regraded: Map<string, GradedValues> | null = null;
 export function setRegradeResults(results: Map<string, GradedValues> | null): void {
   regraded = results;
-  cached = null;
+  invalidateData();
 }
 
 export const isDemoData = (): boolean => import.meta.env.DEV && /[?&]demo\b/.test(location.search + location.hash);
@@ -33,12 +34,14 @@ export const isDemoData = (): boolean => import.meta.env.DEV && /[?&]demo\b/.tes
 /** Drop the cache (after a session, an import, a sync pull or a reset). */
 export function invalidateData(): void {
   cached = null;
+  dataVersion.set(n => n + 1);
 }
 
 export function loadData(): Promise<LoadedData> {
   if (cached && cachedDemo !== isDemoData()) cached = null;
   if (!cached) {
     cachedDemo = isDemoData();
+    const version = dataVersion.get();
     cached = (async () => {
       const derive = await import('../learn/derive');
       const now = Date.now();
@@ -55,11 +58,11 @@ export function loadData(): Promise<LoadedData> {
       const r = regraded;
       const state = derive.deriveState(events, { now, regrade: r ? (e) => r.get(e.id) ?? null : undefined });
       // Settings recorded on another device arrive as setting events: adopt the latest values.
-      if (!demo) adoptLoggedSettings(state.settings);
+      if (!demo && version === dataVersion.get()) adoptLoggedSettings(state.settings);
       return { events, state, now, demo };
     })();
     cached.catch(() => {
-      cached = null;
+      if (version === dataVersion.get()) cached = null;
     });
   }
   return cached;
@@ -79,25 +82,20 @@ export interface TodayStats {
   trend: { start: number; end: number } | null;
   /** bb/100 over the last 100 counted decisions. */
   recentPer100: number | null;
-  due: number;
-  newToday: number;
   decisionsToday: number;
 }
 
 export async function todayStats(): Promise<TodayStats> {
   const { state, now } = await loadData();
   const derive = await import('../learn/derive');
-  const fsrs = await import('../learn/fsrs');
   const ov = state.ratings.overall;
   const tr = derive.evLossTrend(state.decisions);
   const roll = derive.rollingBbPer100(state.decisions, 100);
   const midnight = startOfToday(now);
-  const newKeys = new Set<string>();
   let decisionsToday = 0;
   for (const d of state.decisions) {
     if (d.t < midnight) continue;
     decisionsToday++;
-    if (d.variant === 'new') newKeys.add(d.conceptKey);
   }
   return {
     rating: ov.games > 0 ? ov.rating.r : null,
@@ -105,8 +103,6 @@ export async function todayStats(): Promise<TodayStats> {
     games: ov.games,
     trend: tr ? { start: tr.bbPer100Start, end: tr.bbPer100End } : null,
     recentPer100: roll.length ? roll[roll.length - 1].bbPer100 : null,
-    due: fsrs.dueConcepts(state.fsrs.values(), now).length,
-    newToday: newKeys.size,
     decisionsToday,
   };
 }

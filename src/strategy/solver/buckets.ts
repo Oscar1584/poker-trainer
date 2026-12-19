@@ -79,6 +79,8 @@ export function bucketOf(hole: readonly [Card, Card], board: readonly Card[]): s
  */
 export function describeRange(prep: PreparedBoard, weights: Float64Array, board: readonly Card[], heroCombo: number, withEq = 4): Bucket[] {
   const [ha, hb] = COMBO_CARDS[heroCombo];
+  let names = bucketCache.get(prep);
+  if (!names) bucketCache.set(prep, (names = []));
   const byName = new Map<string, Float64Array>();
   const share = new Map<string, number>();
   let total = 0;
@@ -87,7 +89,7 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
     if (!(w > 0)) continue;
     const [x, y] = COMBO_CARDS[c];
     if (x === ha || x === hb || y === ha || y === hb) continue;
-    const name = bucketOf([x, y], board);
+    const name = names[c] ??= bucketOf([x, y], board);
     let arr = byName.get(name);
     if (!arr) byName.set(name, (arr = new Float64Array(NUM_COMBOS)));
     arr[c] = w;
@@ -95,7 +97,7 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
     total += w;
   }
   if (!(total > 0)) return [];
-  const out: Bucket[] = [...share].map(([name, s]) => ({ name, share: Math.round((s / total) * 1000) / 1000 })).sort((a, b) => b.share - a.share);
+  const out: Bucket[] = [...share].map(([name, s]) => ({ name, share: Math.round((s / total) * 1000) / 1000 })).sort((a, b) => b.share - a.share || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const vs = heroVsEach(prep, heroCombo);
   for (const b of out.slice(0, withEq)) {
     // Every compatible pair of combos shares the same runouts, so the equity against a group is
@@ -114,8 +116,9 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
 }
 
 // One sweep per board and hero hand: the hero's equity against every single combo.
+const bucketCache = new WeakMap<PreparedBoard, string[]>();
 const vsCache = new WeakMap<PreparedBoard, Map<number, Float64Array>>();
-function heroVsEach(prep: PreparedBoard, heroCombo: number): Float64Array {
+export function heroVsEach(prep: PreparedBoard, heroCombo: number): Float64Array {
   let m = vsCache.get(prep);
   if (!m) vsCache.set(prep, (m = new Map()));
   let vs = m.get(heroCombo);

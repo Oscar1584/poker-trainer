@@ -12,6 +12,14 @@ const phe = require('phe') as { evaluateCards: (cards: string[]) => number; hand
 const hc = (hole: string, board: string): HandClass => classifyHand(parseCards(hole), parseCards(board));
 
 describe('made hands', () => {
+  it('counts only cards in the best suited straight window', () => {
+    expect(hc('8s7s', '6s5s4s').holeCardsUsed).toBe(2);
+    expect(hc('As2s', '3s4s5s2d').holeCardsUsed).toBe(2);
+    expect(hc('9s3s', '8s7s6s5s').holeCardsUsed).toBe(1);
+    expect(hc('9s8h', '8s7s6s5s').holeCardsUsed).toBe(1);
+    expect(hc('2s3c', '9s8s7s6s5s').holeCardsUsed).toBe(0);
+  });
+
   it('top pair kicker grading on an ace-high board', () => {
     expect(hc('AhKd', 'As7c2d')).toMatchObject({ made: 'top_pair', kicker: 'top', defaultGroup: 'value' });
     expect(hc('AhQd', 'As7c2d')).toMatchObject({ made: 'top_pair', kicker: 'good' });

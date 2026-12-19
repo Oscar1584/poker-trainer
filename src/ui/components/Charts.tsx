@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { bandPath, linePath, linearScale, niceTicks, spreadIndices, tickLabel } from '../chart';
 
 /** Width of an element in CSS pixels, kept up to date (charts render at real size, so text stays readable). */
 function useWidth<T extends HTMLElement>(): [preact.RefObject<T>, number] {
   const ref = useRef<T>(null);
   const [w, setW] = useState(600);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     setW(el.clientWidth || 600);
@@ -65,7 +65,7 @@ export function LineChart({
   const last = points[points.length - 1];
   return (
     <div class="chart" ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={`${yTitle} chart, latest ${Math.round(last.y)}`}>
+      <svg width={width} height={height} role="img" aria-label={`${yTitle}, ${points.length} points, latest ${last.label}: ${last.y.toFixed(2)}`}>
         {yAxis.ticks.map((t) => (
           <g key={t}>
             <line class="grid" x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
@@ -142,7 +142,7 @@ export function BarChart({
   const labelIdx = spreadIndices(bars.length, Math.max(2, Math.floor(inner / 70)));
   return (
     <div class="chart" ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={`${yTitle} chart`}>
+      <svg width={width} height={height} role="img" aria-label={`${yTitle}, ${bars.length} bars. ${bars.map(b => b.title ?? b.label).join('; ')}`}>
         {yAxis.ticks.map((t) => (
           <g key={t}>
             <line class={t === 0 ? 'grid zero' : 'grid'} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />

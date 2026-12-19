@@ -45,7 +45,7 @@ export function FeedbackPanel({
   const ratingDelta = fb.ratingBefore !== undefined && fb.ratingAfter !== undefined ? fb.ratingAfter - fb.ratingBefore : null;
 
   return (
-    <section class={`panel feedback g-${grade.grade}`} aria-live="polite">
+    <section class={`panel feedback g-${grade.grade}`}>
       <div class="row grade-row">
         <span class={`grade ${grade.grade}`}>{GRADE_LABEL[grade.grade]}</span>
         {grade.grade !== 'best' && <span class="evloss">{fmtLoss(grade.evLoss)}</span>}
@@ -143,7 +143,7 @@ export function FeedbackPanel({
                 </td>
                 <td class="num">
                   {fmtSigned(a.ev)}
-                  <div class="evtrack" aria-hidden="true">
+                  <div class="evtrack" style={{ justifyContent: a.ev < 0 ? 'flex-start' : 'flex-end' }} aria-hidden="true">
                     <i style={{ width: `${(Math.abs(a.ev) / maxAbs) * 100}%`, background: a.ev >= 0 ? 'var(--good)' : 'var(--bad)' }} />
                   </div>
                 </td>

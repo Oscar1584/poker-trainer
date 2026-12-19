@@ -1,30 +1,31 @@
 import { useEffect, useState } from 'preact/hooks';
 import { fmtAgo } from '../format';
-import { type SyncStatus, loadSync } from '../integrations';
+import type { SyncStatus } from '../../data/sync';
 
 /** Hook: current sync status, or null while loading / when sync is not part of the build. */
-export function useSyncStatus(): { status: SyncStatus | null; available: boolean } {
+export function useSyncStatus() {
+  const [mod, setMod] = useState<typeof import('../../data/sync') | null>();
   const [status, setStatus] = useState<SyncStatus | null>(null);
-  const [available, setAvailable] = useState(false);
   useEffect(() => {
+    let active = true;
     let off: (() => void) | undefined;
-    let alive = true;
-    void loadSync().then((m) => {
-      if (!alive || !m) return;
-      try {
-        if (!m.syncAvailable()) return;
-        setAvailable(true);
-        off = m.onSyncStatus((s) => alive && setStatus(s));
-      } catch (err) {
-        console.warn('Sync status unavailable', err);
-      }
-    });
+    void import('../../data/sync').then(m => {
+      if (!active) return;
+      setMod(m);
+      if (m.syncAvailable()) off = m.onSyncStatus(setStatus);
+    }).catch(() => active && setMod(null));
     return () => {
-      alive = false;
+      active = false;
       off?.();
     };
   }, []);
-  return { status, available };
+  const [, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!status?.lastSync) return;
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, [status?.lastSync]);
+  return { mod, status, available: !!mod?.syncAvailable() };
 }
 
 const LABEL: Record<SyncStatus['state'], string> = {

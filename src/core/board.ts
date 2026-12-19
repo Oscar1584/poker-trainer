@@ -381,6 +381,10 @@ export function randomRawFlopOfCanonical(
   rng: Rng,
   dead: readonly Card[] = [],
 ): [Card, Card, Card] | null {
+  return samplePermutation(canon, rng, dead, false);
+}
+
+function samplePermutation(canon: readonly Card[], rng: Rng, dead: readonly Card[], weightByLive: boolean): [Card, Card, Card] | null {
   if (dead.length === 0) {
     const p = SUIT_PERMS[randInt(rng, 24)];
     return [applyPerm(canon[0], p), applyPerm(canon[1], p), applyPerm(canon[2], p)];
@@ -390,7 +394,10 @@ export function randomRawFlopOfCanonical(
     const f: [Card, Card, Card] = [applyPerm(canon[0], p), applyPerm(canon[1], p), applyPerm(canon[2], p)];
     if (!f.some((c) => dead.includes(c))) ok.push(f);
   }
-  return ok.length ? ok[randInt(rng, ok.length)] : null;
+  if (!ok.length) return null;
+  const selected = ok[randInt(rng, ok.length)];
+  // Rejection sampling keeps raw flops uniform when choosing across canonical classes.
+  return weightByLive && rng() * SUIT_PERMS.length >= ok.length ? null : selected;
 }
 
 /** A canonical flop picked with its natural frequency (weight / 22100). */
@@ -406,16 +413,8 @@ export function randomCanonicalFlop(rng: Rng, type?: BoardTypeId): CanonicalFlop
 export function randomFlop(rng: Rng, type?: BoardTypeId, dead: readonly Card[] = []): [Card, Card, Card] {
   for (let tries = 0; tries < 1000; tries++) {
     const canon = randomCanonicalFlop(rng, type);
-    const f = randomRawFlopOfCanonical(canon.cards, rng, dead);
-    if (!f) continue;
-    // With dead cards, accept in proportion to how many versions survive so raw flops stay uniform.
-    if (dead.length) {
-      let live = 0;
-      for (const p of SUIT_PERMS)
-        if (![0, 1, 2].some((i) => dead.includes(applyPerm(canon.cards[i], p)))) live++;
-      if (rng() * 24 >= live) continue;
-    }
-    return f;
+    const f = samplePermutation(canon.cards, rng, dead, true);
+    if (f) return f;
   }
   throw new Error('randomFlop: could not deal a flop around the dead cards');
 }

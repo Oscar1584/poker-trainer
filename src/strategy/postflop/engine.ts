@@ -6,6 +6,7 @@ import type { HandClass } from '../../core/handclass';
 import { ALL_CLASSES, CLASS_COMBOS, COMBO_CARDS, comboIndex, NUM_COMBOS } from '../../core/hands';
 import type { RfiSeat } from '../../core/rangedata';
 import { legalActions } from '../actions';
+import { handPlanOf } from '../hand-plan';
 import { configFor, replay } from '../game';
 import { confidenceFromGap, finalizeActions, freqsFromEvs } from '../grade';
 import type { ActionEval, ActionId, Confidence, HandGroup, HistoryItem, NodeId, RangeCell, RangeDisplay, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
@@ -35,7 +36,7 @@ import {
   solutionKey,
   solveFlop,
 } from './solve';
-import { type TurnSolution, flopActionIndex, solveTurn, turnKey } from './turn';
+import { type TurnSolution, solveTurn, turnKey } from './turn';
 
 /*
  * Postflop answers for one spot, read from the solved flop (src/strategy/postflop/solve.ts).
@@ -44,7 +45,7 @@ import { type TurnSolution, flopActionIndex, solveTurn, turnKey } from './turn';
  * src/strategy/grade.ts, and every number the explanation quotes is stored in facts / reasons.
  */
 
-export const TRAINED_OPENERS: readonly RfiSeat[] = ['UTG', 'HJ', 'BTN'];
+export const TRAINED_OPENERS: readonly RfiSeat[] = configFor(30).trainedOpeners as RfiSeat[];
 const CONTENT_VERSION = (contentVersionFile as { contentVersion: string }).contentVersion;
 
 // ---------------------------------------------------------------------------------------------
@@ -310,6 +311,8 @@ export const boardTypeName = (id: string): string => BOARD_TYPES.get(id)?.name ?
 const r3 = (x: number): number => Math.round(x * 1000) / 1000;
 const r2 = (x: number): number => Math.round(x * 100) / 100;
 const pct = (x: number): number => Math.round(x * 100);
+const comp = (c: Record<Category, number>) =>
+  `straights or better ${pct(c.nutted)}%, sets ${pct(c.sets)}%, two pair ${pct(c.twoPair)}%, overpairs ${pct(c.overpair)}%, top pair ${pct(c.topPair)}%, strong draws ${pct(c.draws)}%, other pairs ${pct(c.middlePair + c.weakPair)}%, nothing ${pct(c.air)}%`;
 const bb2 = (x: number): string => (Math.round(x * 100) / 100).toFixed(2);
 const bb1 = (x: number): string => (Math.round(x * 10) / 10).toFixed(1);
 /** Signed bb amount for EV quotes: "+1.25" or "-0.30". */
@@ -492,22 +495,8 @@ const STRONG_SET = (hc: HandClass): boolean =>
 
 const isAggressive = (id: ActionId): boolean => id.startsWith('bet') || id.startsWith('raise') || id === 'allin';
 
-/** What the hand wants (facts.handPlan, one of the guided-mode plans). eq = the hand's equity at the node. */
-function handPlanOf(group: HandGroup, bestId: ActionId, eq: number): string {
-  if (isAggressive(bestId)) {
-    if (group === 'value') return 'value';
-    if (group === 'medium' || group === 'weak') return eq >= 0.4 ? 'protection' : 'bluff';
-    return 'bluff';
-  }
-  if (bestId === 'fold') return 'give_up';
-  if (bestId === 'call') return group === 'draw' ? 'draw' : group === 'value' ? 'value' : 'bluff_catch';
-  if (group === 'value') return 'value';
-  if (group === 'medium' || group === 'weak') return 'bluff_catch';
-  if (group === 'draw') return 'draw';
-  return 'give_up';
-}
 
-function isUncertainRule(sol: TreeSolution, ref: NodeRef, group: HandGroup, turn: TurnSolution | null): string | null {
+function isUncertainRule(sol: TreeSolution, ref: NodeRef, group: HandGroup, turn: TurnSolution | null, applicable: (why: string) => boolean): string | null {
   const facing = levelOf(ref) === 'xr' ? (sol.tree.bets[ref.k]!.bbActs[ref.ai].action.kind === 'allin' ? 'allin' : 'raise') : undefined;
   for (const r of sol.params.confidence.uncertain) {
     if ((r.flopLine || r.turnTag) && !turn) continue;
@@ -518,7 +507,7 @@ function isUncertainRule(sol: TreeSolution, ref: NodeRef, group: HandGroup, turn
     if (r.opener && r.opener !== sol.tree.opener) continue;
     if (r.facing && r.facing !== facing) continue;
     if (r.groups && !r.groups.includes(group)) continue;
-    return r.why;
+    if (applicable(r.why)) return r.why;
   }
   return null;
 }
@@ -603,12 +592,11 @@ export function postflopStrategyLocal(spot: Spot): StrategyResult {
   let confidence: Confidence = confidenceFromGap(actions, spot.pot);
   const osc = level === 'root' ? sol.flags.oscCbet : level === 'resp' ? sol.flags.oscBb[ref.k] : level === 'xr' ? sol.flags.oscXr[ref.k][ref.ai] : 0;
   const agg = nodeAggregate(sol, ref);
-  let uncertainWhy: string | null = isUncertainRule(sol, ref, group, turn);
-  // Range-level c-bet flags only touch the part of this hand's decision they are about: a size flag
-  // needs the top two options to be bet sizes, a bet-frequency flag needs bet vs check to be close.
-  if (uncertainWhy === 'anchor_size' && !topTwoAreSizes(actions)) uncertainWhy = null;
-  if (uncertainWhy === 'turn_anchor_freq' && (level !== 'root' || betVsCheckClear(actions, spot.pot))) uncertainWhy = null;
-  if (uncertainWhy && LINE_RULES.has(uncertainWhy) && confidence === 'clear') uncertainWhy = null;
+  let uncertainWhy = isUncertainRule(sol, ref, group, turn, why => {
+    if (why === 'anchor_size') return topTwoAreSizes(actions);
+    if (why === 'turn_anchor_freq') return level === 'root' && !betVsCheckClear(actions, spot.pot);
+    return !LINE_RULES.has(why) || confidence !== 'clear';
+  });
   if (!uncertainWhy && osc > sol.params.confidence.oscillation) uncertainWhy = 'oscillation';
   if (!uncertainWhy && level === 'root' && sol.tree.kind === 'flop') {
     const bet = 1 - (agg.check ?? 0);
@@ -739,7 +727,7 @@ function rangeLabels(spot: Spot, sol: TreeSolution, ref: NodeRef, turn: TurnSolu
       };
     return { hero: `BB range after check-raising ${bet}, facing the all-in`, villain: `${spot.opener} range that went all-in over the raise` };
   }
-  const line = turn.line === 'x' ? 'after the flop checked through' : `after a ${sizeLabelOf(turn)} flop bet and a call`;
+  const line = turn.line === 'x' ? 'after the flop checked through' : `after a ${sizeWord(turn.flopBetLabel)} flop bet and a call`;
   const firstChecked = t.kind === 'probe' ? '' : ', BB checked';
   if (level === 'root') return { hero: `${first} range on the turn (${line}${firstChecked})`, villain: `${resp} range${t.kind === 'probe' ? '' : ' (checked)'}` };
   if (level === 'resp') return { hero: `${resp} range facing a ${bet} turn bet`, villain: `${first} range that bet ${bet}` };
@@ -751,12 +739,6 @@ function rangeLabels(spot: Spot, sol: TreeSolution, ref: NodeRef, turn: TurnSolu
   return { hero: `${resp} range after raising, facing the all-in`, villain: `${first} range that went all-in over the raise` };
 }
 
-/** "33%" for the flop bet of a turn solution's line. */
-function sizeLabelOf(turn: TurnSolution): string {
-  const fs = getSolution(turn.opener, turn.flop, turn.depth);
-  const k = flopActionIndex(fs, turn.line);
-  return sizeWord(fs.tree.ipActs[k].label);
-}
 
 const actionShort = (label: string): string => label.replace(/^Bet /, '').toLowerCase();
 
@@ -1067,8 +1049,6 @@ function buildReasons(
 
   // Detail: composition, SPR, EV table, blockers, board note, confidence.
   const cat = facts.categories as { hero: Record<Category, number>; villain: Record<Category, number> };
-  const comp = (c: Record<Category, number>) =>
-    `straights or better ${pct(c.nutted)}%, sets ${pct(c.sets)}%, two pair ${pct(c.twoPair)}%, overpairs ${pct(c.overpair)}%, top pair ${pct(c.topPair)}%, strong draws ${pct(c.draws)}%, other pairs ${pct(c.middlePair + c.weakPair)}%, nothing ${pct(c.air)}%`;
   out.push({ key: 'composition', vars: { hero: heroName, villain: villainName, heroComp: comp(cat.hero), villainComp: comp(cat.villain) }, level: 'detail' });
   const sprNow = facts.spr as number;
   const betNodes = sol.tree.ipActs.map((a, k) => ({ a, B: sol.tree.bets[k] })).filter((x) => x.B && x.a.action.kind === 'bet');
@@ -1332,7 +1312,8 @@ function buildTurnReasons(
       evBest: sbb(best.ev),
       evCall: sbb(evOf('call')),
     };
-    const evenOdds = pct(eq) >= pct((facts.potOdds as number) ?? 1);
+    // Match the whole percentages printed in the all-in comparison, including rounding ties.
+    const evenOdds = common.eq >= common.potOdds;
     const foldKey = facingAllin ? (evenOdds ? 'turn_xr_fold_jam_close' : 'turn_xr_fold_jam') : eq >= ((facts.potOdds as number) ?? 1) ? 'turn_xr_fold_real' : 'turn_xr_fold';
     // Facing an all-in smaller than the hero's stack, the menu also offers all-in: it is a call.
     const key = bestId === 'fold' ? foldKey : bestId === 'call' || facingAllin ? (facingAllin ? 'turn_xr_call_jam' : 'turn_xr_call') : 'turn_xr_jam';
@@ -1349,8 +1330,6 @@ function buildTurnReasons(
   const flopHand = facts.heroHandClassFlop as string;
   if (flopHand && flopHand !== hand) out.push({ key: 'hand_turn_change', vars: { flopHand, hand, card }, level: 'detail' });
   const cat = facts.categories as { hero: Record<Category, number>; villain: Record<Category, number> };
-  const comp = (c: Record<Category, number>) =>
-    `straights or better ${pct(c.nutted)}%, sets ${pct(c.sets)}%, two pair ${pct(c.twoPair)}%, overpairs ${pct(c.overpair)}%, top pair ${pct(c.topPair)}%, strong draws ${pct(c.draws)}%, other pairs ${pct(c.middlePair + c.weakPair)}%, nothing ${pct(c.air)}%`;
   out.push({ key: 'composition', vars: { hero: heroName, villain: villainName, heroComp: comp(cat.hero), villainComp: comp(cat.villain) }, level: 'detail' });
   out.push({
     key: 'ev_table',

@@ -1,3 +1,4 @@
+import { fmtBB } from '../format';
 import type { Card } from '../../core/cards';
 import type { Seat } from '../../strategy/types';
 import { Cards, PlayingCard } from './PlayingCard';
@@ -39,17 +40,15 @@ const betPos = ([x, y]: [number, number]): [number, number] => {
   return [x + (50 - x) * f, y + (44 - y) * f];
 };
 
-export const fmtBB = (x: number): string => {
-  const r = Math.round(x * 10) / 10;
-  return `${Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1)}`;
-};
+export { fmtBB } from '../format';
 
 export function Table({ view, compact }: { view: TableView; compact?: boolean }) {
   const heroIdx = Math.max(0, view.seats.findIndex((s) => s.isHero));
   const hero = view.seats[heroIdx];
   const n = view.seats.length;
   const heroCards = hero && Array.isArray(hero.cards) ? (hero.cards as readonly Card[]) : null;
-  const label = `Table. ${hero ? `You are ${hero.seat}.` : ''} Pot ${fmtBB(view.pot)} big blinds.`;
+  const remaining = view.seats.filter(s => !s.folded).map(s => s.seat).join(', ');
+  const label = `Table. In the hand: ${remaining}. ${hero ? `You are ${hero.seat}.` : ''} Pot ${fmtBB(view.pot)} big blinds.`;
   return (
     <div class={`table${compact ? ' compact' : ''}`} role="group" aria-label={label}>
       {view.seats.map((s, i) => {
@@ -80,7 +79,7 @@ export function Table({ view, compact }: { view: TableView; compact?: boolean })
             {s.label && <div class="act">{s.label}</div>}
           </div>,
           s.bet > 0 ? (
-            <div key={`${s.seat}-bet`} class="betchip" style={{ left: `${bx}%`, top: `${by}%` }}>
+            <div key={`${s.seat}-bet`} class="betchip" role="group" aria-label={s.seat + ' bet'} style={{ left: `${bx}%`, top: `${by}%` }}>
               {fmtBB(s.bet)}
             </div>
           ) : null,
@@ -92,7 +91,7 @@ export function Table({ view, compact }: { view: TableView; compact?: boolean })
         {view.spr !== undefined && <div class="spr">SPR {view.spr.toFixed(1)}</div>}
       </div>
       {heroCards && (
-        <div class="hero-cards" aria-label="Your cards">
+        <div class="hero-cards" role="group" aria-label="Your cards">
           <Cards cards={heroCards} />
         </div>
       )}

@@ -32,7 +32,7 @@ export function CardText({ cards }: { cards: readonly Card[] }) {
   return (
     <span>
       {cards.map((c, i) => (
-        <span key={i} class={`suit-${SUITS[suitOf(c)]}`} style={{ color: `var(--suit-${SUITS[suitOf(c)]}-text, inherit)` }}>
+        <span key={i} role="img" aria-label={RANK_LABEL(rankOf(c)) + ' of ' + SUIT_NAMES[suitOf(c)]} class={`suit-${SUITS[suitOf(c)]}`} style={{ color: `var(--suit-${SUITS[suitOf(c)]}-text, inherit)` }}>
           {RANKS[rankOf(c)]}
           {SUIT_SYMBOLS[suitOf(c)]}
           {i < cards.length - 1 ? ' ' : ''}

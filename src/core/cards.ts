@@ -14,9 +14,10 @@ export const suitOf = (c: Card): number => c & 3;
 export const makeCard = (rank: number, suit: number): Card => rank * 4 + suit;
 
 export function parseCard(s: string): Card {
+  if (s.length !== 2) throw new Error(`Bad card: ${s}`);
   const r = RANKS.indexOf(s[0].toUpperCase());
   const su = SUITS.indexOf(s[1].toLowerCase());
-  if (r < 0 || su < 0 || s.length !== 2) throw new Error(`Bad card: ${s}`);
+  if (r < 0 || su < 0) throw new Error(`Bad card: ${s}`);
   return makeCard(r, su);
 }
 

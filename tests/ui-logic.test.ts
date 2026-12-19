@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import { bandPath, dailySeries, downsample, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
 import {
   accuracy,
@@ -16,7 +16,7 @@ import {
 } from '../src/ui/format';
 import { conceptLabelFromDims, matchupName, sourceLabel } from '../src/ui/names';
 import { parseHash } from '../src/ui/router';
-import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/ui/store';
+import { DEFAULT_SETTINGS, sanitizeSettings, toast, toastStore, dismissToast } from '../src/ui/store';
 
 describe('format', () => {
   it('formats bb amounts without trailing zeros', () => {
@@ -160,6 +160,7 @@ describe('router and settings', () => {
     expect(parseHash('#/stats?tab=ev').name).toBe('stats');
     expect(parseHash('#/stats?tab=ev').query.get('tab')).toBe('ev');
     expect(parseHash('#/help?s=sync').query.get('s')).toBe('sync');
+    expect(parseHash('#/stats?x=a?b').query.get('x')).toBe('a?b');
     expect(parseHash('#/nope').name).toBe('home');
   });
   it('sanitizes stored settings', () => {
@@ -209,4 +210,16 @@ describe('dailySeries', () => {
     const pts = dailySeries(history.slice(1), now, 30, 600);
     expect(pts.find((p) => p.rating === 1540)?.t).toBe(Date.UTC(2026, 11, 16) - 600 * 60_000);
   });
+});
+
+afterEach(() => { vi.useRealTimers(); });
+
+it('keeps the update prompt when temporary notifications rotate', () => {
+  vi.useFakeTimers();
+  toast('Update', { timeout: 0 });
+  for (let i = 0; i < 5; i++) toast(String(i));
+  expect(toastStore.get().map(t => t.text)).toEqual(['Update', '2', '3', '4']);
+  vi.runAllTimers();
+  expect(toastStore.get()).toHaveLength(1);
+  dismissToast(toastStore.get()[0].id);
 });

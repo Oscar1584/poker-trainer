@@ -7,6 +7,9 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
     "strict": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": false,
     "noFallthroughCasesInSwitch": true,
     "noUnusedLocals": true,
@@ -17,5 +20,6 @@
     "types": ["vite/client", "vite-plugin-pwa/client", "node"],
     "paths": { "react": ["./node_modules/preact/compat/"], "react-dom": ["./node_modules/preact/compat/"] }
   },
+  "exclude": ["tests/zz-*"],
   "include": ["src", "tests", "content", "vite.config.ts", "scripts"]
 }

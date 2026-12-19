@@ -7,7 +7,7 @@
  */
 import type { Auth } from 'firebase/auth';
 import { firebaseConfig } from './firebase-config';
-import type { Report } from './report';
+import { reportProblems, type Report } from './report';
 
 export const reportSendingAvailable = (): boolean => !!firebaseConfig;
 
@@ -17,9 +17,15 @@ async function reportsAuth(): Promise<Auth> {
   if (!authPromise) {
     authPromise = (async () => {
       const { getApps, initializeApp } = await import('firebase/app');
-      const { initializeAuth, browserLocalPersistence } = await import('firebase/auth');
+      const { getAuth, initializeAuth, browserLocalPersistence } = await import('firebase/auth');
       const app = getApps().find((a) => a.name === 'reports') ?? initializeApp(firebaseConfig!, 'reports');
-      const auth = initializeAuth(app, { persistence: browserLocalPersistence });
+      let auth: Auth;
+      try {
+        auth = initializeAuth(app, { persistence: browserLocalPersistence });
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'auth/already-initialized') throw error;
+        auth = getAuth(app);
+      }
       await auth.authStateReady();
       return auth;
     })();
@@ -29,6 +35,8 @@ async function reportsAuth(): Promise<Auth> {
 }
 
 export async function sendReport(r: Report): Promise<void> {
+  const [problem] = reportProblems(r);
+  if (problem) throw new Error(problem);
   if (!firebaseConfig) throw new Error('Sending reports is not set up in this build.');
   const auth = await reportsAuth();
   const { signInAnonymously } = await import('firebase/auth');

@@ -3,7 +3,8 @@ import type { Card } from '../core/cards';
 import { cardToString, parseCards } from '../core/cards';
 import type { Rng } from '../core/rng';
 import { pickWeighted } from '../core/rng';
-import { canonicalPerms, permCard, solverIndex } from '../strategy/solver/store';
+import { canonicalPerms, permCard } from '../strategy/solver/suits';
+import { solverIndex } from '../strategy/solver/store';
 import type { Seat } from '../strategy/types';
 import { turnConceptTag } from './concepts';
 
@@ -39,8 +40,11 @@ export function solvedDeck(depth: number, opener: Seat): Promise<SolvedDeck | nu
     d = solverIndex().then((idx) => {
       const flops = idx && idx.depth === depth ? idx.flops[opener] : undefined;
       return flops && Object.keys(flops).length ? makeDeck(flops) : null;
-    });
+    }).catch(() => null);
     decks.set(key, d);
+    void d.then(deck => {
+      if (!deck && decks.get(key) === d) decks.delete(key);
+    });
   }
   return d;
 }

@@ -6,7 +6,7 @@
  * Versioning: every event carries `schemaVersion`. New fields may be added as optional without a
  * bump; a breaking change bumps the version and derive learns to read both.
  */
-import type { ActionId, Confidence, Grade, Module, NodeId, Seat, Spot, Street } from '../strategy/types';
+import type { StrategyResult, ActionId, Confidence, Grade, Module, NodeId, Seat, Spot, Street } from '../strategy/types';
 
 export const SCHEMA_VERSION = 1 as const;
 
@@ -60,6 +60,7 @@ export interface DecisionEvent extends EventBase {
   grade: Grade;
   /** bb lost vs the best action (>= 0). */
   evLoss: number;
+  source?: StrategyResult['source'];
   bestId: ActionId;
   confidence: Confidence;
   answerMs: number;

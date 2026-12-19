@@ -462,3 +462,14 @@ describe('performance', () => {
     expect(ms).toBeLessThan(1500 * SLOW);
   });
 });
+
+it('starts at the first valid minute when the clock jumps over midnight', () => {
+  const boundary = Date.UTC(2026, 2, 29);
+  const transition = boundary - 45 * 60000;
+  expect(bucketStart(boundary + 3600000, 'day', t => t < transition ? 30 : 90).start).toBe(transition);
+});
+
+it('takes the first midnight when an offset change repeats the hour', () => {
+  const boundary = Date.UTC(2026, 9, 25);
+  expect(bucketStart(boundary + 3600000, 'day', t => t < boundary ? 60 : 0).start).toBe(boundary - 3600000);
+});

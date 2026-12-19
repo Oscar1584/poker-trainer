@@ -2,6 +2,11 @@
 import { actionsAny, nodeContextAny, strategyAny } from './postflop/router';
 import type { StrategyRequest, StrategyResponse } from './client';
 
+import { fetchLoader } from '../data/solver-loader';
+import { setSolverLoader } from './solver/store';
+
+setSolverLoader(fetchLoader);
+
 /** Strategy worker: answers spots off the main thread (solver data when solved, the model otherwise). */
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 

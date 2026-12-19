@@ -248,7 +248,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
         <p>
           You see everything that will be sent before you send it. It contains no personal details unless you type them. Each report becomes a public issue on
           the project's{' '}
-          <a href="https://github.com/Oscar1584/poker-trainer/issues" target="_blank" rel="noopener">
+          <a href="https://github.com/Oscar1584/poker-trainer/issues" target="_blank" rel="noopener noreferrer">
             GitHub page
           </a>
           , where anyone can help with it. You can add your GitHub username so people can ask you follow-up questions.

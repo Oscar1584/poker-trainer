@@ -45,7 +45,7 @@ export interface Report {
 declare const __APP_VERSION__: string;
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 
-const clip = (s: string, max: number): string => (s.length <= max ? s : s.slice(0, max - 1).trimEnd() + '…');
+const clip = (s: string, max: number): string => (s.length <= max ? s : s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…');
 
 export function categoryLabel(id: ReportCategory): string {
   return REPORT_CATEGORIES.find((c) => c.id === id)?.label ?? 'Other';
@@ -114,7 +114,10 @@ export function buildReport(input: ReportInput): Report {
 /** Problems that stop a report from being sent, in words; empty when it is fine. */
 export function reportProblems(r: Report): string[] {
   const out: string[] = [];
-  if (!r.text) out.push('Please describe the problem or idea.');
+  if (!r.text.trim()) out.push('Please describe the problem or idea.');
+  for (const key of Object.keys(REPORT_LIMITS) as (keyof typeof REPORT_LIMITS)[]) {
+    if ((r[key]?.length ?? 0) > REPORT_LIMITS[key]) out.push(`Report ${key} is too long.`);
+  }
   if (r.github && !GITHUB_USER.test(r.github)) out.push('That GitHub username is not valid. Leave it empty to stay anonymous.');
   return out;
 }
