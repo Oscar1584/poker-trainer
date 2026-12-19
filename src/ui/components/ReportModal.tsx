@@ -38,14 +38,13 @@ export default function ReportModal({ feedback, onClose }: { feedback?: Feedback
       setBusy(false);
     }
   };
-  const openGithub = () => window.open(issueUrl(report), '_blank', 'noopener');
 
   if (step === 'sent')
     return (
-      <Modal title="Thanks for the report" onClose={onClose}>
+      <Modal key="sent" title="Thanks for the report" onClose={onClose}>
         <p>It will appear as a public issue on the project's GitHub page within about an hour, where anyone can help with it.</p>
         <div class="row modal-actions">
-          <a class="btn ghost" href={ISSUES_URL} target="_blank" rel="noopener">
+          <a class="btn ghost" href={ISSUES_URL} target="_blank" rel="noopener noreferrer">
             See the issues
           </a>
           <span class="spacer" />
@@ -58,7 +57,7 @@ export default function ReportModal({ feedback, onClose }: { feedback?: Feedback
 
   if (step === 'check')
     return (
-      <Modal title="Check what will be sent" onClose={onClose}>
+      <Modal key="check" title="Check what will be sent" onClose={() => !busy && onClose()}>
         <p class="muted">
           This is everything that will be sent. It will be posted publicly as an issue on the project's GitHub page. It has no personal details unless you typed
           them.
@@ -71,9 +70,10 @@ export default function ReportModal({ feedback, onClose }: { feedback?: Feedback
             Back
           </button>
           <span class="spacer" />
-          <button class={`btn${canSend ? ' ghost' : ' primary'}`} onClick={openGithub} disabled={busy}>
+          <a class={`btn${canSend ? ' ghost' : ' primary'}`} href={busy ? undefined : issueUrl(report)}
+            target="_blank" rel="noopener noreferrer" aria-disabled={busy}>
             Open on GitHub instead
-          </button>
+          </a>
           {canSend && (
             <button class="btn primary" onClick={() => void send()} disabled={busy}>
               {busy ? <span class="spinner light" /> : 'Send'}

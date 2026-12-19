@@ -1,5 +1,5 @@
 import type { ComponentType } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
 import { Home } from './screens/Home';
 import { type RouteName, useRoute } from './router';
 import { dismissToast, toastStore, useStore } from './store';
@@ -15,40 +15,29 @@ const LAZY: Partial<Record<RouteName, Loader>> = {
   help: () => import('./screens/Help'),
 };
 
-export const preloadScreen = (name: RouteName): void => void LAZY[name]?.();
+export const preloadScreen = (name: RouteName): void => void LAZY[name]?.().catch(() => undefined);
 
-function LazyScreen({ name, query }: { name: RouteName; query: URLSearchParams }) {
-  const [state, setState] = useState<{ name: RouteName; C: ComponentType<{ query: URLSearchParams }> } | { error: string } | null>(null);
+// Keyed by route so navigation clears both load errors and render errors.
+function Screen({ name, query }: { name: RouteName; query: URLSearchParams }) {
+  const [error] = useErrorBoundary();
+  const [Page, setPage] = useState<ComponentType<{ query: URLSearchParams }> | 'failed' | null>(null);
   useEffect(() => {
-    let alive = true;
-    LAZY[name]!().then(
-      (m) => alive && setState({ name, C: m.default }),
-      (err) => alive && setState({ error: String(err?.message ?? err) }),
+    let active = true;
+    LAZY[name]?.().then(
+      m => active && setPage(() => m.default),
+      () => active && setPage('failed'),
     );
-    return () => {
-      alive = false;
-    };
+    return () => { active = false; };
   }, [name]);
-  if (state && 'error' in state)
-    return (
-      <div class="page">
-        <div class="panel">
-          <p>This screen could not be loaded. Check your connection and try again.</p>
-          <p class="note">{state.error}</p>
-          <button class="btn" onClick={() => location.reload()}>
-            Reload
-          </button>
-        </div>
-      </div>
-    );
-  if (!state || state.name !== name)
-    return (
-      <div class="page center-load">
-        <span class="spinner" aria-label="Loading" />
-      </div>
-    );
-  const C = state.C;
-  return <C query={query} />;
+  if (error || Page === 'failed') return (
+    <main class="page">
+      <h1>This screen could not open</h1>
+      <button class="btn primary" onClick={() => location.reload()}>Reload</button>
+      <a class="btn" href="#/">Return to training</a>
+    </main>
+  );
+  if (name === 'home') return <Home />;
+  return Page ? <Page query={query} /> : <main class="page center-load"><span class="spinner" aria-label="Loading" /></main>;
 }
 
 const NAV: { name: RouteName; label: string; href: string }[] = [
@@ -107,12 +96,21 @@ function Toasts() {
 export function App() {
   const route = useRoute();
   useEffect(() => {
+    const name = route.name === 'home' ? 'Train' : route.name.charAt(0).toUpperCase() + route.name.slice(1);
+    document.title = name + ' · Poker Trainer';
     window.scrollTo(0, 0);
   }, [route.name]);
   return (
     <>
+      {route.name !== 'session' && <button class="skip" onClick={() => {
+        const main = document.querySelector('main');
+        if (main) {
+          main.tabIndex = -1;
+          main.focus();
+        }
+      }}>Skip to content</button>}
       {route.name !== 'session' && <TopBar route={route.name} />}
-      {route.name === 'home' ? <Home /> : <LazyScreen name={route.name} query={route.query} />}
+      <Screen key={route.name} name={route.name} query={route.query} />
       <Toasts />
     </>
   );

@@ -1,3 +1,4 @@
+import { rngFromString, shuffle } from '../core/rng';
 import { handClassOf } from '../core/hands';
 import type { RfiSeat } from '../core/rangedata';
 import { villainOf } from '../strategy/game';
@@ -56,17 +57,21 @@ function preflopQuestions(result: StrategyResult, spot: Spot): GuidedQuestion[] 
         familyLine,
     });
     const w = pct(width);
-    const choices = [Math.max(5, Math.round(w * 0.5)), w, Math.min(90, Math.round(w * 1.8))];
+    const rng = rngFromString(spot.id);
+    // Vary the numerical rank as well as the screen position of the right answer.
+    const alternatives = shuffle(rng, [0.4, 0.65, 1.4, 1.8].map(f => Math.min(95, Math.round(w * f))));
+    const choices = [alternatives[0], w, alternatives[1]];
     out.push({
       id: 'range_width',
-      prompt: `Roughly how wide is the ${seat} opening range at 30bb?`,
-      options: choices.map((c, i) => ({ id: ['narrow', 'right', 'wide'][i], label: `About ${c}% of hands` })),
+      prompt: `Roughly how wide is the ${seat} opening range at ${spot.depth}bb?`,
+      options: shuffle(rng, choices.map((c, i) => ({ id: ['alternative1', 'right', 'alternative2'][i], label: `About ${c}% of hands` }))),
       correctId: 'right',
       explain: `${seat} opens about ${w}% of hands. Every seat further back opens wider, because fewer players are left to wake up with a strong hand.`,
     });
     return out;
   }
-  const potOdds = (result.facts.potOdds as number) ?? 0.203;
+  const total = Math.round((spot.pot + spot.toCall) * 100) / 100;
+  const potOdds = result.facts.potOdds ?? spot.toCall / total;
   const po = Math.round(potOdds * 1000) / 10;
   const opts = [20, 30, 40];
   const nearest = opts.reduce((a, b) => (Math.abs(b - po) < Math.abs(a - po) ? b : a));
@@ -75,7 +80,7 @@ function preflopQuestions(result: StrategyResult, spot: Spot): GuidedQuestion[] 
     prompt: 'What price is the BB getting?',
     options: opts.map((o) => ({ id: `p${o}`, label: `Needs about ${o}% equity` })),
     correctId: `p${nearest}`,
-    explain: `You call 1.2bb to win a 5.9bb pot: 1.2 / 5.9 = ${po}%. The ante and the blind you already posted make the price very good.`,
+    explain: `You call ${spot.toCall}bb to win a ${total}bb pot: ${spot.toCall} / ${total} = ${po}%. The ante and the blind you already posted make the price very good.`,
   });
   const kind = (id: ActionId) => (id === 'fold' ? 'fold' : id === 'call' ? 'call' : 'reraise');
   const correct = kind(result.bestId);
@@ -95,7 +100,7 @@ function preflopQuestions(result: StrategyResult, spot: Spot): GuidedQuestion[] 
         ? `Fold: with ${heroEq}% equity out of position, ${hand} doesn't realise enough to call.`
         : correct === 'call'
           ? `Call: ${hand} has ${heroEq}% equity against the ${spot.opener} range, enough to defend, but it doesn't want all the chips in now.`
-          : `${actionWord(result.bestId) === 'jam' ? 'Jam' : '3-bet'}: at 30bb a re-raise commits you, and ${hand} is strong enough (or blocks enough) to want that.`) +
+          : `${actionWord(result.bestId) === 'jam' ? 'Jam' : '3-bet'}: at ${spot.depth}bb a re-raise commits you, and ${hand} is strong enough (or blocks enough) to want that.`) +
       (alsoOk.length ? ` (${alsoOk.join(' or ')} is also accepted.)` : ''),
   });
   return out;
@@ -148,8 +153,7 @@ function postflopQuestions(result: StrategyResult, spot: Spot): GuidedQuestion[]
   }
   const plan = handPlan(result);
   if (plan) {
-    const ids: HandPlan[] = ['value', 'protection', 'bluff', 'bluff_catch', 'give_up'];
-    if (plan === 'draw') ids.splice(4, 0, 'draw');
+    const ids: HandPlan[] = ['value', 'protection', 'bluff', 'bluff_catch', 'draw', 'give_up'];
     const cls = (f.heroHandClass as string) ?? 'your hand';
     out.push({
       id: 'hand_wants',

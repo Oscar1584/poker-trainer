@@ -1,3 +1,4 @@
+import { hashString } from '../../core/rng';
 import phrases from '../../../content/explanations/coach.json';
 import { RANKS, SUIT_SYMBOLS, rankOf, suitOf } from '../../core/cards';
 import { actionKind, kindFreq } from '../grade';
@@ -59,11 +60,6 @@ const NAME_MIN = 0.08;
 const WORD_BUDGET = 110;
 const UNPAIRED = new Set(['ace-high', 'king-high', 'hands with nothing', 'lower unpaired hands', 'higher unpaired hands', 'other unpaired hands']);
 
-function hash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
 
 /** Fill {name} placeholders; null when a value is missing or empty (the sentence is then skipped). */
 function fillStrict(t: string, vars: Vars): string | null {
@@ -246,7 +242,7 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
     villain,
     bestNoun: noun(best),
     Best: upper(noun(best)),
-    gapBest: `${bb(Math.max(0, best.ev - Math.max(...r.actions.filter((a) => a.id !== best.id).map((a) => a.ev), -Infinity)))}bb`,
+    gapBest: r.actions.length < 2 ? '' : `${bb(Math.max(0, best.ev - Math.max(...r.actions.filter((a) => a.id !== best.id).map((a) => a.ev), -Infinity)))}bb`,
     chosen: gerund(chosen),
     Chosen: upper(gerund(chosen)),
     behind,
@@ -300,7 +296,7 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   const pick = (group: Group, key: string, extra: Vars = {}): string => {
     // The opening line already gave the cost of the player's choice: don't repeat it.
     const variants = (group[key] ?? []).map((t) => (extra.noGap ? t.replace(/ \(\{gapWord\}\)/g, '') : t));
-    const start = variants.length ? hash(`${seed}|${key}`) % variants.length : 0;
+    const start = variants.length ? hashString(`${seed}|${key}`) % variants.length : 0;
     for (let k = 0; k < variants.length; k++) {
       const t = fillStrict(variants[(start + k) % variants.length], { ...vars, ...extra });
       if (t) return t;

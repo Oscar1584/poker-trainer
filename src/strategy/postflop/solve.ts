@@ -260,6 +260,7 @@ export function groupOf(p: PostflopParams, hc: HandClass, pct: number, eq: numbe
   if (pct >= g.mediumPct && eq >= g.mediumMinEq) return G_MEDIUM;
   if (g.mediumAbsEq !== undefined && made && eq >= g.mediumAbsEq) return G_MEDIUM;
   if (NO_PAIR.has(hc.made)) return G_AIR;
+  // Pairs stay weak even at low equity. The threshold only applies when playing the board.
   return eq >= g.weakMinEq || hc.made !== 'board_plays' ? G_WEAK : G_AIR;
 }
 
@@ -524,8 +525,8 @@ export function boardFacts(tree: StreetTree, ip: SideData, bb: SideData, prep: P
   const totI = ip.w.reduce((a, b) => a + b, 0);
   const totB = bb.w.reduce((a, b) => a + b, 0);
   const items: { s: number; x: number }[] = [];
-  for (let i = 0; i < ip.n; i++) items.push({ s: prep.strengthNow[ip.combo[i]], x: ip.w[i] / totI / 2 });
-  for (let j = 0; j < bb.n; j++) items.push({ s: prep.strengthNow[bb.combo[j]], x: bb.w[j] / totB / 2 });
+  for (let i = 0; totI > 0 && i < ip.n; i++) items.push({ s: prep.strengthNow[ip.combo[i]], x: ip.w[i] / totI / 2 });
+  for (let j = 0; totB > 0 && j < bb.n; j++) items.push({ s: prep.strengthNow[bb.combo[j]], x: bb.w[j] / totB / 2 });
   items.sort((a, b) => b.s - a.s);
   let acc = 0;
   let threshold = items.length ? items[0].s : 0;
@@ -1156,13 +1157,13 @@ export interface BbIter {
  * The bettor's smoothed answers for every entry. `reach`: see evalIp. `checkValue` (per entry)
  * replaces the EV of the root check where the check leads into another tree (the turn probe tree).
  */
-export function ipIterate(plan: Plan, ip: SideData, bbT: BbTables, widen = 1, reach: Float64Array | null = null, checkValue: Float64Array | null = null): IpIter {
+export function ipIterate(plan: Plan, ip: SideData, bbT: BbTables, widen = 1, reach: Float64Array | null = null, checkValue: Float64Array | null = null, reuse?: IpIter): IpIter {
   const tree = plan.tree;
   const A0 = plan.A0;
-  const sigma = new Float64Array(ip.n * A0);
-  const cbetEv = new Float64Array(ip.n * A0);
-  const tau = plan.bets.map((b) => (b ? b.xr.map((x) => (x ? new Float64Array(ip.n * x.L) : null)) : []));
-  const tauEv = plan.bets.map((b) => (b ? b.xr.map((x) => (x ? new Float64Array(ip.n * x.L) : null)) : []));
+  const sigma = reuse?.sigma ?? new Float64Array(ip.n * A0);
+  const cbetEv = reuse?.cbetEv ?? new Float64Array(ip.n * A0);
+  const tau = reuse?.tau ?? plan.bets.map((b) => (b ? b.xr.map((x) => (x ? new Float64Array(ip.n * x.L) : null)) : []));
+  const tauEv = reuse?.tauEv ?? plan.bets.map((b) => (b ? b.xr.map((x) => (x ? new Float64Array(ip.n * x.L) : null)) : []));
   const out = newIpOut(plan);
   const row: Row = { E: ip.E, C: ip.C, off: 0, rc: 0 };
   const checkIdx = tree.ipActs.findIndex((a) => a.action.kind === 'check');
@@ -1219,12 +1220,12 @@ export function ipTablesFrom(plan: Plan, ip: SideData, sigma: Float64Array, tau:
   return { bet, xr };
 }
 
-export function bbIterate(plan: Plan, bb: SideData, ipT: IpTables, widen = 1): BbIter {
+export function bbIterate(plan: Plan, bb: SideData, ipT: IpTables, widen = 1, reuse?: BbIter): BbIter {
   const A0 = plan.A0;
-  const rho = plan.bets.map((b) => (b ? new Float64Array(bb.n * b.L) : null));
-  const rhoEv = plan.bets.map((b) => (b ? new Float64Array(bb.n * b.L) : null));
-  const kappa = plan.bets.map((b) => (b ? b.xr.map((x) => (x && x.X.jam ? new Float64Array(bb.n * 2) : null)) : []));
-  const kappaEv = plan.bets.map((b) => (b ? b.xr.map((x) => (x && x.X.jam ? new Float64Array(bb.n * 2) : null)) : []));
+  const rho = reuse?.rho ?? plan.bets.map((b) => (b ? new Float64Array(bb.n * b.L) : null));
+  const rhoEv = reuse?.rhoEv ?? plan.bets.map((b) => (b ? new Float64Array(bb.n * b.L) : null));
+  const kappa = reuse?.kappa ?? plan.bets.map((b) => (b ? b.xr.map((x) => (x && x.X.jam ? new Float64Array(bb.n * 2) : null)) : []));
+  const kappaEv = reuse?.kappaEv ?? plan.bets.map((b) => (b ? b.xr.map((x) => (x && x.X.jam ? new Float64Array(bb.n * 2) : null)) : []));
   const out = newBbOut(plan);
   const row: Row = { E: bb.E, C: bb.C, off: 0, rc: 0 };
   for (let j = 0; j < bb.n; j++) {
@@ -1353,7 +1354,7 @@ export function aggIp(tree: StreetTree, ip: SideData, sigma: Float64Array): numb
     tot += ip.w[i];
     for (let a = 0; a < A0; a++) out[a] += ip.w[i] * sigma[i * A0 + a];
   }
-  return out.map((x) => x / tot);
+  return tot > 0 ? out.map((x) => x / tot) : out;
 }
 
 export function aggRows(w: Float64Array, reach: Float64Array | null, f: Float64Array, L: number): number[] {
@@ -1381,7 +1382,10 @@ export function preparedFor(board: readonly Card[]): PreparedBoard {
   const key = board.join(',');
   const hit = prepCache.find((e) => e.key === key);
   if (hit) {
-    prepCache = [hit, ...prepCache.filter((e) => e !== hit)];
+    if (prepCache[0] !== hit) {
+      prepCache.splice(prepCache.indexOf(hit), 1);
+      prepCache.unshift(hit);
+    }
     return hit.prep;
   }
   const prep = prepareBoard(board);
@@ -1426,16 +1430,16 @@ export function runPasses(plan: Plan, ip: SideData, bb: SideData, facts: BoardFa
   for (let k = 1; k <= K; k++) {
     const wk = Math.pow(k, power);
     W += wk;
-    const bbIt = bbIterate(plan, bb, ipAvg, widen);
+    // Every combo row is overwritten. Alternate two buffers to retain the previous pass for oscillation checks.
+    const bbIt: BbIter = bbIterate(plan, bb, ipAvg, widen, prevBb ?? undefined);
     bbAvg = bbAvg ? avgBb(bbAvg, bbIt.tables, wk, W) : cloneBb(bbIt.tables);
     prevBb = lastBb;
     lastBb = bbIt;
-    const ipIt = ipIterate(plan, ip, bbAvg, widen);
+    const ipIt: IpIter = ipIterate(plan, ip, bbAvg, widen, null, null, k === K ? undefined : lastIp ?? undefined);
     ipAvg = k === 1 ? cloneIp(ipIt.tables) : avgIp(ipAvg, ipIt.tables, wk, W);
-    const agg = aggIp(tree, ip, ipIt.sigma);
-    if (k === K && prevIpAgg) oscCbet = maxDiff(agg, prevIpAgg);
+    if (k === K && prevIpAgg) oscCbet = maxDiff(aggIp(tree, ip, ipIt.sigma), prevIpAgg);
     if (k === K - 1) {
-      prevIpAgg = agg;
+      prevIpAgg = aggIp(tree, ip, ipIt.sigma);
       prevIp = ipIt;
     }
     lastIp = ipIt;

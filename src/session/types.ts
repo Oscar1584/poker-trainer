@@ -1,3 +1,4 @@
+import type { Explanation } from '../strategy/explanation';
 import type { Card } from '../core/cards';
 import type { LegalAction } from '../strategy/actions';
 import type { ActionId, Grade, GradeResult, Module, NodeId, Seat, Spot, StrategyResult } from '../strategy/types';
@@ -8,6 +9,7 @@ export type Style = 'guided' | 'quick';
 export type Variant = 'new' | 'review' | 'relearn_exact' | 'rated';
 
 export interface SessionOptions {
+  depth?: number;
   mode: Mode;
   style: Style;
   /** Modules to draw from; 'hand' = full-hand mode (preflop -> flop -> turn). */
@@ -56,17 +58,7 @@ export interface PresentedSpot {
   index: number;
 }
 
-export interface Explanation {
-  headline: string; // e.g. "Best: bet 33%. You checked: acceptable (−0.04bb)."
-  short: string[]; // 2–4 bullets shown first (or paragraphs when prose is set)
-  /** One rule to take to the table, shown under the main text. */
-  rule?: string;
-  /** short holds paragraphs of prose rather than bullets. */
-  prose?: boolean;
-  detail: string[]; // more detail
-  yourChoice: string; // why the chosen action was better/worse
-  caveats: string[]; // e.g. "Estimate (model v1)", "BB range unverified"
-}
+export type { Explanation } from '../strategy/explanation';
 
 export interface Feedback {
   presented: PresentedSpot;

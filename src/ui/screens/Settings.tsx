@@ -7,11 +7,12 @@ import { Cards } from '../components/PlayingCard';
 import { useSyncStatus } from '../components/SyncChip';
 import { invalidateData, loadData } from '../data';
 import { dateRange, fmtAgo, fmtDateTime, toDateInput } from '../format';
-import { type ExportFormat, type ExportScope, type SyncModule, loadExport, loadSync } from '../integrations';
+import type { ExportFormat, ExportScope } from '../../data/export';
 import { sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
 
 export default function SettingsScreen() {
   const s = useStore(settingsStore);
+  const sync = useSyncStatus();
   return (
     <main class="page settings">
       <h1>Settings</h1>
@@ -68,27 +69,26 @@ export default function SettingsScreen() {
         </div>
       </section>
 
-      <SyncSection />
+      <SyncSection {...sync} />
       <ExportSection />
       <ImportSection />
-      <ResetSection />
+      {sync.mod && <ResetSection {...sync} />}
       <AboutSection />
     </main>
   );
 }
 
-function SyncSection() {
-  const [mod, setMod] = useState<SyncModule | null | undefined>(undefined);
-  const { status } = useSyncStatus();
+function SyncSection({ mod, status, available }: ReturnType<typeof useSyncStatus>) {
+  const [pending, setPending] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (mod?.currentUser()) void mod.pendingSyncCount().then(n => active && setPending(n), () => active && setPending(null));
+    return () => { active = false; };
+  }, [mod, status]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [, force] = useState(0);
-  useEffect(() => {
-    void loadSync().then((m) => setMod(m));
-  }, []);
-
   if (mod === undefined)
     return (
       <section class="panel">
@@ -96,13 +96,12 @@ function SyncSection() {
         <span class="spinner tiny" />
       </section>
     );
-  const available = !!mod && safe(() => mod.syncAvailable(), false);
-  const user = available ? safe(() => mod!.currentUser(), null) : null;
+  const user = mod?.currentUser();
 
   return (
     <section class="panel">
       <h2>Sync between devices</h2>
-      {!available ? (
+      {!mod ? <p class="wrong">Could not load sync. Reload before resetting your progress.</p> : !available ? (
         <p class="muted">
           Sync is not set up in this build, so your progress stays on this device. Use export and import to move it, or see{' '}
           <a href="#/help?s=sync">how to set up sync</a>.
@@ -115,8 +114,10 @@ function SyncSection() {
           <p class="note">
             Status: {status?.state ?? 'off'}
             {status?.lastSync ? ` · last sync ${fmtAgo(status.lastSync, Date.now())}` : ''}
+            {pending !== null && pending > 0 && ` · ${pending} waiting to sync`}
             {status?.error ? ` · ${status.error}` : ''}
           </p>
+          {!!status?.oversized && <p class="wrong">{status.oversized} events are too large to sync. Export a backup to keep a copy.</p>}
           <div class="row">
             <button
               class="btn"
@@ -124,8 +125,7 @@ function SyncSection() {
               onClick={async () => {
                 setBusy(true);
                 try {
-                  const r = await mod!.syncNow();
-                  if (r.pulled > 0) invalidateData();
+                  const r = await mod.syncNow();
                   toast(`Synced: ${r.pushed} sent, ${r.pulled} received.`);
                 } catch (e) {
                   toast(`Sync failed: ${(e as Error)?.message ?? e}`, { timeout: 6000 });
@@ -136,15 +136,7 @@ function SyncSection() {
             >
               {busy ? <span class="spinner tiny" /> : 'Sync now'}
             </button>
-            <button
-              class="btn ghost"
-              onClick={async () => {
-                await mod!.signOut();
-                force((x) => x + 1);
-              }}
-            >
-              Sign out
-            </button>
+            <button class="btn ghost" onClick={() => void mod.signOut()}>Sign out</button>
           </div>
         </>
       ) : (
@@ -155,9 +147,8 @@ function SyncSection() {
             setBusy(true);
             setErr(null);
             try {
-              await mod!.signIn(email, password);
+              await mod.signIn(email, password);
               setPassword('');
-              force((x) => x + 1);
               toast('Signed in. Syncing…');
             } catch (e2) {
               setErr(String((e2 as Error)?.message ?? e2));
@@ -205,9 +196,10 @@ function ExportSection() {
       setLastSession({ id: active.controller.sessionId, t: active.startedAt });
       return;
     }
+    let alive = true;
     void loadData()
       .then((d) => {
-        if (d.demo) return;
+        if (!alive || d.demo) return;
         let best: { id: string; t: number } | null = null;
         for (const s of d.state.evLoss.bySession.values()) {
           const t = s.startT ?? s.firstT;
@@ -216,16 +208,13 @@ function ExportSection() {
         setLastSession(best);
       })
       .catch(() => undefined);
+    return () => { alive = false; };
   }, [active]);
 
   const run = async () => {
     setBusy(true);
     try {
-      const mod = await loadExport();
-      if (!mod) {
-        toast('Export is not available in this build yet.');
-        return;
-      }
+      const mod = await import('../../data/export');
       let opts: { scope: ExportScope; sessionId?: string; from?: number; to?: number } = { scope };
       if (scope === 'session') {
         if (!lastSession) throw new Error('No session to export yet');
@@ -235,7 +224,7 @@ function ExportSection() {
         if (!r) throw new Error('Pick both dates');
         opts = { scope, ...r };
       }
-      const file = await mod.exportData(opts, format === 'backup' ? 'backup' : format);
+      const file = await mod.exportData(opts, format);
       downloadText(file.filename, file.mime, file.text);
     } catch (err) {
       toast(`Export failed: ${(err as Error)?.message ?? err}`, { timeout: 5000 });
@@ -321,11 +310,10 @@ function ImportSection() {
             if (!file) return;
             setBusy(true);
             try {
-              const mod = await loadExport();
-              if (!mod) throw new Error('Import is not available in this build yet');
+              const mod = await import('../../data/export');
               const r = await mod.importBackup(await file.text());
               invalidateData();
-              toast(`Imported ${r.added} new events.`);
+              toast(`Imported ${r.added} new events.${r.skipped ? ' Skipped ' + r.skipped + ' invalid entries.' : ''}`);
             } catch (err) {
               toast(`Import failed: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
             } finally {
@@ -339,19 +327,17 @@ function ImportSection() {
   );
 }
 
-function ResetSection() {
+function ResetSection({ mod, available }: ReturnType<typeof useSyncStatus>) {
   const [confirm, setConfirm] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [mod, setMod] = useState<SyncModule | null>(null);
   const [alsoServer, setAlsoServer] = useState(true);
-  useEffect(() => {
-    void loadSync().then((m) => setMod(m));
-  }, []);
-  const syncUser = mod && safe(() => mod.syncAvailable(), false) ? safe(() => mod.currentUser(), null) : null;
+  const [blocked, setBlocked] = useState(false);
+  const syncUser = available ? mod?.currentUser() : null;
   const reset = async () => {
     setBusy(true);
     let paused = false;
+    let serverDeleted = false;
     try {
       if (mod && syncUser) {
         // Stop syncing first, or a sync could refill this device (or hold the database open) while it is deleted.
@@ -359,12 +345,13 @@ function ResetSection() {
         paused = true;
         if (alsoServer) {
           try {
-            await mod.deleteRemoteLogs();
+            await mod.deleteRemoteLogs(syncUser.uid);
+            serverDeleted = true;
           } catch (err) {
             // Nothing has been deleted on this device yet, so a failed server delete changes nothing.
             mod.resumeSync();
             paused = false;
-            toast(`Could not delete the synced copy: ${(err as Error)?.message ?? err}. Nothing was deleted.`, { timeout: 9000 });
+            toast(`Could not delete the synced copy: ${(err as Error)?.message ?? err}. Local history was kept.`, { timeout: 9000 });
             setBusy(false);
             return;
           }
@@ -374,24 +361,23 @@ function ResetSection() {
       await db.closeDb();
       await new Promise<void>((res, rej) => {
         const req = indexedDB.deleteDatabase(db.DB_NAME);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        req.onsuccess = () => {
-          if (timer) clearTimeout(timer);
-          res();
-        };
+        // A blocked delete cannot be cancelled. Wait for the actual outcome before resuming sync.
+        req.onsuccess = () => res();
         req.onerror = () => rej(req.error);
-        // Another open copy of the app holds the database: it closes itself when asked, so give it a moment.
-        req.onblocked = () => {
-          timer = setTimeout(() => rej(new Error('Close the app in other tabs and try again')), 8000);
-        };
+        req.onblocked = () => setBlocked(true);
       });
-      for (const k of Object.keys(localStorage)) if (k.startsWith('pt.')) localStorage.removeItem(k);
+      try {
+        for (const k of Object.keys(localStorage)) if (k.startsWith('pt.')) localStorage.removeItem(k);
+      } catch {
+        // IndexedDB is already clear even if the settings mirror is blocked.
+      }
       sessionStore.set(null);
       location.hash = '#/';
       location.reload();
     } catch (err) {
       if (paused) mod?.resumeSync();
-      toast(`Reset failed: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
+      setBlocked(false);
+      toast(`${serverDeleted ? 'Synced copy deleted. Local reset failed' : 'Reset failed'}: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
       setBusy(false);
     }
   };
@@ -402,7 +388,7 @@ function ResetSection() {
         Deletes every decision, flag and setting stored on this device
         {syncUser ? ', and (if you leave the box ticked) the copy in your sync account' : ''}. Export a backup first if you might want it back.
       </p>
-      <button class="btn danger-btn" onClick={() => setConfirm(true)}>
+      <button class="btn danger-btn" onClick={() => { setText(''); setConfirm(true); }}>
         Reset data…
       </button>
       {confirm && (
@@ -411,7 +397,7 @@ function ResetSection() {
           {syncUser ? (
             <>
               <label class="row">
-                <input type="checkbox" checked={alsoServer} onChange={(e) => setAlsoServer((e.target as HTMLInputElement).checked)} />
+                <input type="checkbox" disabled={busy} checked={alsoServer} onChange={(e) => setAlsoServer((e.target as HTMLInputElement).checked)} />
                 <span>Also delete the synced copy in your account ({syncUser.email})</span>
               </label>
               <p class="note">
@@ -425,6 +411,7 @@ function ResetSection() {
             Type RESET to confirm
             <input type="text" value={text} autocomplete="off" onInput={(e) => setText((e.target as HTMLInputElement).value)} />
           </label>
+          {blocked && <p role="status">Close Poker Trainer in other tabs to finish deleting your data.</p>}
           <div class="row modal-actions">
             <span class="spacer" />
             <button class="btn ghost" disabled={busy} onClick={() => setConfirm(false)}>
@@ -449,12 +436,4 @@ function AboutSection() {
       <ReportButton class="btn" />
     </section>
   );
-}
-
-function safe<T>(fn: () => T, fallback: T): T {
-  try {
-    return fn();
-  } catch {
-    return fallback;
-  }
 }

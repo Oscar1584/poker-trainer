@@ -127,6 +127,9 @@ const encoder = new TextEncoder();
  * part. Events leave the outbox only after the write holding them has succeeded; the first failed
  * write stops the push (the error propagates) and everything not yet written stays queued.
  */
+// Immutable events that cannot fit remain available for backup and manual retries.
+const oversized = new Set<string>();
+
 export async function pushOutbox(env: SyncEnv): Promise<number> {
   const { remote, uid, dbName } = env;
   const limits = { ...SYNC_LIMITS, ...env.limits };
@@ -151,7 +154,7 @@ export async function pushOutbox(env: SyncEnv): Promise<number> {
 
     const flush = async (): Promise<void> => {
       if (batch.length === 0) return;
-      const entries: Record<string, string> = {};
+      const entries: Record<string, string> = Object.create(null);
       for (const b of batch) entries[b.id] = b.json;
       const count = fill.n + batch.length;
       await remote.writeDayDoc(uid, dayDocId(day, device, fill.part), { device, day, events: entries, count });
@@ -171,8 +174,12 @@ export async function pushOutbox(env: SyncEnv): Promise<number> {
     for (const e of byDay.get(day)!) {
       const json = JSON.stringify(e);
       // Field name + string value + per-field overhead, in UTF-8 bytes.
-      const size = encoder.encode(json).length + e.id.length + 16;
-      if (size > limits.partMaxBytes) continue; // cannot be stored in any document; stays queued
+      const size = encoder.encode(json).length + encoder.encode(e.id).length + 16;
+      if (size > limits.partMaxBytes) {
+        if (!dbName) oversized.add(e.id);
+        continue;
+      }
+      if (!dbName) oversized.delete(e.id);
       if (fill.n + batch.length + 1 > limits.partMaxEvents || fill.bytes + batchBytes + size > limits.partMaxBytes) {
         await flush();
         fill = { part: fill.part + 1, n: 0, bytes: 0 };
@@ -290,7 +297,7 @@ async function importFirestore() {
 
 async function importFirebase(config: FirebaseOptions): Promise<Fb> {
   const [appMod, authMod, fs] = await Promise.all([importApp(), importAuth(), importFirestore()]);
-  const app = appMod.getApps()[0] ?? appMod.initializeApp(config);
+  const app = appMod.getApps().find(app => app.name === '[DEFAULT]') ?? appMod.initializeApp(config);
   // initializeAuth (not getAuth) with no popup/redirect resolver keeps the bundle small and works
   // in an installed iOS web app; the session is kept in IndexedDB.
   const auth = authMod.initializeAuth(app, { persistence: authMod.indexedDBLocalPersistence });
@@ -391,6 +398,8 @@ export interface SyncStatus {
   state: SyncState;
   lastSync?: number;
   error?: string;
+  oversized?: number;
+  pulled?: number;
 }
 
 /** Automatic syncs run at most this often while the app is in use. */
@@ -398,7 +407,8 @@ export const AUTO_SYNC_INTERVAL_MS = 30_000;
 /** With nothing to push, the timer still pulls this often (other devices' work). */
 const IDLE_PULL_INTERVAL_MS = 5 * 60_000;
 const USER_HINT_KEY = 'poker-trainer.sync-user';
-const LAST_SYNC_KEY = 'sync.lastSync';
+const lastSyncKey = (uid: string) => 'sync.lastSync.' + uid;
+let authEpoch = 0;
 
 function storage(): Storage | null {
   try {
@@ -476,22 +486,29 @@ export function onSyncStatus(cb: (s: SyncStatus) => void): () => void {
 
 export async function signIn(email: string, password: string): Promise<void> {
   if (!syncAvailable()) throw new Error('Sync is not set up in this build.');
+  const epoch = ++authEpoch;
   let fb: Fb;
   try {
     fb = await loadFirebase();
     const cred = await fb.signInWithEmailAndPassword(fb.auth, email.trim(), password);
+    if (epoch !== authEpoch) return;
     setUser({ email: cred.user.email ?? email.trim(), uid: cred.user.uid });
   } catch (e) {
     throw new Error(syncErrorMessage(e));
   }
   failures = 0;
   nextAllowedAt = 0;
-  lastSync ??= await getMeta<number>(LAST_SYNC_KEY).catch(() => undefined);
+  if (!user) return;
+  const previous = await getMeta<number>(lastSyncKey(user.uid)).catch(() => undefined);
+  if (epoch !== authEpoch) return;
+  lastSync = previous;
   setStatus({ state: isOffline() ? 'offline' : 'idle', lastSync });
   void requestSync('manual');
 }
 
 export async function signOut(): Promise<void> {
+  authEpoch++;
+  lastSync = undefined;
   setUser(null);
   setStatus({ state: 'off' });
   if (!syncAvailable()) return;
@@ -517,7 +534,8 @@ export async function pendingSyncCount(): Promise<number> {
  */
 export function syncNow(): Promise<SyncResult> {
   if (!inFlight) {
-    const run = runSync();
+    const epoch = authEpoch;
+    const run = withSyncLock(epoch);
     inFlight = run;
     const clear = (): void => {
       if (inFlight === run) inFlight = null;
@@ -527,8 +545,13 @@ export function syncNow(): Promise<SyncResult> {
   return inFlight;
 }
 
-async function runSync(): Promise<SyncResult> {
-  if (paused) return ZERO;
+async function withSyncLock(epoch: number): Promise<SyncResult> {
+  if (typeof navigator === 'undefined' || !navigator.locks || !user) return runSync(epoch);
+  return await navigator.locks.request('poker-trainer-sync-' + user.uid, () => runSync(epoch));
+}
+
+async function runSync(epoch: number): Promise<SyncResult> {
+  if (paused || epoch !== authEpoch) return ZERO;
   if (!syncAvailable() || !user) {
     setStatus({ state: 'off' });
     return ZERO;
@@ -542,6 +565,7 @@ async function runSync(): Promise<SyncResult> {
   try {
     const fb = await loadFirebase();
     await fb.auth.authStateReady();
+    if (epoch !== authEpoch) return ZERO;
     const u = fb.auth.currentUser;
     if (!u) {
       // The saved session is gone (expired or revoked).
@@ -549,15 +573,18 @@ async function runSync(): Promise<SyncResult> {
       setStatus({ state: 'off' });
       return ZERO;
     }
-    if (!user || user.uid !== u.uid) setUser({ email: u.email ?? user?.email ?? '', uid: u.uid });
+    if (!user || user.uid !== u.uid) throw new Error('Sync account changed. Sign in again.');
     const res = await syncOnce({ remote: firestoreRemote(fb), uid: u.uid });
+    if (epoch !== authEpoch) return ZERO;
     lastSync = Date.now();
-    await setMeta(LAST_SYNC_KEY, lastSync).catch(() => undefined);
+    await setMeta(lastSyncKey(u.uid), lastSync).catch(() => undefined);
+    if (epoch !== authEpoch) return ZERO;
     failures = 0;
     nextAllowedAt = 0;
-    setStatus({ state: 'idle', lastSync });
+    setStatus({ state: 'idle', lastSync, pulled: res.pulled, oversized: oversized.size });
     return res;
   } catch (e) {
+    if (epoch !== authEpoch) return ZERO;
     failures++;
     nextAllowedAt = Date.now() + backoffMs(failures);
     const error = syncErrorMessage(e);
@@ -584,15 +611,17 @@ export function resumeSync(): void {
  * Deletes every synced log of the signed-in account from the server. Call pauseSync() first.
  * Needs the Firestore rules that allow the owner to delete. Resolves with the number of documents deleted.
  */
-export async function deleteRemoteLogs(): Promise<number> {
-  if (!syncAvailable() || !user) return 0;
+export async function deleteRemoteLogs(expectedUid: string): Promise<number> {
+  const epoch = authEpoch;
+  if (!syncAvailable() || user?.uid !== expectedUid) throw new Error('Sync account changed. Check the account before resetting.');
   if (isOffline()) throw new Error('Cannot reach the sync server. Check the connection.');
   try {
     const fb = await loadFirebase();
     await fb.auth.authStateReady();
     const u = fb.auth.currentUser;
     if (!u) throw Object.assign(new Error('Signed out'), { code: 'unauthenticated' });
-    return await firestoreRemote(fb).deleteAllLogs(u.uid);
+    if (epoch !== authEpoch || u.uid !== expectedUid) throw new Error('Sync account changed. Check the account before resetting.');
+    return await firestoreRemote(fb).deleteAllLogs(expectedUid);
   } catch (e) {
     throw new Error(syncErrorMessage(e));
   }
@@ -606,7 +635,7 @@ async function requestSync(reason: SyncReason): Promise<void> {
   const now = Date.now();
   if (reason !== 'manual' && reason !== 'online' && now < nextAllowedAt) return;
   if (reason === 'timer' || reason === 'visible' || reason === 'hidden') {
-    const pending = (await unsyncedIds().catch(() => [] as string[])).length;
+    const pending = (await unsyncedIds().catch(() => [] as string[])).filter(id => !oversized.has(id)).length;
     if (reason === 'hidden' && pending === 0) return;
     if (reason !== 'hidden' && now - lastAttemptAt < AUTO_SYNC_INTERVAL_MS) return;
     if (reason === 'timer' && pending === 0 && now - lastAttemptAt < IDLE_PULL_INTERVAL_MS) return;
@@ -632,7 +661,10 @@ export function startAutoSync(): void {
     return;
   }
   void (async () => {
-    lastSync = await getMeta<number>(LAST_SYNC_KEY).catch(() => undefined);
+    const epoch = authEpoch;
+    const previous = user ? await getMeta<number>(lastSyncKey(user.uid)).catch(() => undefined) : undefined;
+    if (epoch !== authEpoch) return;
+    lastSync = previous;
     if (!user) {
       setStatus({ state: 'off' });
       return;

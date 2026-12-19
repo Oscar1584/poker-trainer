@@ -203,6 +203,18 @@ describe('regradeAll', () => {
     expect(r2.changed.map((c) => c.id)).toEqual([ev.id]);
   });
 
+  it('keeps a solver grade when only an estimate is available and retries later', async () => {
+    const dbName = freshDb();
+    const ev = { ...decision(ak, 'bet:small', 'best', 0, 'bet:small'), source: 'solver' as const };
+    const { getStrategy } = fakeStrategy(evs);
+    const opts = { dbName, events: [ev], getStrategy };
+    const offline = await regradeAll(opts);
+    expect(offline.results.has(ev.id)).toBe(false);
+    expect(offline.failed).toHaveLength(1);
+    const online = await regradeAll({ ...opts, getStrategy: async spot => ({ ...await getStrategy(spot), source: 'solver' }) });
+    expect(online.results.get(ev.id)?.grade).toBe('mistake');
+  });
+
   it('reports progress', async () => {
     const { getStrategy } = fakeStrategy(evs);
     const seen: [number, number][] = [];

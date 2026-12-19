@@ -205,14 +205,23 @@ export interface Toast {
 
 export const toastStore = createStore<Toast[]>([]);
 let toastId = 0;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 export function toast(text: string, opts: { action?: Toast['action']; timeout?: number } = {}): void {
   const t: Toast = { id: ++toastId, text, action: opts.action, timeout: opts.timeout ?? 2600 };
-  toastStore.set((list) => [...list.slice(-2), t]);
-  if (t.timeout > 0) setTimeout(() => dismissToast(t.id), t.timeout);
+  toastStore.set((list) => {
+    const next = [...list, t];
+    const transient = next.filter(item => item.timeout > 0);
+    return transient.length > 3 ? next.filter(item => item !== transient[0]) : next;
+  });
+  if (t.timeout > 0) toastTimers.set(t.id, setTimeout(() => dismissToast(t.id), t.timeout));
 }
 
-export const dismissToast = (id: number): void => toastStore.set((list) => list.filter((t) => t.id !== id));
+export function dismissToast(id: number): void {
+  clearTimeout(toastTimers.get(id));
+  toastTimers.delete(id);
+  toastStore.set(list => list.filter(t => t.id !== id));
+}
 
 // ---- active session ----
 

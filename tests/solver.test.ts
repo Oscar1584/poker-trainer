@@ -9,7 +9,8 @@ import { actionKind, gradeAction, kindFreq } from '../src/strategy/grade';
 import { explainPostflop } from '../src/strategy/postflop/explain';
 import { strategyAny } from '../src/strategy/postflop/router';
 import { locate, solverActions, solverNodeContext, solverStrategy } from '../src/strategy/solver/answer';
-import { canonicalPerms, inversePerm, permCard, setSolverLoader, solverIndex } from '../src/strategy/solver/store';
+import { canonicalPerms, inversePerm, permCard } from '../src/strategy/solver/suits';
+import { setSolverLoader, solverIndex } from '../src/strategy/solver/store';
 import { flopSpot, turnSpot } from './postflop-helpers';
 import type { Spot, StrategyResult } from '../src/strategy/types';
 

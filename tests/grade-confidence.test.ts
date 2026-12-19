@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkBackUndervalued, confidenceForChoice, confidenceFromGap, decisionGap, gradeAction, sizeGap, solverConfidence } from '../src/strategy/grade';
-import type { StrategyResult } from '../src/strategy/types';
+import type { ActionEval, StrategyResult } from '../src/strategy/types';
 
 function result(evs: Record<string, number>, confidence: StrategyResult['confidence'], source: StrategyResult['source'] = 'model-v1'): StrategyResult {
   const actions = Object.entries(evs)
@@ -82,4 +82,14 @@ describe('checking back strong hands on the flop', () => {
     const turn = { ...flop('value'), node: 'turn_barrel' } as StrategyResult;
     expect(checkBackUndervalued(turn, gradeAction(turn, 'check', pot))).toBe(false);
   });
+});
+
+it('uses the recommended size for both gaps even when another size wins by rounding noise', () => {
+  const actions: ActionEval[] = [
+    { id: 'bet:large', label: 'Large', action: { kind: 'bet', size: 'large', to: 4 }, ev: 1, freq: 0.2 },
+    { id: 'bet:small', label: 'Small', action: { kind: 'bet', size: 'small', to: 2 }, ev: 0.99, freq: 0.8 },
+    { id: 'check', label: 'Check', action: { kind: 'check' }, ev: 0.6, freq: 0 },
+  ];
+  expect(decisionGap(actions, 'bet:small')).toBeCloseTo(0.39);
+  expect(sizeGap(actions, 'bet:small')).toMatchObject({ best: { id: 'bet:small' }, gap: 0 });
 });

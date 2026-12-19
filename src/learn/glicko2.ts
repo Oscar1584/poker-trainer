@@ -78,7 +78,10 @@ function newVolatility(phi: number, sigma: number, v: number, delta: number, tau
     B = Math.log(delta2 - phi2 - v);
   } else {
     let k = 1;
-    while (f(a - k * tau) < 0) k++;
+    while (f(a - k * tau) < 0) {
+      if (k >= 100) return sigma;
+      k++;
+    }
     B = a - k * tau;
   }
   let fA = f(A);
@@ -156,6 +159,7 @@ export function gradeScore(grade: 'best' | 'acceptable' | 'mistake'): number {
 /**
  * One decision as its own rating period: idle RD growth since `lastT`, then a single weighted game.
  * The pre-period RD growth is scaled by the weight so a half-weight spot counts as half a period.
+ * This keeps ratings responsive during intensive study, at the cost of a higher RD floor than daily batching.
  * Weight 0 returns the rating untouched (callers must also leave `lastT` alone).
  */
 export function rateDecision(

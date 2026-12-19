@@ -465,8 +465,23 @@ export function bucketStart(t: number, period: Period, utcOffsetMinutes: UtcOffs
     day = 1;
   }
   const localMidnight = Date.UTC(y, m, day);
-  const start =
-    typeof utcOffsetMinutes === 'number' ? localMidnight - offT : localMidnight - offsetMs(utcOffsetMinutes, localMidnight - offT);
+  let start = localMidnight - offT;
+  if (typeof utcOffsetMinutes === 'function') {
+    // Start from yesterday's offset to choose the earlier midnight on a repeated hour.
+    start = localMidnight - offsetMs(utcOffsetMinutes, start - DAY_MS);
+    const localTime = (utc: number) => utc + offsetMs(utcOffsetMinutes, utc);
+    if (localTime(start) !== localMidnight) {
+      // The offset changed. Midnight may not exist, so find the first instant of the local date.
+      let lo = start - DAY_MS;
+      let hi = start + DAY_MS;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (localTime(mid) < localMidnight) lo = mid;
+        else hi = mid;
+      }
+      start = hi;
+    }
+  }
   const key = period === 'month' ? `${y}-${pad2(m + 1)}` : `${y}-${pad2(m + 1)}-${pad2(day)}`;
   return { key, start };
 }

@@ -143,7 +143,7 @@ export function FeedbackPanel({
                 </td>
                 <td class="num">
                   {fmtSigned(a.ev)}
-                  <div class="evtrack" aria-hidden="true">
+                  <div class="evtrack" style={{ justifyContent: a.ev < 0 ? 'flex-start' : 'flex-end' }} aria-hidden="true">
                     <i style={{ width: `${(Math.abs(a.ev) / maxAbs) * 100}%`, background: a.ev >= 0 ? 'var(--good)' : 'var(--bad)' }} />
                   </div>
                 </td>

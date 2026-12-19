@@ -109,11 +109,15 @@ export async function regradeAll(deps: RegradeDeps = {}): Promise<RegradeReport>
         }
         result = await p;
       } catch (err) {
+        strategies.delete(e.spot.id);
         // The strategy could not run (module not built yet, offline chunk load, worker timeout):
         // not cached, so the next run tries again.
         entry = { fail: err instanceof Error ? err.message : String(err) };
       }
-      if (result) {
+      if (e.source === 'solver' && result?.source === 'model-v1') {
+        // Offline fallback is useful for new drills, but must not replace a recorded solver grade.
+        entry = { fail: 'Solver data unavailable. Try again when connected.' };
+      } else if (result) {
         try {
           const g = grade(result, e.chosen, e.spot.pot);
           entry = { g: { grade: g.grade, evLoss: Math.max(0, g.evLoss), bestId: g.bestId } };
@@ -148,6 +152,11 @@ export async function regradeAll(deps: RegradeDeps = {}): Promise<RegradeReport>
     }
   }
   await writeCache(pending, deps.dbName);
+  if (useCache && !report.failed.length) {
+    const db = await openDb(deps.dbName);
+    // Delete obsolete versions in one indexed operation, without loading every cache key.
+    await db.delete('cache', IDBKeyRange.bound('regrade:', 'regrade:' + cv, false, true));
+  }
   return report;
 }
 

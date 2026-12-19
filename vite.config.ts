@@ -28,7 +28,7 @@ export default defineConfig({
     preact(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      includeManifestIcons: false, // covered by the PNG and SVG precache glob
       manifest: {
         name: 'Poker Trainer',
         short_name: 'Poker Trainer',

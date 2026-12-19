@@ -208,7 +208,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     derived = deriveState(events, { now });
     ratingStart = derived.ratings.overall.rating.r;
     if (handMode) {
-      const none = handMatchups(options.positions).length === 0;
+      const none = handMatchups(options.positions, options.depth).length === 0;
       source = { take: () => null, peek: () => null, remaining: () => (none ? 0 : Infinity) };
     } else if (options.mode === 'practice') {
       const plan = planPractice({ derived, now, newPerDay: options.newPerDay, filter, utcOffsetMinutes: deps.utcOffsetMinutes, curriculum: noModules ? [] : undefined });
@@ -283,7 +283,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       const rng = itemRng(item.uid, attempt);
       let gen: GeneratedSpot;
       try {
-        gen = await generateSpot({ concept: item.conceptKey, rng, model: deps.model, depth: 30 });
+        gen = await generateSpot({ concept: item.conceptKey, rng, model: deps.model, depth: options.depth ?? 30 });
       } catch {
         // The model had no hand of this group on any dealt board: another attempt would only burn
         // more solves, so give up on the concept for this session.
@@ -388,7 +388,13 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       if (!prep) continue; // this concept can't be dealt right now: skip it
       if (picker) picker.record(item.conceptKey, deps.now());
       const spot = prep.gen.spot;
-      const guided = options.style === 'guided' ? guidedQuestions(await prep.resultP, spot) : [];
+      let guided: PresentedSpot['guided'];
+      try {
+        guided = options.style === 'guided' ? guidedQuestions(await prep.resultP, spot) : [];
+      } catch {
+        // The strategy failure is surfaced on the spot with a Skip action.
+        guided = [];
+      }
       const presented: PresentedSpot = {
         spot,
         legal: legalActions(spot),
@@ -458,6 +464,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         grade: grade.grade,
         evLoss: grade.evLoss,
         bestId: grade.bestId,
+        source: result.source,
         confidence: result.confidence,
         answerMs: Math.max(0, Math.round(answerMs)),
         mode,
@@ -481,7 +488,17 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       practiceQueue.requeueExact(cur.item.conceptKey, cur.gen, result, cur.item.repeat?.repeats ?? 0);
     }
     const fb: Feedback = { presented: cur.presented, grade, result, explanation, ratingBefore, ratingAfter, guidedAnswers };
-    if (handMode && hand && cur.presented.fullHand) await continueHand(hand, cur, result, grade, fb);
+    if (handMode && hand && cur.presented.fullHand) {
+      try {
+        await continueHand(hand, cur, result, grade, fb);
+      } catch {
+        // The decision is already durable. End this hand without losing its feedback or recording twice.
+        hand.abort();
+        handNext = null;
+        fb.continuation = 'ended';
+        fb.explanation = { ...explanation, caveats: [...explanation.caveats, 'The rest of this hand could not load. Your answer was saved.'] };
+      }
+    }
     return fb;
   }
 
@@ -589,7 +606,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
           await finish(limit);
           return null;
         }
-        if (!handMatchups(options.positions).length) {
+        if (!handMatchups(options.positions, options.depth).length) {
           exhausted = true;
           current = null;
           return null;
@@ -598,10 +615,10 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         handId = `${sessionId}-h${handNo}`;
         handRows = [];
         const decks = Object.fromEntries(
-          await Promise.all(trainedOpeners(30).map(async (op) => [op, await solvedDeck(30, op).catch(() => null)] as const)),
+          await Promise.all(trainedOpeners(options.depth ?? 30).map(async (op) => [op, await solvedDeck(options.depth ?? 30, op).catch(() => null)] as const)),
         );
         hand = new FullHand(
-          dealHand({ seed: deps.seed, number: handNo, positions: options.positions, boardTypes: options.boardTypes, decks }),
+          dealHand({ seed: deps.seed, number: handNo, depth: options.depth, positions: options.positions, boardTypes: options.boardTypes, decks }),
           { getStrategy: deps.getStrategy, villainActions: deps.actions, untrainedStrategy: deps.untrainedStrategy },
           deps.seed,
         );

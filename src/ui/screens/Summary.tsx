@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import type { SessionSummary } from '../../session/types';
 import { downloadText } from '../components/Controls';
 import { accuracy, fmtBB, fmtClock, fmtPct, plural } from '../format';
-import { type ExportFormat, loadExport } from '../integrations';
+import type { ExportFormat } from '../../data/export';
 import { navigate } from '../router';
 import { toast } from '../store';
 
@@ -15,11 +15,7 @@ export function SummaryView({ summary: s, demo, onHome }: { summary: SessionSumm
   const doExport = async (format: ExportFormat) => {
     setBusy(format);
     try {
-      const mod = await loadExport();
-      if (!mod) {
-        toast('Export is not available in this build yet.');
-        return;
-      }
+      const mod = await import('../../data/export');
       const file = await mod.exportData({ scope: 'session', sessionId: s.sessionId }, format);
       downloadText(file.filename, file.mime, file.text);
     } catch (err) {
@@ -42,7 +38,7 @@ export function SummaryView({ summary: s, demo, onHome }: { summary: SessionSumm
           <div class="stat">
             <div class="v">{s.decisions}</div>
             <div class="k">
-              Decisions · {s.best} best · {s.acceptable} ok · {s.mistakes} mistakes
+              Decisions including repeats · {s.best} best · {s.acceptable} ok · {s.mistakes} mistakes
             </div>
           </div>
           <div class="stat">

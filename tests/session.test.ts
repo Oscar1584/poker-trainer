@@ -11,6 +11,9 @@ import { matchesFilter, parseConceptKey } from '../src/spots/concepts';
 import { curriculum } from '../src/spots/curriculum';
 import { RELEARN_MAX_GAP, RELEARN_MIN_GAP } from '../src/spots/select';
 import { gradeAction } from '../src/strategy/grade';
+import { guidedQuestions } from '../src/session/guided';
+import { buildPreflopSpot } from '../src/spots/generate';
+import { preflopStrategy } from '../src/strategy/preflop';
 import { getStrategy } from '../src/strategy/index';
 import type { Spot, StrategyResult } from '../src/strategy/types';
 
@@ -458,4 +461,17 @@ describe('open-ended practice (no new-concept cap)', () => {
     expect(new Set(seen).size).toBe(pool.length);
     await s.end();
   });
+});
+
+it('varies the position of the correct range width reproducibly', () => {
+  const spot = buildPreflopSpot('pf_rfi', 'BTN', [48, 49]);
+  const result = preflopStrategy(spot);
+  const positions = new Set<number>();
+  for (let i = 0; i < 30; i++) {
+    const s = { ...spot, id: String(i) };
+    const q = guidedQuestions(result, s)[1];
+    expect(guidedQuestions(result, s)[1]).toEqual(q);
+    positions.add(q.options.findIndex(o => o.id === q.correctId));
+  }
+  expect(positions.size).toBe(3);
 });

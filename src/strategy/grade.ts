@@ -47,7 +47,7 @@ export function freqsFromEvs(evs: readonly number[], pot: number): number[] {
 
 /** Sort, pick the best and compute confidence for postflop model output. */
 export function finalizeActions(actions: ActionEval[]): { actions: ActionEval[]; bestId: ActionId } {
-  const sorted = [...actions].sort((a, b) => b.ev - a.ev || b.freq - a.freq || a.id.localeCompare(b.id));
+  const sorted = [...actions].sort((a, b) => b.ev - a.ev || b.freq - a.freq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { actions: sorted, bestId: sorted[0].id };
 }
 
@@ -58,25 +58,30 @@ export function actionKind(id: ActionId): 'fold' | 'passive' | 'aggressive' {
   return 'aggressive';
 }
 
+// Solver rounding can put the recommended action just below the highest displayed EV.
+function recommendedFirst(actions: readonly ActionEval[], bestId?: ActionId) {
+  return [...actions].sort((a, b) => Number(b.id === bestId) - Number(a.id === bestId) || b.ev - a.ev);
+}
+
 /**
  * EV gap between the best action and the best action of another kind. Sizes of the same bet are
  * often within cents of each other (the solver mixes them), which says nothing about whether to bet
  * at all, so the size choice is left out here and reported separately (sizeGap).
  */
-export function decisionGap(actions: readonly ActionEval[]): number {
+export function decisionGap(actions: readonly ActionEval[], bestId?: ActionId): number {
   if (actions.length < 2) return Infinity;
-  const sorted = [...actions].sort((a, b) => b.ev - a.ev);
+  const sorted = recommendedFirst(actions, bestId);
   const kind = actionKind(sorted[0].id);
   const other = sorted.find((a) => actionKind(a.id) !== kind) ?? sorted[1];
-  return sorted[0].ev - other.ev;
+  return Math.max(0, sorted[0].ev - other.ev);
 }
 
 /** When the best action is a bet or raise and another size exists: the EV gap to the best other size. */
-export function sizeGap(actions: readonly ActionEval[]): { best: ActionEval; other: ActionEval; gap: number } | null {
-  const sorted = [...actions].sort((a, b) => b.ev - a.ev);
+export function sizeGap(actions: readonly ActionEval[], bestId?: ActionId): { best: ActionEval; other: ActionEval; gap: number } | null {
+  const sorted = recommendedFirst(actions, bestId);
   if (!sorted.length || actionKind(sorted[0].id) !== 'aggressive') return null;
   const other = sorted.slice(1).find((a) => actionKind(a.id) === 'aggressive');
-  return other ? { best: sorted[0], other, gap: sorted[0].ev - other.ev } : null;
+  return other ? { best: sorted[0], other, gap: Math.max(0, sorted[0].ev - other.ev) } : null;
 }
 
 /** The solver's frequency (for the hero's exact hand) of every action of the same kind as `id`. */

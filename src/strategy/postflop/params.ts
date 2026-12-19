@@ -54,6 +54,7 @@ export interface PostflopParams {
     valueMinEq: number;
     mediumPct: number;
     mediumMinEq: number;
+    /** Only for board_plays on five-card boards. A pair is always at least weak. */
     weakMinEq: number;
     /**
      * Optional absolute floors: a made hand (a pair or better) with at least this equity against the

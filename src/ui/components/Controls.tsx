@@ -1,5 +1,21 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
+
+/** Move within a single-choice control, skipping disabled options. */
+export function moveChoice(e: KeyboardEvent) {
+  if (!(e.currentTarget instanceof HTMLElement)) return;
+  const buttons = Array.from(e.currentTarget.querySelectorAll('button:not(:disabled)'));
+  const i = buttons.indexOf(e.target as HTMLButtonElement);
+  if (i < 0) return;
+  const next: Record<string, number> = {
+    Home: 0, End: buttons.length - 1, ArrowLeft: i - 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowDown: i + 1,
+  };
+  if (!Object.hasOwn(next, e.key)) return;
+  e.preventDefault();
+  const button = buttons[(next[e.key] + buttons.length) % buttons.length] as HTMLButtonElement;
+  button.focus();
+  button.click();
+}
 
 /** Segmented control (single choice). */
 export function Seg<T extends string>({
@@ -14,12 +30,13 @@ export function Seg<T extends string>({
   label: string;
 }) {
   return (
-    <div class="seg" role="radiogroup" aria-label={label}>
+    <div class="seg" role="radiogroup" onKeyDown={moveChoice} aria-label={label}>
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
           role="radio"
+          tabIndex={value === o.id ? 0 : -1}
           aria-checked={value === o.id}
           class={value === o.id ? 'on' : ''}
           disabled={o.disabled}
@@ -74,11 +91,25 @@ export function ChipSelect({
 
 /** Bottom sheet / centred dialog. Escape and a tap on the backdrop close it. */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
-  useEffect(() => {
+  const dialog = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const previous = document.activeElement;
+    const el = dialog.current!;
+    el.focus();
     const on = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        close.current();
+      } else if (e.key === 'Tab') {
+        const items = Array.from(el.querySelectorAll<HTMLElement>('button:enabled, a[href], input:enabled, textarea:enabled, select:enabled, summary, [tabindex="0"]'))
+          .filter(item => item.tabIndex >= 0 && item.getClientRects().length);
+        const i = items.indexOf(document.activeElement as HTMLElement);
+        if (i < 0 || (e.shiftKey ? i === 0 : i === items.length - 1)) {
+          e.preventDefault();
+          (items[e.shiftKey ? items.length - 1 : 0] ?? el).focus();
+        }
       }
     };
     window.addEventListener('keydown', on);
@@ -86,11 +117,12 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     return () => {
       window.removeEventListener('keydown', on);
       document.body.classList.remove('modal-open');
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
-  }, [onClose]);
+  }, [title]);
   return (
     <div class="modal-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div class="modal" ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
         <div class="row modal-head">
           <h2>{title}</h2>
           <span class="spacer" />
@@ -109,6 +141,7 @@ export function shortcutsBlocked(e: KeyboardEvent): boolean {
   if (e.metaKey || e.ctrlKey || e.altKey) return true;
   const t = e.target as HTMLElement | null;
   const tag = t?.tagName;
+  if ((e.key === 'Enter' || e.key === ' ') && t?.closest('button, a, summary')) return true;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t?.isContentEditable) return true;
   return document.body.classList.contains('modal-open');
 }

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { reportErrorMessage, sendReport } from '../src/data/report-send';
 import { GITHUB_USER, REPORT_CATEGORIES, appDetails, buildReport, issueUrl, reportPreview, reportProblems } from '../src/data/report';
-// @ts-expect-error plain JavaScript module without types
-import { formatIssue, fromFirestore, neutralise } from '../scripts/reports-to-issues.mjs';
+import { main, formatIssue, fromFirestore, neutralise } from '../scripts/reports-to-issues.mjs';
 
 describe('problem reports', () => {
   it('builds a report with versions and no personal details', () => {
@@ -22,6 +22,11 @@ describe('problem reports', () => {
     expect(GITHUB_USER.test('a-b')).toBe(true);
     expect(GITHUB_USER.test('-ab')).toBe(false);
     expect(GITHUB_USER.test('a--b')).toBe(false);
+    // The workflow checks out only scripts/. Keep the standalone validator in step with the app.
+    for (const github of ['a', 'a-b', '-ab', 'a--b', 'a-', 'a'.repeat(39), 'a'.repeat(40)]) {
+      const issue = formatIssue({ category: 'bug', title: 'Test', text: 'Test', github });
+      expect(issue.body.includes('github.com/')).toBe(GITHUB_USER.test(github));
+    }
   });
 
   it('pre-fills the matching GitHub issue form within the URL limit', () => {
@@ -36,6 +41,13 @@ describe('problem reports', () => {
     expect(issueUrl({ ...long, spot: 'x'.repeat(4000) }).length).toBeLessThanOrEqual(7500);
   });
 
+  it('keeps emoji intact when neutralising mentions makes an issue title longer', () => {
+    const title = '@a' + 'x'.repeat(95) + '😀!';
+    const issue = formatIssue({ category: 'bug', title, text: 'Bad display', details: '' });
+    expect(issue.title.length).toBeLessThanOrEqual(100);
+    expect(issue.title).not.toMatch(/[\uD800-\uDBFF]…$/);
+  });
+
   it('turns a stored report into a safe issue', () => {
     const issue = formatIssue({
       category: 'solver',
@@ -48,10 +60,52 @@ describe('problem reports', () => {
     expect(issue.title).not.toMatch(/@everyone/);
     expect(issue.body).not.toMatch(/@someone/);
     expect(issue.body).not.toMatch(/\n> ```/);
-    expect(issue.body).toContain('Reported by @some-user.');
+    expect(issue.body).not.toContain('@some-user');
+    expect(issue.body).toContain('github.com/some-user');
+    expect(issue.body).toContain('\x60\x60\x60text\nPing');
     expect(issue.labels).toEqual(['solver-output', 'from-app', 'triage']);
     expect(formatIssue({ category: 'nope', title: 't', text: 'x', details: '', github: 'bad name' }).body).toContain('Reported anonymously.');
     expect(neutralise('a@b')).toBe('a@\u200bb');
     expect(fromFirestore({ text: { stringValue: 'hi' }, createdAt: { timestampValue: '2026-01-01T00:00:00Z' } })).toEqual({ text: 'hi', createdAt: '2026-01-01T00:00:00Z' });
   });
+});
+
+it('continues after a failed delete and does not duplicate the issue on retry', async () => {
+  const env = {
+    FIREBASE_CONFIG: JSON.stringify({ projectId: 'test' }),
+    REPORTS_BOT_EMAIL: 'test', REPORTS_BOT_PASSWORD: 'test', GITHUB_TOKEN: 'test', GITHUB_REPOSITORY: 'test/test',
+  };
+  const issues: {body: string}[] = [];
+  const deleted: string[] = [];
+  let fail = true;
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.includes('signInWithPassword')) return Response.json({ idToken: 'test' });
+    if (url.includes('reports?')) return Response.json({ documents: ['one', 'two'].filter(id => !deleted.includes(id)).map(name => ({ name })) });
+    if (init.method === 'DELETE') {
+      if (fail && url.endsWith('/one')) return new Response('', { status: 500 });
+      deleted.push(url.split('/').pop()!);
+      return Response.json({});
+    }
+    if (init.method === 'POST') {
+      issues.push(JSON.parse(String(init.body)));
+      return Response.json({ number: issues.length });
+    }
+    return Response.json(issues);
+  });
+  try {
+    await expect(main(env)).rejects.toThrow('1 reports');
+    expect(deleted).toEqual(['two']);
+    fail = false;
+    await main(env);
+    expect(deleted).toEqual(['two', 'one']);
+    expect(issues).toHaveLength(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('rejects invalid reports before contacting Firebase', async () => {
+  await expect(sendReport(buildReport({ category: 'bug', text: '' }))).rejects.toThrow(/describe/);
+  expect(reportErrorMessage({ code: 'unavailable' })).toContain('offline');
+  expect(reportErrorMessage({ code: 'permission-denied' })).toContain('minute');
 });

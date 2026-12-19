@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { Modal as Dialog } from './Controls';
 import type { Feedback } from '../../session/types';
 
 type ModalComponent = typeof import('./ReportModal').default;
@@ -6,10 +7,21 @@ type ModalComponent = typeof import('./ReportModal').default;
 /** Loads the report dialog only when it is first opened, to keep the main bundle small. */
 export function ReportDialog({ feedback, onClose }: { feedback?: Feedback | null; onClose: () => void }) {
   const [Modal, setModal] = useState<ModalComponent | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    void import('./ReportModal').then((m) => setModal(() => m.default));
+    let active = true;
+    void import('./ReportModal').then(
+      m => active && setModal(() => m.default),
+      () => active && setFailed(true),
+    );
+    return () => { active = false; };
   }, []);
-  return Modal ? <Modal feedback={feedback} onClose={onClose} /> : null;
+  if (Modal) return <Modal feedback={feedback} onClose={onClose} />;
+  return (
+    <Dialog title="Report a problem" onClose={onClose}>
+      <p role="status">{failed ? 'Could not open the form. Check your connection and try again.' : 'Loading form…'}</p>
+    </Dialog>
+  );
 }
 
 /** A "Report a problem" button with its dialog. */

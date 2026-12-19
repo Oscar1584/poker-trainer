@@ -199,6 +199,7 @@
     "best_only": "You picked the best play.",
     "acceptable_freq": "{chosen} is part of the model's strategy for this hand ({f}% of the time) and costs only {loss}bb.",
     "acceptable_close": "{chosen} costs only {loss}bb compared with {best}, which is within the margin for an acceptable play.",
+    "fold_should_raise": "Folding gives up {loss}bb compared with {best}. Raising can also win the pot when your opponent folds.",
     "fold_should_continue": "Folding gives up {loss}bb: you have {eq}% equity and need {potOdds}%, so continuing ({best}) is worth more than folding.",
     "call_should_fold": "Calling loses {loss}bb compared with folding: you have {eq}% against this range and need {potOdds}%, and you won't realise all of it.",
     "call_should_fold_allin": "Calling loses {loss}bb compared with folding: after this call there is no more betting, so your equity counts in full, but you have {eq}% against this range and need {potOdds}%.",
@@ -213,8 +214,7 @@
     "generic": "{chosen} earns {evChosen}bb, {loss}bb less than {best} ({evBest}bb).",
     "acceptable_freq_solver": "{chosen} is part of the solver's strategy for this hand ({f}% of the time) and costs only {loss}bb.",
     "solver_choice": "{chosen} costs {loss}bb compared with {best}. {why}",
-    "solver_choice_freq": "{chosen} is part of the solver's strategy for this hand ({f}% of the time) and costs only {loss}bb.{why}",
-    "solver_best": "You picked the best play. {why}"
+    "solver_choice_freq": "{chosen} is part of the solver's strategy for this hand ({f}% of the time) and costs only {loss}bb.{why}"
   },
   "caveats": {
     "model": "Estimate (model v1), not solver output.",

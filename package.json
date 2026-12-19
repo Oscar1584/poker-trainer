@@ -9,6 +9,7 @@
     "predev": "node scripts/solver-data.mjs --if-installed",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "check:build": "node scripts/check-build.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

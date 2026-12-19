@@ -4,12 +4,12 @@ import type { DecisionEvent, FlagEvent } from '../../data/events';
 import type { GradeResult, StrategyResult } from '../../strategy/types';
 import { Modal } from '../components/Controls';
 import { Table } from '../components/Table';
-import { type LoadedData, loadData, invalidateData, setRegradeResults } from '../data';
+import { dataVersion, decisionEventsById, type LoadedData, loadData, setRegradeResults } from '../data';
 import { fmtDateTime, fmtLoss, fmtPct, fmtSigned, plural } from '../format';
-import { type RegradeChangeRow, loadRegrade } from '../integrations';
+import type { RegradeChangeEntry } from '../../data/regrade';
 import { CONFIDENCE, GRADE_LABEL, actionColor, actionIdLabel, confidenceInfo, conceptLabelFromDims, loadBoardTypes, sourceLabel } from '../names';
 import { historyLines, spotToTableView } from '../tableView';
-import { toast } from '../store';
+import { toast, useStore } from '../store';
 
 interface FlagRow {
   flag: FlagEvent;
@@ -21,43 +21,42 @@ export default function FlagsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<FlagRow | null>(null);
   const [regrading, setRegrading] = useState(false);
-  const [regrade, setRegrade] = useState<{ changed: RegradeChangeRow[]; checked?: number; failed?: number } | null>(null);
+  const [regrade, setRegrade] = useState<{ changed: RegradeChangeEntry[]; checked?: number; failed?: number } | null>(null);
 
+  const version = useStore(dataVersion);
   useEffect(() => {
-    Promise.all([loadData(), loadBoardTypes().catch(() => [])]).then(([d]) => setData(d), (err) => setError(String(err?.message ?? err)));
-  }, []);
+    let active = true;
+    setError(null);
+    Promise.all([loadData(), loadBoardTypes().catch(() => [])]).then(([d]) => active && setData(d), (err) => active && setError(String(err?.message ?? err)));
+    return () => { active = false; };
+  }, [version]);
 
+  const decisionById = useMemo(() => decisionEventsById(data?.events ?? []), [data]);
   const rows: FlagRow[] = useMemo(() => {
-    if (!data) return [];
-    const decisions = data.events.filter((e): e is DecisionEvent => e.kind === 'decision') as DecisionEvent[];
-    return [...data.state.flags]
-      .sort((a, b) => b.t - a.t)
-      .map((flag) => {
-        // The decision the flag was raised on: same spot, latest one at or before the flag.
-        let decision: DecisionEvent | undefined;
-        for (const d of decisions) if (d.spot?.id === flag.spotId && d.t <= flag.t + 1000 && (!decision || d.t > decision.t)) decision = d;
-        return { flag, decision };
-      });
-  }, [data]);
-
-  const decisionById = useMemo(() => {
-    const m = new Map<string, DecisionEvent>();
-    for (const e of data?.events ?? []) if (e.kind === 'decision') m.set(e.id, e as DecisionEvent);
-    return m;
-  }, [data]);
+    if (!data?.state.flags.length) return [];
+    const bySpot = new Map<string, DecisionEvent[]>();
+    for (const d of decisionById.values()) {
+      const id = d.spot?.id;
+      if (!bySpot.has(id)) bySpot.set(id, []);
+      bySpot.get(id)!.push(d);
+    }
+    return [...data.state.flags].sort((a, b) => b.t - a.t).map(flag => {
+      // Repeats share a spot. Match the most recent answer before the flag.
+      let decision: DecisionEvent | undefined;
+      for (const d of bySpot.get(flag.spotId) ?? []) {
+        if (d.t <= flag.t + 1000 && (!decision || d.t > decision.t)) decision = d;
+      }
+      return { flag, decision };
+    });
+  }, [data, decisionById]);
 
   const runRegrade = async () => {
     setRegrading(true);
     try {
-      const mod = await loadRegrade();
-      if (!mod) {
-        toast('Re-grading is not available in this build yet.');
-        return;
-      }
-      const report = await mod.regradeAll();
-      setRegrade({ changed: report.changed, checked: report.checked, failed: report.failed?.length });
-      if (report.results) setRegradeResults(report.results as Map<string, { grade: 'best' | 'acceptable' | 'mistake'; evLoss: number; bestId: string }>);
-      else invalidateData();
+      const { regradeAll } = await import('../../data/regrade');
+      const report = await regradeAll();
+      setRegrade({ changed: report.changed, checked: report.checked, failed: report.failed.length });
+      setRegradeResults(report.results);
     } catch (err) {
       toast(`Re-grading failed: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
     } finally {

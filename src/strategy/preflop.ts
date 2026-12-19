@@ -4,7 +4,7 @@ import contentVersionFile from '../../content/version.json';
 import { RANKS } from '../core/cards';
 import { ALL_CLASSES, CLASS_COMBOS, classComboCount, handClassOf } from '../core/hands';
 import { type BbAction, type BbEntry, type RfiEntry, type RfiSeat, RFI_SEATS, bbDefence, rfiChart } from '../core/rangedata';
-import type { Explanation } from '../session/types';
+import { type Explanation, fill } from './explanation';
 import { legalActions } from './actions';
 import { configFor, replay, round2, SEAT_ORDER } from './game';
 import { finalizeActions } from './grade';
@@ -552,7 +552,7 @@ function bbDisplay(opener: RfiSeat): RangeDisplay {
     for (const a of ['allin', 'raise', 'call', 'fold'] as BbAction[]) if (e.freqs[a] > 0) actions[BB_ID[a]] = e.freqs[a];
     classes[h] = { weight: 1 - e.freqs.fold, actions };
   }
-  const d = { label: `BB defence vs ${opener} (unverified)`, classes };
+  const d = { label: `BB defence vs ${opener}${[...chart.values()].every(e => e.verified) ? '' : ' (unverified)'}`, classes };
   displayCache.set(`bb|${opener}`, d);
   return d;
 }
@@ -722,7 +722,7 @@ export function actionWord(id: ActionId): string {
     case 'call':
       return 'call';
     case 'raise:3bet':
-      return '3-bet to 8bb';
+      return '3-bet to ' + configFor(30).bbVsOpen.threeBetTo + 'bb';
     case 'allin':
       return 'jam';
     case 'raise:open':
@@ -785,7 +785,7 @@ export function explainPreflop(result: StrategyResult, grade: GradeResult, spot:
     jamFold: pct(model.jamFold ?? 0),
     spr3: (Math.round((model.sprAfter3bet ?? 0) * 10) / 10).toFixed(1),
     eq3: pct(model.eqVs3betCont ?? 0),
-    threeBetTo: model.threeBetTo ?? 8,
+    threeBetTo: model.threeBetTo ?? configFor(spot.depth).bbVsOpen.threeBetTo,
   };
   let yourChoice: string;
   if (grade.grade === 'best') {
@@ -806,20 +806,17 @@ export function explainPreflop(result: StrategyResult, grade: GradeResult, spot:
     else if (grade.chosen === 'call') key = grade.bestId === 'fold' ? 'bb_call_should_fold' : 'bb_call_should_reraise';
     yourChoice = fill(T.yourChoice[key], vars);
     // A rare mixed action the chart does play (but below the accepted cut-off): say so, so the shown frequency doesn't look contradictory.
-    const cf = chartFreqs[grade.chosen] ?? 0;
+    const cf = chosen.freq;
     if (!isRfi && cf >= 0.03) yourChoice += ' ' + fill(T.yourChoice.bb_low_freq_note, { f: pct(cf), accepted: ((result.facts.accepted as ActionId[]) ?? []).map(label).join(' or ') });
   }
   const caveats = [T.caveats.chart];
-  if (!isRfi) caveats.push(T.caveats.unverified);
+  if (!isRfi && !result.facts.verified) caveats.push(T.caveats.unverified);
   return { headline, short: short.slice(0, 4), detail: [...short.slice(4), ...detail], yourChoice, caveats };
 }
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Replace {name} placeholders. Unknown names are left visible so missing data is easy to spot. */
-export function fill(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
-}
+export { fill } from './explanation';
 
 /** Every combo of a hand class (for generators). */
 export const combosOfHand = (hand: string): readonly number[] => CLASS_COMBOS.get(hand)!;
