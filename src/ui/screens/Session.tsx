@@ -5,7 +5,8 @@ import { Modal, copyText, shortcutsBlocked } from '../components/Controls';
 import { ReportButton } from '../components/ReportButton';
 import { Table } from '../components/Table';
 import { invalidateData } from '../data';
-import { fmtClock } from '../format';
+import { fmtClock, fmtLoss } from '../format';
+import { GRADE_LABEL } from '../names';
 import { loadPrompt, promptModuleNow } from '../integrations';
 import { navigate } from '../router';
 import { extras } from '../session-adapter';
@@ -281,6 +282,9 @@ function Running({ active }: { active: ActiveSession }) {
 
   return (
     <div class="session">
+      <div class="sr-only" role="status" aria-atomic="true">
+        {feedback && [GRADE_LABEL[feedback.grade.grade], feedback.grade.grade !== 'best' && fmtLoss(feedback.grade.evLoss), feedback.explanation.headline].filter(Boolean).join(' ')}
+      </div>
       <SessionHeader active={active} index={presented?.index ?? 0} hand={presented?.fullHand} onEnd={() => void finish()} onBack={() => void leave()} ending={ending} />
       {active.demo && <p class="demo-banner">Demo session: these spots and numbers are made up, and nothing is saved.</p>}
       {error && (
@@ -322,7 +326,7 @@ function Running({ active }: { active: ActiveSession }) {
           <div class="table-col">
             <div class="spot-meta row">
               <span class="chip">{ctx!.matchup}</span>
-              {showConcept ? <span class="concept">{feedback || ctx!.module === 'preflop' ? ctx!.conceptName : ctx!.conceptName.split(' · ').slice(0, -1).join(' · ')}</span> : <span class="concept dim">Concept hidden until you answer</span>}
+              {showConcept ? <span class="concept">{feedback || ctx!.module === 'preflop' || !ctx!.conceptName.includes(' · ') ? ctx!.conceptName : ctx!.conceptName.split(' · ').slice(0, -1).join(' · ')}</span> : <span class="concept dim">Concept hidden until you answer</span>}
               {presented.variant === 'relearn_exact' && <span class="chip close">Same spot again</span>}
             </div>
             {/* At the end of a full hand: the final table with the villain's cards, and the whole line. */}

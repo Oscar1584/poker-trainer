@@ -312,6 +312,7 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   // Sentences that can go when the card runs long, in the order they are dropped.
   const optional: { text: string; drop: number }[] = [];
   const opt = (text: string, drop: number): void => {
+    if (!text) return;
     main.push(text);
     optional.push({ text, drop });
   };
@@ -382,7 +383,8 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   const total = (): number => main.reduce((n, t) => n + words(t), 0) + words(rule);
   for (const o of [...optional].sort((a, b) => a.drop - b.drop)) {
     if (total() <= WORD_BUDGET) break;
-    main.splice(main.indexOf(o.text), 1);
+    const idx = main.indexOf(o.text);
+    if (idx >= 0) main.splice(idx, 1);
   }
   const caps = (t: string): string => upper(t).replace(/([.!?:;] )([a-z])/g, (_, p: string, ch: string) => (p.startsWith(':') || p.startsWith(';') ? p + ch : p + ch.toUpperCase()));
   return { main: main.filter(Boolean).map(caps), rule: caps(rule), more: more.map(caps) };

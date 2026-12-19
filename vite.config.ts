@@ -52,7 +52,11 @@ export default defineConfig({
         // File paths carry the data version, so a new data set never serves stale files.
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.startsWith(`${base}solver/`) && url.pathname.endsWith('.gz'),
+            // Workbox serializes this callback without the surrounding Vite config.
+            urlPattern: ({ url }) => {
+              const solver = new URL('solver/', self.location.href);
+              return url.href.startsWith(solver.href) && url.pathname.endsWith('.gz');
+            },
             handler: 'CacheFirst',
             options: { cacheName: 'solver-data', expiration: { maxEntries: 4000 } },
           },
@@ -66,6 +70,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    exclude: ['tests/zz-*'],
     testTimeout: 60000,
   },
 });
