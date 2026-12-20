@@ -72,6 +72,45 @@ export function FeedbackPanel({
 
       <p class="note">{sourceLabel(result)}{result.source === 'solver' && ' · You chose ' + result.actions.find(a => a.id === grade.chosen)?.label}</p>
       <p class="headline">{ex.headline}</p>
+      <table class="data acts" aria-label="All options">
+        <thead>
+          <tr>
+            <th>Option</th>
+            <th class="num" title="Expected value in bb, compared with folding now">
+              EV
+            </th>
+            <th>How often</th>
+          </tr>
+        </thead>
+        <tbody>
+          {result.actions.map((a) => {
+            const mine = a.id === grade.chosen;
+            const best = a.id === result.bestId;
+            return (
+              <tr key={a.id} class={`${mine ? 'mine' : ''}${best ? ' best' : ''}`}>
+                <td>
+                  <span class="swatch" style={{ background: actionColor(a.id) }} />
+                  {a.label}
+                  {best && <span class="tag good">best</span>}
+                  {mine && <span class="tag">you</span>}
+                </td>
+                <td class="num">
+                  {fmtSigned(a.ev)}
+                  <div class="evtrack" style={{ justifyContent: a.ev < 0 ? 'flex-start' : 'flex-end' }} aria-hidden="true">
+                    <i style={{ width: `${(Math.abs(a.ev) / maxAbs) * 100}%`, background: a.ev >= 0 ? 'var(--good)' : 'var(--bad)' }} />
+                  </div>
+                </td>
+                <td class="freq">
+                  <div class="bar" aria-hidden="true">
+                    <i style={{ width: `${a.freq * 100}%` }} />
+                  </div>
+                  <span>{fmtPct(a.freq)}</span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
       {ex.prose
         ? ex.short.map((s, i) => (
             <p key={i} class="coach">
@@ -99,49 +138,10 @@ export function FeedbackPanel({
         </details>
       )}
       <button type="button" class="linkish" aria-expanded={showDetail} onClick={() => setShowDetail(!showDetail)}>
-        {showDetail ? 'Less detail' : 'Numbers & details'} <span class="kbd">D</span>
+        {showDetail ? 'Less detail' : 'More detail'} <span class="kbd">D</span>
       </button>
       {showDetail && (
         <div class="detail" ref={detailRef}>
-          <table class="data acts" aria-label="All options">
-            <thead>
-              <tr>
-                <th>Option</th>
-                <th class="num" title="Estimated value in bb, compared with folding now">
-                  EV
-                </th>
-                <th>How often</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.actions.map((a) => {
-                const mine = a.id === grade.chosen;
-                const best = a.id === result.bestId;
-                return (
-                  <tr key={a.id} class={`${mine ? 'mine' : ''}${best ? ' best' : ''}`}>
-                    <td>
-                      <span class="swatch" style={{ background: actionColor(a.id) }} />
-                      {a.label}
-                      {best && <span class="tag good">best</span>}
-                      {mine && <span class="tag">you</span>}
-                    </td>
-                    <td class="num">
-                      {fmtSigned(a.ev)}
-                      <div class="evtrack" style={{ justifyContent: a.ev < 0 ? 'flex-start' : 'flex-end' }} aria-hidden="true">
-                        <i style={{ width: `${(Math.abs(a.ev) / maxAbs) * 100}%`, background: a.ev >= 0 ? 'var(--good)' : 'var(--bad)' }} />
-                      </div>
-                    </td>
-                    <td class="freq">
-                      <div class="bar" aria-hidden="true">
-                        <i style={{ width: `${a.freq * 100}%` }} />
-                      </div>
-                      <span>{fmtPct(a.freq)}</span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
           <p class="note">EV compares each play with folding, in big blinds. Pot {fmtBB(fb.presented.spot.pot)}bb. {result.source === 'model-v1' ? 'Frequencies are estimates derived from EV.' : 'How often shows the share of times each option is used with this hand.'}</p>
           {ex.detail.length > 0 && (
             <ul class="bullets">

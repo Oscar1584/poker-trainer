@@ -133,8 +133,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .pcard.ghost { background: transparent; border: 2px dashed rgba(255,255,255,0.25); box-shadow: none; }
 .cards { display: inline-flex; gap: 0.3em; }
 
-/* table */
-.table { position: relative; background: radial-gradient(ellipse at center, var(--felt) 0%, var(--felt-edge) 100%); border-radius: 999px / 70%; border: 6px solid #3b2a1e; aspect-ratio: 16 / 10; max-height: 52vh; width: 100%; margin: 0 auto 0.8rem; box-shadow: inset 0 0 40px rgba(0,0,0,0.35); font-size: clamp(13px, 2.6vw, 18px); }
+/* Keep space for cards, bets and stacks even when the table is height-limited. */
+.table { position: relative; background: radial-gradient(ellipse at center, var(--felt) 0%, var(--felt-edge) 100%); border-radius: 999px / 70%; border: 6px solid #3b2a1e; aspect-ratio: 16 / 10; min-height: 20em; max-height: 52vh; width: 100%; margin: 0 auto 0.8rem; box-shadow: inset 0 0 40px rgba(0,0,0,0.35); font-size: clamp(13px, 2.6vmin, 18px); }
 .table .center { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); text-align: center; }
 .table .pot { margin-top: 0.4em; font-weight: 700; color: #fff; font-size: 0.9em; text-shadow: 0 1px 2px #000; }
 .table .spr { color: #cfe8dc; font-size: 0.75em; }
@@ -406,7 +406,6 @@ td.spots { min-width: 6rem; }
 @media (min-width: 900px) { .fb-tools { display: contents; } }
 .tabs { scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
-.seat.hero { top: 96% !important; }
 
 /* Full-hand mode */
 .hand-continue { margin: 0.6rem 0 0; padding: 0.5rem 0.7rem; border-radius: 10px; background: var(--bg-3); font-size: 0.9rem; color: var(--text-2); }

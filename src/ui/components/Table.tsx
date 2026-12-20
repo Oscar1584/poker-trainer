@@ -22,23 +22,18 @@ export interface TableView {
   spr?: number;
 }
 
-/* Eight seat positions on the oval, clockwise from the bottom centre (where the hero sits). */
-const POS: [number, number][] = [
-  [50, 93],
-  [14, 82],
-  [5, 47],
-  [17, 14],
-  [50, 10],
-  [83, 14],
-  [95, 47],
-  [86, 82],
-];
-/* Where a seat's bet sits: pulled towards the centre (further for the top seats, whose labels hang
- * below the name, so the chip never covers "opens 2.2bb"). */
-const betPos = ([x, y]: [number, number]): [number, number] => {
-  const f = y < 30 ? 0.5 : 0.3;
-  return [x + (50 - x) * f, y + (44 - y) * f];
-};
+/* Clockwise from the hero. Keep bets beside the board, including when the top seat bets. */
+const POS = [
+  // seat x, y, bet x, y (%)
+  [50, 96, 70, 73],
+  [14, 82, 18, 66],
+  [5, 47, 22, 58],
+  [17, 12, 16, 31],
+  [50, 10, 35, 16],
+  [83, 12, 84, 31],
+  [95, 47, 78, 58],
+  [86, 82, 82, 66],
+] as const;
 
 export { fmtBB } from '../format';
 
@@ -53,9 +48,7 @@ export function Table({ view, compact }: { view: TableView; compact?: boolean })
     <div class={`table${compact ? ' compact' : ''}`} role="group" aria-label={label}>
       {view.seats.map((s, i) => {
         const slot = (i - heroIdx + n) % n;
-        const [x, y] = POS[slot];
-        // The hero's chips sit beside the hole cards, not under them.
-        const [bx, by] = slot === 0 ? [64, 74] : betPos(POS[slot]);
+        const [x, y, bx, by] = POS[slot];
         return [
           <div key={s.seat} class={`seat${s.isHero ? ' hero' : ''}${s.folded ? ' folded' : ''}${y < 30 ? ' north' : ''}${x > 60 ? ' east' : ''}`} style={{ left: `${x}%`, top: `${y}%` }}>
             {s.cards === 'back' && !s.folded && (
