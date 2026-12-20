@@ -198,8 +198,10 @@ describe('preflop explanations', () => {
             expect(ex.caveats).toContain('Chart answer; bb loss is a rough estimate.');
             if (node === 'pf_bb_vs_open') {
               expect(ex.caveats).toContain('BB defence ranges are unverified.');
-              expect(ex.short.join(' ')).toContain('20.3%');
-            } else expect(ex.short.join(' ')).toContain(`${seat} opens about`);
+              expect(ex.detail.join(' ')).toContain('20.3%');
+            } else expect(ex.detail.join(' ')).toContain(`${seat} opens about`);
+            expect(ex.rule).toBeTruthy();
+            expect(ex.short.join(' ')).not.toContain('%');
             if (g.grade === 'mistake') expect(ex.yourChoice).toContain(bb2(g.evLoss));
           }
         }
@@ -283,4 +285,20 @@ describe('preflop timing', () => {
     console.log(`preflopStrategy x1014 (BB, warm caches after the grading tests): ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(2000 * SLOW);
   });
+});
+
+it('counts combinations removed by one or two aces', () => {
+  for (const [hand, remaining] of [['AsKd', '3'], ['AsAd', '1']]) {
+    const s = buildPreflopSpot('pf_bb_vs_open', 'BTN', cards(hand));
+    const r = preflopStrategy(s);
+    expect(explainPreflop(r, gradeAction(r, 'fold', s.pot), s).short.join(' ')).toContain('from 6 to ' + remaining);
+  }
+});
+
+it('compares the opening and calling ranges when a big blind shove is a mistake', () => {
+  const s = buildPreflopSpot('pf_bb_vs_open', 'UTG', cards('7c2d'));
+  const r = preflopStrategy(s);
+  const explain = (id: string) => explainPreflop(r, gradeAction(r, id, s.pot), s).short.join(' ');
+  expect(explain('allin')).toMatch(/28bb.*4.7bb.*opening range.*call a shove/);
+  expect(explain('call')).not.toContain('28bb');
 });

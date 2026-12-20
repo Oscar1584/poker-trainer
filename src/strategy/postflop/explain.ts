@@ -36,7 +36,7 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
 
   // Solver answers: a coach's explanation, with the numbers behind "More detail".
   const coach = coachPostflop(result, grade, spot);
-  if (coach) {
+  if (result.source === 'solver' && result.facts.coach) {
     const numbers = result.reasons
       .filter((r) => r.level === 'detail' && SOLVER_NUMBERS.has(r.key) && T.reasons[r.key])
       .map((r) => fill(T.reasons[r.key], r.vars ?? {}));
@@ -69,7 +69,7 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
     T.caveats.unverified,
     T.caveats.buckets,
   ].filter(Boolean);
-  return { headline, short: short.slice(0, 4), detail: [...short.slice(4), ...detail], yourChoice, caveats };
+  return { headline, short: coach.main, rule: coach.rule, prose: true, detail: [...short, ...detail], yourChoice, caveats };
 }
 
 function solverCaveats(result: StrategyResult, grade: GradeResult, spot: Spot): string[] {

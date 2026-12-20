@@ -9,32 +9,31 @@ export interface CoachAction {
   /** Hero equity against the hands that continue, and against the hands that fold. */
   eqCont?: number;
   eqFold?: number;
-  folds: Bucket[];
   conts: Bucket[];
   /** Largest group among hands that fold more often to this bet than to the smaller one. */
   extraFolds?: Bucket;
+  /** Actual responses in dealt suits. Better/worse refers to strength right now. */
+  worseCall?: [Card, Card];
+  worseFold?: [Card, Card];
+  betterFold?: [Card, Card];
+  betterContinue?: [Card, Card];
 }
 
 /** Spot facts the explanations are written from (facts.coach). */
 export interface CoachFacts {
-  /** The opponent's range at this point, by kind of hand, with the hero's equity against each. */
+  /** The opponent's range at this point, by kind of hand. */
   villainRange: Bucket[];
   /** Share of the opponent's range the hero's hand beats right now. */
   beatNow: number;
   actions: Record<string, CoachAction>;
-  /** The hero's clean outs to a straight or flush, and its made hand kind (core/handclass MadeKind). */
-  outs: number;
-  made: string;
   /** A single card swap with a contrasting strategy at this exact node. */
   comparison?: {
     cards: [Card, Card]; action: ActionId; frequency: number; equity: number; hand: string;
     /** A possible opponent holding ahead of exactly one of the two hands right now. */
     opponent?: [Card, Card]; ahead?: boolean;
   };
-  /** The group the hero's own hand falls in (bucketOf). */
-  heroBucket?: string;
-  /** Share of the hero's whole range that bets or raises here. */
-  rangeAggr: number;
+  /** The other regular bet from the same decision, conditional on the same cards. */
+  otherBet?: { potFraction: number; range: Bucket[] };
 }
 
 export type { Bucket };

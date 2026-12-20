@@ -742,6 +742,39 @@ function mixText(freqs: Record<ActionId, number>): string {
 // ---------------------------------------------------------------------------------------------
 // Explanation
 
+function preflopLesson(result: StrategyResult, spot: Spot, hand: string): [string, string] {
+  const h = handShape(hand);
+  const opening = result.node === 'pf_rfi';
+  const seat = opening ? spot.hero : spot.opener;
+  const late = seat === 'BTN' || seat === 'CO';
+  const pressure = late
+    ? `Only ${playersBehind(seat)} players remain behind ${seat}. Stealing the blinds can work even with hands that rarely make top pair.`
+    : `${seat} has to get past ${playersBehind(seat)} players. Each one is another chance to run into a strong hand.`;
+  const shape = h.pair
+    ? h.hi >= 8 ? 'A smaller pair can pay you before the flop. If a higher card lands, that same pair may stop paying.'
+      : 'Only two cards match your pair. You hit at least one of them on the flop about once in eight tries. Ask what you can win on the other seven.'
+    : h.suited ? h.gap <= 1 ? 'These cards work together. A straight or flush draw can keep you in the hand even when neither card pairs.'
+      : 'Being suited gives you a second route to a big pot. A flush draw can let you keep playing when you miss your pair.'
+    : h.lo >= 8 ? 'Either card can make a strong pair. Watch for hands that share your top card and have a better kicker.'
+      : `When you pair the ${rankWord(h.hi)}, a stronger kicker can cost you several bets. Playing offsuit also gives you fewer flush draws.`;
+  if (opening) {
+    const domination = !h.pair && h.lo < 8 && h.hi >= 9 && result.bestId === 'fold';
+    const lesson = domination ? `If you flop a pair of ${plural(rankWord(h.hi))}, a better kicker can still cost you several bets.` : shape;
+    return [pressure + ' ' + lesson, 'If you get called, who acts last? A marginal hand is easier to play when you see your opponent act first.'];
+  }
+  const position = late ? `${seat} can steal with weaker hands, so your big blind is worth defending more often.`
+    : `${seat} opened through several players. Expect more strong hands than you would against a button steal.`;
+  switch (result.bestId) {
+    case 'allin': return [position + ' A shove can win the blinds, ante and raise now. If called, you see all five cards. No later bet can push you off your hand.',
+      'Before shoving, think about the hands you force out and which ones will call.'];
+    case 'raise:3bet': return [position + ' A smaller 3-bet leaves room for weaker hands to call or re-raise. A shove can chase those hands away.',
+      'If you want action, ask what your opponent can call at each size.'];
+    case 'call': return [position + ' Your blind counts towards the call. Nobody can raise behind you. ' + shape,
+      'Before putting in a 3-bet, decide what you would do against a shove.'];
+    default: return [position + ' ' + shape, 'A discount helps only if you can play the flop well from out of position.'];
+  }
+}
+
 /** Explanation for a graded preflop decision. Reads only the StrategyResult, so it can't disagree with the grade. */
 export function explainPreflop(result: StrategyResult, grade: GradeResult, spot: Spot): Explanation {
   const T = templates as unknown as {
@@ -761,12 +794,35 @@ export function explainPreflop(result: StrategyResult, grade: GradeResult, spot:
   const seat = isRfi ? spot.hero : spot.opener;
   const headline = fill(T.headline[grade.grade], { best: label(best.id), chosen: label(chosen.id), loss: bb1(grade.evLoss) });
 
-  const short: string[] = [];
+  const [lesson, rule] = preflopLesson(result, spot, hand);
+  const short: string[] = [lesson];
   const detail: string[] = [];
   for (const r of result.reasons) {
     const t = T.reasons[r.key];
     if (!t) continue;
-    (r.level === 'short' ? short : detail).push(fill(t, r.vars ?? {}));
+    const edge = isRfi && r.level === 'short' && r.key !== 'rfi_range' && !r.key.startsWith('rfi_ev');
+    (edge ? short : detail).push(fill(t, r.vars ?? {}));
+  }
+  if (!isRfi) {
+    const accepted = result.facts.accepted as ActionId[];
+    const h = handShape(hand);
+    if (best.id === 'fold' || best.id === 'call') {
+      const price = (spot.pot + spot.toCall) / spot.toCall;
+      short.push(`You pay ${spot.toCall}bb for a ${bb1(spot.pot + spot.toCall)}bb pot. That is roughly one chip in ${Math.round(price)}.` +
+        (best.id === 'fold' ? ' Acting first, you may have to fold to another bet before you see all five cards. That limits how much of your equity you can realise.'
+          : ' That price lets you defend more hands than you could play facing the full raise.'));
+    } else if (h.hi >= 11) {
+      const pair = hand[0].repeat(2);
+      short.push(`There are six ways to pick two ${plural(rankWord(h.hi))} from four. Your cards cut the combinations of ${pair} from 6 to ${h.pair ? 1 : 3}. This blocker makes it less likely you run into ${pair}.`);
+    } else {
+      short.push(`After a 3-bet and a call, the effective stack would be about ${bb1(model.sprAfter3bet)} times the pot. One big flop bet could commit most of it.`);
+    }
+    if (grade.grade === 'mistake' && grade.chosen === 'allin' && best.id !== 'raise:3bet') {
+      short.push(`A shove risks ${model.jamRisk}bb to win ${model.pot}bb now. Picture a 100-chip pot. Against ${seat}'s opening range, your estimated share is ${pct(model.eq)} chips. Against the hands that call a shove, it is ${pct(model.eqVsJamCall)}. The opener can fold the weakest hands.`);
+    } else if (grade.grade === 'mistake' && grade.chosen === 'raise:3bet' && best.id === 'call') {
+      short.push('A 3-bet gives the opener a chance to shove. Calling guarantees you see the flop at the price on offer.');
+    }
+    if (accepted.length > 1) short.push(`The chart accepts ${accepted.map(label).join(' or ')} here.`);
   }
 
   const vars: Record<string, string | number> = {
@@ -811,7 +867,7 @@ export function explainPreflop(result: StrategyResult, grade: GradeResult, spot:
   }
   const caveats = [T.caveats.chart];
   if (!isRfi && !result.facts.verified) caveats.push(T.caveats.unverified);
-  return { headline, short: short.slice(0, 4), detail: [...short.slice(4), ...detail], yourChoice, caveats };
+  return { headline, short, rule, prose: true, detail, yourChoice, caveats };
 }
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);

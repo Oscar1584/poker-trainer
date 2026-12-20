@@ -241,7 +241,9 @@ describe('turn model', () => {
     const e = explainPostflop(r, gradeAction(r, 'check', spot.pot), spot);
     expect(e.short.length).toBeGreaterThanOrEqual(2);
     expect(e.short.length).toBeLessThanOrEqual(4);
-    expect(e.short[0]).toContain('4c turn');
+    expect(e.detail.join(' ')).toContain('4c turn');
+    expect(e.short[0]).toContain('4\u2663');
+    expect(e.rule).toBeTruthy();
     expect(e.caveats.join(' ')).toContain('river is not played out');
     expect([e.headline, ...e.short, ...e.detail].join(' ')).not.toMatch(/\{\w+\}|NaN|undefined/);
   });

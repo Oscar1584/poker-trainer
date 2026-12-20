@@ -81,7 +81,8 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
   const [ha, hb] = COMBO_CARDS[heroCombo];
   let names = bucketCache.get(prep);
   if (!names) bucketCache.set(prep, (names = []));
-  const byName = new Map<string, Float64Array>();
+  const vs = withEq ? heroVsEach(prep, heroCombo) : undefined;
+  const equitySum = new Map<string, number>();
   const share = new Map<string, number>();
   let total = 0;
   for (let c = 0; c < NUM_COMBOS; c++) {
@@ -89,28 +90,17 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
     if (!(w > 0)) continue;
     const [x, y] = COMBO_CARDS[c];
     if (x === ha || x === hb || y === ha || y === hb) continue;
+    if (vs && !Number.isFinite(vs[c])) continue;
     const name = names[c] ??= bucketOf([x, y], board);
-    let arr = byName.get(name);
-    if (!arr) byName.set(name, (arr = new Float64Array(NUM_COMBOS)));
-    arr[c] = w;
+    if (vs) equitySum.set(name, (equitySum.get(name) ?? 0) + w * vs[c]);
     share.set(name, (share.get(name) ?? 0) + w);
     total += w;
   }
   if (!(total > 0)) return [];
   const out: Bucket[] = [...share].map(([name, s]) => ({ name, share: Math.round((s / total) * 1000) / 1000 })).sort((a, b) => b.share - a.share || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const vs = heroVsEach(prep, heroCombo);
   for (const b of out.slice(0, withEq)) {
-    // Every compatible pair of combos shares the same runouts, so the equity against a group is
-    // the weighted mean of the equity against each of its combos.
-    const ws = byName.get(b.name)!;
-    let sw = 0;
-    let se = 0;
-    for (let c = 0; c < NUM_COMBOS; c++) {
-      if (!(ws[c] > 0) || Number.isNaN(vs[c])) continue;
-      sw += ws[c];
-      se += ws[c] * vs[c];
-    }
-    if (sw > 0) b.eq = Math.round((se / sw) * 1000) / 1000;
+    const sum = equitySum.get(b.name);
+    if (sum !== undefined) b.eq = Math.round((sum / share.get(b.name)!) * 1000) / 1000;
   }
   return out;
 }

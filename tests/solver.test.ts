@@ -98,9 +98,9 @@ describe('solver answers', () => {
     const T = (spot: Spot, r: StrategyResult, id: string) => explainPostflop(r, gradeAction(r, id, spot.pot), spot);
     const noHoles = (e: ReturnType<typeof explainPostflop>) => {
       expect([e.headline, ...e.short, e.rule ?? '', ...e.detail, e.yourChoice, ...e.caveats].join(' ')).not.toMatch(/\{\w+\}|NaN|undefined/);
-      // The main card stays short, and every solver answer leaves a rule to take to the table.
-      expect([...e.short, e.rule ?? ''].join(' ').split(/\s+/).length).toBeLessThanOrEqual(115);
+      // Teach the numbers in context. Leave action frequencies in the details.
       expect(e.rule).toBeTruthy();
+      expect(e.short.join(' ')).not.toMatch(/in the mix|largely unchanged|chance to win immediately|% of the time|\u2014/i);
     };
     // Top pair, top kicker: a value bet; checking gives worse hands a free card and is a mistake.
     const ak = flopSpot('BTN', 'AsJh4d', 'AcKd');
@@ -109,10 +109,9 @@ describe('solver answers', () => {
     expect(rak.confidence).toBe('clear');
     const chk = T(ak, rak, 'check');
     expect(gradeAction(rak, 'check', ak.pot).grade).toBe('mistake');
-    // Wrong answer: the main card opens with what it cost, then names the hands that pay a bet.
-    expect(chk.short[0]).toMatch(/^(Checking costs|Checking gives up|That's) /);
-    expect(chk.short[0]).toMatch(/\d\.\d\dbb/);
-    expect(chk.short[0]).toMatch(/call/);
+    // The grade already shows the cost. Use this space to teach what checking misses.
+    expect(chk.short.join(' ')).toMatch(/call/i);
+    expect(chk.short.join(' ')).not.toMatch(/\d+bb|% equity/i);
     // Right answer: no cost line, and the same spot always reads the same.
     const right = T(ak, rak, rak.bestId);
     expect(right.short[0]).not.toMatch(/costs|gives up/);
@@ -128,7 +127,7 @@ describe('solver answers', () => {
     const rbb = (await solverStrategy(bb))!;
     expect(rbb.bestId).toBe('call');
     const fold = T(bb, rbb, 'fold');
-    expect(fold.short[0]).toMatch(/^Folding /);
+    expect(fold.short.join(' ')).toMatch(/small|cheap|wide/i);
     noHoles(fold);
     // Every option of every answered spot in the fixture renders without gaps.
     for (const hand of ['KcQd', '9c9d', '4c4h', 'QcJd', 'Td9d']) {
@@ -146,9 +145,10 @@ describe('solver answers', () => {
       expect(r.actions.find((a) => a.id === id)!.freq).toBeGreaterThan(0.45);
       const e = explainPostflop(r, gradeAction(r, id, spot.pot), spot);
       expect(e.rule).toMatch(/worse hands.*pay more/i);
-      expect(e.short[0]).toMatch(/79% equity.*call or raise/i);
+      expect(e.detail.join(' ')).toMatch(/79% equity.*call or raise/i);
       expect(e.headline).toContain('Bet 33% or 75%');
-      expect(e.short[1]).toMatch(/59%.*33%.*67%.*75%.*a four.*83%/);
+      expect(e.short.join(' ')).toMatch(/four/i);
+      expect(e.detail.join(' ')).toMatch(/59%.*33%.*67%.*75%.*83%/);
       expect(e.caveats.join(' ')).toMatch(/all sizes/i);
       expect(e.headline).not.toContain('-0.00bb');
     }
@@ -161,9 +161,9 @@ describe('solver answers', () => {
     for (const a of r.actions.filter((a) => a.id !== 'check')) {
       const e = explainPostflop(r, gradeAction(r, a.id, s.pot), s);
       const size = a.id === 'allin' ? 'all-in' : a.label.split(' ')[1];
-      expect(e.short[0].toLowerCase()).toContain(size);
+      expect(e.short.join(' ').toLowerCase()).toContain(size);
       const equity = (r.facts.eqVsCont as Record<string, number>)[a.id];
-      expect(e.short[0]).toContain(`${Math.round(equity * 100)}% equity`);
+      expect(e.detail.join(' ')).toContain(`${Math.round(equity * 100)}% equity`);
     }
   });
 
@@ -171,7 +171,7 @@ describe('solver answers', () => {
     const s = flopSpot('BTN', 'AsJh4d', '6h5h', ['bet:small', 'raise:3x']);
     const r = (await solverStrategy(s))!;
     const e = explainPostflop(r, gradeAction(r, 'call', s.pot), s);
-    expect(e.short[0]).toContain('0.06bb');
+    expect(e.detail.join(' ')).toContain('0.06bb');
     expect(e.rule).toMatch(/later|next street/i);
   });
 
@@ -183,7 +183,7 @@ describe('solver answers', () => {
     r.facts.heroEquity = 0.342;
     r.actions.find((a) => a.id === 'call')!.ev = 0;
     const e = explainPostflop(r, gradeAction(r, 'fold', s.pot), s);
-    expect(e.short[0]).toMatch(/34%.*20%.*0.00bb/);
+    expect(e.detail.join(' ')).toMatch(/34%.*20%.*0.00bb/);
     expect(e.short[0] + e.rule).not.toMatch(/close to|barely covers/i);
   });
 
@@ -191,8 +191,82 @@ describe('solver answers', () => {
     const s = flopSpot('BTN', 'AsJh4d', '6h5h');
     const r = (await solverStrategy(s))!;
     const e = explainPostflop(r, gradeAction(r, r.bestId, s.pot), s);
-    expect(e.short[1]).toContain('2.48bb');
+    expect(e.detail.join(' ')).toContain('2.48bb');
     expect(e.detail.join(' ')).toMatch(/pure bluff.*33%.*25%.*75%.*43%/i);
+  });
+
+  it('reads the betting line before explaining what can still be in the range', async () => {
+    const text = async (s: Spot) => {
+      const r = await strategyAny(s);
+      return explainPostflop(r, gradeAction(r, r.bestId, s.pot), s).short.join(' ');
+    };
+    const paid = await text(turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:small', ['check']));
+    const free = await text(turnSpot('BTN', 'AsJh4d', '7d', 'Tc9c', 'x', []));
+    const raised = await text(flopSpot('BTN', 'AsJh4d', 'KdKh', ['bet:small', 'raise:3x']));
+    expect(paid).toContain('BB called your 1.95bb flop bet');
+    expect(paid).not.toContain('checked through');
+    expect(free).toContain('flop checked through');
+    expect(free).not.toContain('called your');
+    expect(raised).toContain('BB check-raised');
+    expect(raised).not.toContain('checked through');
+    const jam = await text(flopSpot('BTN', 'AsJh4d', 'JcTc', ['bet:small', 'raise:3x', 'allin']));
+    expect(jam).toContain('BTN shoved over your check-raise');
+    expect(jam).not.toContain('BB check-raised your');
+  });
+
+  it('teaches protection and the stack left after a turn call', () => {
+    const s = turnSpot('HJ', 'AhAc3h', 'Ks', 'As9h', 'bet:small', ['check', 'bet:large']);
+    const r: StrategyResult = {
+      node: s.node, spotId: s.id, bestId: 'call', source: 'solver', confidence: 'clear',
+      contentVersion: 'test', reasons: [],
+      actions: [
+        { id: 'call', label: 'Call', action: { kind: 'call' }, ev: 14.02, freq: 1 },
+        { id: 'allin', label: 'All-in', action: { kind: 'allin', to: 24.85 }, ev: 13.33, freq: 0 },
+        { id: 'fold', label: 'Fold', action: { kind: 'fold' }, ev: 0, freq: 0 },
+      ],
+      facts: { heroEquity: 0.77, coach: {
+        villainRange: [], beatNow: 0.817, actions: { allin: {
+          fold: 0.54, eqFold: 0.963, eqCont: 0.547, conts: [],
+          worseFold: parseCards('6h5h'), betterContinue: parseCards('AdQs'),
+        } },
+      } },
+    };
+    const text = explainPostflop(r, gradeAction(r, 'allin', s.pot), s).short.join(' ');
+    expect(text).toMatch(/AK.*full house/);
+    expect(text).toMatch(/96%.*protection/);
+    expect(text).toMatch(/16\.52bb.*26\.46bb.*0\.62/);
+  });
+
+  it('distinguishes draw odds, showdown equity and the cost of shoving', () => {
+    const s = flopSpot('BTN', 'Ks7h3s', 'Ts9s', ['bet:small']);
+    const r: StrategyResult = {
+      node: s.node, spotId: s.id, bestId: 'raise:3x', source: 'solver', confidence: 'standard',
+      contentVersion: 'test', reasons: [],
+      actions: [
+        { id: 'raise:3x', label: 'Raise', action: { kind: 'raise', to: 5.85 }, ev: 4.02, freq: 0.851 },
+        { id: 'call', label: 'Call', action: { kind: 'call' }, ev: 4.01, freq: 0.149 },
+        { id: 'allin', label: 'All-in', action: { kind: 'allin', to: 26.8 }, ev: 3.27, freq: 0 },
+        { id: 'fold', label: 'Fold', action: { kind: 'fold' }, ev: 0, freq: 0 },
+      ],
+      facts: { coach: {
+        villainRange: [], beatNow: 0.076, actions: {
+          'raise:3x': { fold: 0.365, eqCont: 0.44, conts: [], betterFold: parseCards('Qc2c') },
+          allin: { fold: 0.614, eqCont: 0.383, conts: [] },
+        },
+      } },
+    };
+    const text = (id: string) => explainPostflop(r, gradeAction(r, id, s.pot), s).short.join(' ');
+    expect(text('call')).toMatch(/47 unseen.*9.*flush.*19%.*35%.*both cards/);
+    expect(text('fold')).toMatch(/Q♣2♣.*semi-bluff.*44% equity.*average share/);
+    expect(text('allin')).toMatch(/5\.85bb.*26\.80bb.*25 extra folds.*38%/);
+    expect(text('call')).not.toContain('26.80bb');
+  });
+
+  it('compares a pure bluff with two different risks in the actual pot', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', '6h5h');
+    const r = (await solverStrategy(s))!;
+    const text = explainPostflop(r, gradeAction(r, 'check', s.pot), s).short.join(' ');
+    expect(text).toMatch(/1.95bb.*25%.*4.43bb.*43%/);
   });
 
   it('explains why folding out a four matters differently for value and for a bluff', async () => {
@@ -200,8 +274,8 @@ describe('solver answers', () => {
       const s = flopSpot('BTN', 'AsJh4d', hand);
       const r = (await solverStrategy(s))!;
       const e = explainPostflop(r, gradeAction(r, r.bestId, s.pot), s);
-      expect(e.short[0]).toMatch(/ace-high rainbow.*BTN bets/i);
-      expect(e.short[1]).toContain(lesson);
+      expect(e.short.join(' ')).toMatch(/four/i);
+      expect(e.short.join(' ')).toContain(lesson);
     }
   });
 
@@ -216,9 +290,34 @@ describe('solver answers', () => {
       expect(other.bestId).toBe(alt.action);
       expect(other.bestId).not.toBe(r.bestId);
       expect(alt.frequency).toBeCloseTo(other.actions[0].freq, 3);
-      expect(e.comparison?.answer).toContain(Math.round(alt.frequency * 100) + '%');
+      expect(e.comparison?.answer).toContain(alt.hand);
+      expect(e.detail.join(' ')).toContain(Math.round(alt.frequency * 100) + '%');
       if (s.board.length === 4) expect(e.short[0]).toContain('7♦');
     }
+  });
+
+  it('explains an accepted alternative without making its frequency sound like a target', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', 'AcKc');
+    const r = (await solverStrategy(s))!;
+    const g = gradeAction(r, 'bet:small', s.pot);
+    const e = explainPostflop(r, g, s);
+    expect(e.short.join(' ')).not.toMatch(/in the mix|49%/);
+    expect(e.detail.join(' ')).toMatch(/49%.*same situation/i);
+  });
+
+  it('compares the same opponent at a different size and uses real hands in the dealt suits', async () => {
+    const spot = flopSpot('BTN', 'AhJs4c', '6s5s', ['bet:small']);
+    const r = (await solverStrategy(spot))!;
+    const other = (await solverStrategy(flopSpot('BTN', 'AhJs4c', '6s5s', ['bet:large'])))!;
+    const c = r.facts.coach as CoachFacts;
+    expect(c.otherBet?.potFraction).toBeCloseTo(0.75, 2);
+    const shares = (facts: CoachFacts) => facts.villainRange.map(({ name, share }) => ({ name, share }));
+    expect(c.otherBet?.range).toEqual(shares(other.facts.coach as CoachFacts));
+    const target = c.actions['raise:3x'].betterFold!;
+    const response = (await solverActions(flopSpot('BTN', 'AhJs4c', target, ['bet:small', 'raise:3x'])))!;
+    expect(response.actions.find(a => a.id === 'fold')!.freq).toBeGreaterThan(0);
+    const e = explainPostflop(r, gradeAction(r, 'call', spot.pot), spot);
+    expect(e.short.join(' ')).toMatch(/beats you now.*fold to a raise/);
   });
 
   it('says why the solver still makes a rare play now and then', async () => {

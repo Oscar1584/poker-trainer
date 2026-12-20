@@ -16,7 +16,7 @@ import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
 import { rangeDisplay } from '../postflop/range-display';
 import type { ActionEval, ActionId, HandGroup, HistoryItem, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
-import { bucketOf, describeRange, heroVsEach, shareBeatenNow } from './buckets';
+import { describeRange, heroVsEach, shareBeatenNow } from './buckets';
 import type { CoachAction, CoachFacts } from './coachfacts';
 import { solverReasoning } from './reasoning';
 import { canonicalPerms, inversePerm, permCard } from './suits';
@@ -270,6 +270,22 @@ function opponentLineShare(L: Located): number {
 
 const tokenId = (t: string): ActionId => (t === 'X' ? 'check' : t === 'F' ? 'fold' : t === 'C' ? 'call' : t[0] === 'A' ? 'allin' : t[0] === 'R' ? 'raise:3x' : t);
 
+function otherBet(L: Located, td: TreeData, hero: number, spot: Spot): CoachFacts['otherBet'] {
+  const last = L.line[L.line.length - 1];
+  if (!last?.startsWith('B') || spot.toCall <= 0) return;
+  const prefix = L.line.slice(0, -1);
+  const parent = L.file.nodes.get(prefix.join(' '));
+  if (!parent) return;
+  const other = parent.actions.find((a) => a.startsWith('B') && a !== last);
+  if (!other || rangeMix(parent)[parent.actions.indexOf(other)] < RARE_LINE) return;
+  const node = L.file.nodes.get([...prefix, other].join(' '));
+  if (!node || node.player !== L.node.player) return;
+  return {
+    potFraction: Number(other.slice(1)) / 100 / (spot.pot - spot.toCall),
+    range: describeRange(td.prep, reachRange(L.flop, node, true), L.board, hero, 0),
+  };
+}
+
 /** The opponent's response mix to each of the hero's aggressive actions (from the child nodes). */
 function villainResponses(L: Located, heroIds: Map<string, ActionId>): Record<string, Record<string, number>> {
   const out: Record<string, Record<string, number>> = {};
@@ -296,6 +312,8 @@ function responseSignals(
 ): Record<string, CoachAction> {
   const out: Record<string, CoachAction> = {};
   const vs = heroVsEach(td.prep, heroCombo);
+  const inverse = inversePerm(L.perm);
+  const strength = td.prep.strengthNow;
   const sizes = L.node.actions.filter((t) => t.startsWith('B')).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const foldRanges = new Map<string, Float64Array>();
   for (const t of L.node.actions) {
@@ -310,6 +328,15 @@ function responseSignals(
     let eqFold = 0;
     let wFold = 0;
     const iF = child.actions.indexOf('F');
+    const iC = child.actions.indexOf('C');
+    // Pick high-weight examples from this exact response, excluding ties and blockers.
+    const weights = { worseCall: 0, worseFold: 0, betterFold: 0, betterContinue: 0 };
+    const examples: Pick<CoachAction, keyof typeof weights> = {};
+    function consider(key: keyof typeof weights, weight: number, x: Card, y: Card) {
+      if (weight <= weights[key]) return;
+      weights[key] = weight;
+      examples[key] = [permCard(x, inverse), permCard(y, inverse)];
+    }
     for (let h = 0; h < child.n; h++) {
       if (!child.reach[h]) continue;
       const x = list[2 * h];
@@ -318,20 +345,27 @@ function responseSignals(
       const f = iF >= 0 ? child.freq[iF * child.n + h] / 255 : 0;
       const c = comboIndex(x, y);
       // Incompatible combos (blocked by the board or hero) have no equity.
-      if (!Number.isFinite(vs[c])) continue;
+      if (!Number.isFinite(vs[c]) || COMBO_CARDS[heroCombo].includes(x) || COMBO_CARDS[heroCombo].includes(y)) continue;
       cont[c] = r * (1 - f);
       fold[c] = r * f;
+      if (strength[c] < strength[heroCombo]) {
+        consider('worseFold', fold[c] * vs[c], x, y);
+        if (iC >= 0) consider('worseCall', r * child.freq[iC * child.n + h] / 255, x, y);
+      } else if (strength[c] > strength[heroCombo]) {
+        consider('betterFold', fold[c], x, y);
+        consider('betterContinue', cont[c], x, y);
+      }
       wCont += cont[c];
       wFold += fold[c];
       eqCont += cont[c] * vs[c];
       eqFold += fold[c] * vs[c];
     }
     const signal: CoachAction = {
+      ...examples,
       fold: wFold ? r3(wFold / (wCont + wFold)) : 0,
       eqCont: wCont ? r3(eqCont / wCont) : undefined,
       eqFold: wFold ? r3(eqFold / wFold) : undefined,
-      folds: describeRange(td.prep, fold, L.board, heroCombo, 3),
-      conts: describeRange(td.prep, cont, L.board, heroCombo, 4),
+      conts: describeRange(td.prep, cont, L.board, heroCombo, 0),
     };
     out[ids.get(t) ?? tokenId(t)] = signal;
     if (sizes.length === 2 && sizes.includes(t)) foldRanges.set(t, fold);
@@ -559,13 +593,10 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   const signals = responseSignals(L, td, heroCombo, e.tokens);
   facts.coach = {
     comparison: uncertainWhy ? undefined : comparisonHand(e, td, eq.heroCombo),
-    villainRange: describeRange(td.prep, villRange, L.board, heroCombo, 5),
+    villainRange: describeRange(td.prep, villRange, L.board, heroCombo, 0),
     beatNow: shareBeatenNow(td.prep, villRange, heroCombo),
     actions: signals,
-    outs: hc.outs,
-    made: hc.made,
-    heroBucket: bucketOf(COMBO_CARDS[heroCombo] as [number, number], L.board),
-    rangeAggr: r3(node.actions.reduce((x, t, a) => x + (actionKind(e.tokens.get(t)!) === 'aggressive' ? mix[a] : 0), 0)),
+    otherBet: uncertainWhy ? undefined : otherBet(L, td, heroCombo, spot),
   } satisfies CoachFacts;
   const eqVsCont: Record<string, number> = {};
   for (const [id, sg] of Object.entries(signals)) if (sg.eqCont !== undefined) eqVsCont[id] = sg.eqCont;
