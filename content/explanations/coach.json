@@ -196,9 +196,8 @@
       "{Alt} folds {villain} only {altFoldW} instead of {bestFoldW}, {gapWord}.",
       "A smaller bet folds out less ({altFoldW} instead of {bestFoldW}), {gapWord}."
     ],
-    "size_tie": [
-      "{Alt} earns the same; the solver uses both sizes with this hand.",
-      "The size barely matters: {alt} earns the same."
+    "size_compare": [
+      "{villain} folds {altFoldW} against {alt} and {bestFoldW} against {bestNoun}."
     ],
     "mixed_check": [
       "Checking is just as good ({gapWord}): it keeps the pot smaller when {villain} has you beat.",
@@ -277,8 +276,10 @@
   },
   "rule": {
     "range_bet": [
-      "When the board misses {villain} almost completely, bet small with your whole range. The cheap bet wins often enough on its own.",
-      "On boards that miss {villain}, bet small with everything. You don't need a hand; the bet does the work."
+      "When most of {villain}'s hands miss the board, you can bet often. Ask which hands would fold to a small bet before risking more."
+    ],
+    "value_sizes": [
+      "Which worse hands will pay more? A small bet can keep more of them in. A big bet earns more from each one that calls."
     ],
     "value_small": [
       "Size your value bets for the hands that call. A small bet keeps worse pairs paying.",

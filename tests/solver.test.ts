@@ -137,6 +137,18 @@ describe('solver answers', () => {
     }
   });
 
+  it('teaches the value sizing trade-off when betting is clear but both sizes are common', async () => {
+    const spot = flopSpot('BTN', 'AsJh4d', 'AcKc');
+    const r = (await solverStrategy(spot))!;
+    expect(r.confidence).toBe('clear');
+    for (const id of ['bet:small', 'bet:large']) {
+      expect(r.actions.find((a) => a.id === id)!.freq).toBeGreaterThan(0.45);
+      const e = explainPostflop(r, gradeAction(r, id, spot.pot), spot);
+      expect(e.rule).toMatch(/worse hands.*pay more/i);
+      if (id !== r.bestId) expect(e.short[0]).toMatch(/59%.*33%.*67%.*75%/);
+    }
+  });
+
   it('says why the solver still makes a rare play now and then', async () => {
     let seen = 0;
     const R = 'AKQJT98765432';

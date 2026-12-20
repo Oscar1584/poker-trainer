@@ -1,7 +1,7 @@
 import { hashString } from '../../core/rng';
 import phrases from '../../../content/explanations/coach.json';
 import { RANKS, SUIT_SYMBOLS, rankOf, suitOf } from '../../core/cards';
-import { actionKind, kindFreq } from '../grade';
+import { actionKind, GRADE_RULES, kindFreq } from '../grade';
 import type { Bucket, CoachAction, CoachFacts } from '../solver/coachfacts';
 import type { ActionEval, ActionId, GradeResult, Spot, StrategyResult } from '../types';
 
@@ -150,6 +150,10 @@ function cardsText(cards: readonly number[]): string {
 
 function bestBet(r: StrategyResult): ActionEval | undefined {
   return r.actions.filter((a) => actionKind(a.id) === 'aggressive' && a.id !== 'allin').sort((a, b) => b.ev - a.ev)[0];
+}
+
+function competitiveSize(best: ActionEval, other: ActionEval): boolean {
+  return other.ev >= best.ev - GRADE_RULES.solverNoiseBB || other.freq >= 0.1;
 }
 
 function storyOf(r: StrategyResult, c: CoachFacts, spot: Spot): Story {
@@ -323,15 +327,13 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
 
   // 3. The alternative: the player's choice when it wasn't the best, else the closest other play.
   const alt = g.grade !== 'best' ? chosen : closestOther(r);
-  // A deny bet that gets called by better hands: why it is small.
-  const bets0 = r.actions.filter((a) => actionKind(a.id) === 'aggressive' && a.id !== 'allin');
-  const smallest0 = [...bets0].sort((a, b) => sizeNum(a.label) - sizeNum(b.label))[0];
+  // Teach a specific size only when the alternatives are both rare and outside solver noise.
+  const bets = r.actions.filter((a) => a.action.kind === 'bet');
+  const multipleSizes = best.action.kind === 'bet' && bets.length > 1;
+  const clearSize = multipleSizes && !bets.some((a) => a !== best && competitiveSize(best, a));
+  const smallest = bets.sort((a, b) => a.action.to! - b.action.to!)[0];
   if (story === 'deny' && ref?.eqCont !== undefined && ref.eqCont < 0.45 && !(g.grade !== 'best' && actionKind(chosen.id) === 'aggressive')) {
-    // Only say the small size is better when the numbers say so: it beats every bigger size by
-    // more than noise, and the solver rarely uses the bigger ones with this hand.
-    const bigger = bets0.filter((a) => a.id !== best.id);
-    const smallWins = best.id === smallest0?.id && bigger.length > 0 && bigger.every((a) => best.ev - a.ev > 0.02 && a.freq < 0.1);
-    opt(pick(P.alt, smallWins ? 'deny_called_small' : 'deny_called'), 2);
+    opt(pick(P.alt, clearSize && best === smallest ? 'deny_called_small' : 'deny_called'), 2);
   }
   if (alt && !whyCoversAlt(story, alt.id)) {
     const t = altSentence(r, c, story, best, alt, pick, facing, spot, g.grade !== 'best');
@@ -347,10 +349,12 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   }
 
   // 4. The rule.
-  const bets = r.actions.filter((a) => actionKind(a.id) === 'aggressive' && a.id !== 'allin');
-  const smallest = [...bets].sort((a, b) => sizeNum(a.label) - sizeNum(b.label))[0];
   let ruleKey: string = whyKey;
-  if (story === 'value') ruleKey = bets.length > 1 && best.id === smallest?.id && sizeNum(best.label) < 50 ? 'value_small' : bets.length > 1 && best.id !== smallest?.id ? 'value_big' : 'value';
+  if (story === 'value' && multipleSizes) {
+    if (!clearSize) ruleKey = 'value_sizes';
+    else if (best !== smallest) ruleKey = 'value_big';
+    else if (sizeNum(best.label) < 50) ruleKey = 'value_small';
+  }
   const flushCallers = ref?.conts.find((b) => b.name === 'flushes');
   if (story === 'value' && kindFreq(r.actions, 'check') >= 0.25 && flushCallers && flushCallers.share >= NAME_MIN) ruleKey = 'value_flush_mixed';
   if (actionKind(best.id) === 'aggressive' && !facing && c.rangeAggr >= 0.9 && missed >= 0.75 && sizeNum(best.label) < 50) ruleKey = 'range_bet';
@@ -411,7 +415,7 @@ function altSentence(
     const sa = c.actions[alt.id];
     if (!sb || !sa) return '';
     Object.assign(extra, { altFoldW: `${pct(sa.fold)}%`, bestFoldW: `${pct(sb.fold)}%` });
-    if (gap <= 0.02 || mixedAlt) return pick(P.alt, 'size_tie', extra);
+    if (competitiveSize(best, alt)) return pick(P.alt, 'size_compare', extra);
     const bigger = sizeNum(alt.label) > sizeNum(best.label);
     if (story === 'value' || story === 'value_thin') return pick(P.alt, bigger ? 'size_bigger_value' : 'size_smaller_value', extra);
     return pick(P.alt, bigger ? 'size_bigger' : 'size_smaller', extra);
