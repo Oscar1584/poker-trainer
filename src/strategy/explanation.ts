@@ -3,6 +3,8 @@ export interface Explanation {
   short: string[]; // 2–4 bullets shown first (or paragraphs when prose is set)
   /** One rule to take to the table, shown under the main text. */
   rule?: string;
+  /** Optional one-card change to try after answering a solver spot. */
+  comparison?: { question: string; answer: string };
   /** short holds paragraphs of prose rather than bullets. */
   prose?: boolean;
   detail: string[]; // more detail

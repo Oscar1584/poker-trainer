@@ -1,9 +1,11 @@
+import { classifyTurn, flopFeatures } from '../../core/board';
+import type { Explanation } from '../explanation';
 import { hashString } from '../../core/rng';
 import phrases from '../../../content/explanations/coach.json';
 import { RANKS, SUIT_SYMBOLS, rankOf, suitOf } from '../../core/cards';
 import { actionKind, GRADE_RULES, kindFreq } from '../grade';
 import type { Bucket, CoachAction, CoachFacts } from '../solver/coachfacts';
-import type { ActionEval, ActionId, GradeResult, Spot, StrategyResult } from '../types';
+import type { ActionEval, GradeResult, Spot, StrategyResult } from '../types';
 
 /*
  * Solver-backed explanations written like a coach: why the best play works for this hand on this
@@ -18,8 +20,10 @@ type Group = Record<string, string[]>;
 const P = phrases as unknown as { open: Group; why: Group; alt: Group; rare: Group; rule: Group };
 
 export interface Coaching {
+  headline: string;
   /** The main card: a few sentences. */
   main: string[];
+  comparison?: Explanation['comparison'];
   /** One rule to reuse at the table. */
   rule: string;
   /** Extra detail for "More detail". */
@@ -56,8 +60,6 @@ type Story =
 const DRAW_OUTS = 8;
 /** A group must be at least this share of a set of hands to be named. */
 const NAME_MIN = 0.08;
-/** Words on the main card, rule included. */
-const WORD_BUDGET = 110;
 const UNPAIRED = new Set(['ace-high', 'king-high', 'hands with nothing', 'lower unpaired hands', 'higher unpaired hands', 'other unpaired hands']);
 
 
@@ -96,25 +98,9 @@ function noun(a: ActionEval): string {
   if (a.id === 'check') return 'a check';
   if (a.id === 'call') return 'a call';
   if (a.id === 'fold') return 'folding';
-  if (a.id === 'allin') return 'all-in';
+  if (a.id === 'allin') return 'the all-in bet';
   if (a.id.startsWith('raise')) return 'a raise';
   return `the ${sizeOf(a.label)} bet`;
-}
-
-/** How often, in words: "about two times in three". */
-export function freqWords(x: number): string {
-  if (x >= 0.9) return 'nearly every time';
-  if (x >= 0.78) return 'about four times in five';
-  if (x >= 0.7) return 'about three times in four';
-  if (x >= 0.6) return 'about two times in three';
-  if (x >= 0.55) return 'a bit more than half the time';
-  if (x >= 0.45) return 'about half the time';
-  if (x >= 0.37) return 'about two times in five';
-  if (x >= 0.29) return 'about one time in three';
-  if (x >= 0.22) return 'about one time in four';
-  if (x >= 0.15) return 'about one time in five';
-  if (x >= 0.07) return 'about one time in ten';
-  return 'almost never';
 }
 
 function list(items: string[]): string {
@@ -122,23 +108,56 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+const rankNames = 'two three four five six seven eight nine ten jack queen king ace'.split(' ');
+function groupName(name: string): string {
+  if (name === 'hands with nothing') return 'unpaired hands';
+  if (name === 'gutshots') return 'inside straight draws';
+  if (!/^[2-9TJQKA]x$/.test(name)) return name;
+  const rank = rankNames[RANKS.indexOf(name[0])];
+  return 'hands with ' + (rank === 'ace' || rank === 'eight' ? 'an ' : 'a ') + rank;
+}
+
 /** The main groups of a set of hands that pass `keep`, largest first. */
 function names(bs: Bucket[] | undefined, keep: (b: Bucket) => boolean = () => true, max = 3): string {
-  return list((bs ?? []).filter((b) => b.share >= NAME_MIN && keep(b)).slice(0, max).map((b) => b.name));
+  const groups = (bs ?? []).filter((b) => b.share >= NAME_MIN && keep(b)).slice(0, max).map((b) => groupName(b.name));
+  const ranks = groups.filter((g) => g.startsWith('hands with ')).map((g) => g.slice(11));
+  if (ranks.length < 2) return list(groups);
+  return list(['hands with ' + list(ranks).replace(' and ', ' or '), ...groups.filter((g) => !g.startsWith('hands with '))]);
 }
 
 const shareOf = (bs: Bucket[] | undefined, keep: (b: Bucket) => boolean): number => (bs ?? []).filter(keep).reduce((s, b) => s + b.share, 0);
 
-/** Hero equity over the reported groups that pass `keep`, weighted by share. */
-function eqOver(bs: Bucket[] | undefined, keep: (b: Bucket) => boolean): number | undefined {
-  let w = 0;
-  let e = 0;
-  for (const b of bs ?? []) {
-    if (b.eq === undefined || !keep(b)) continue;
-    w += b.share;
-    e += b.share * b.eq;
+/** Describe the actual ranges after this line, including the turn card when present. */
+function boardCue(spot: Spot, c: CoachFacts, r: StrategyResult): string {
+  const flop = spot.board.slice(0, 3);
+  const turn = spot.board[3];
+  let texture: string;
+  if (turn !== undefined) {
+    const { tags } = classifyTurn(flop, turn);
+    const change = tags.includes('four_flush') ? 'puts four of one suit on board'
+      : tags.includes('flush_completes') ? 'makes a flush possible'
+      : tags.includes('four_straight') ? 'puts four to a straight on board'
+      : tags.includes('board_pair') ? 'pairs the board'
+      : tags.includes('straight_completes') ? 'opens up new straights'
+      : tags.includes('overcard') ? 'is an overcard'
+      : tags.includes('flush_draw_appears') ? 'brings a flush draw' : 'leaves the board largely unchanged';
+    texture = `The ${cardsText([turn])} ${change}.`;
+  } else {
+    const { highCard, paired, trips, suitPattern, straightsPossible } = flopFeatures(flop);
+    const high = rankNames[highCard];
+    const kind = trips ? 'three of a kind' : paired ? 'paired' : suitPattern === 'monotone' ? 'single-suit'
+      : straightsPossible ? 'connected' : high + '-high ' + (suitPattern === 'rainbow' ? 'rainbow' : 'two-tone');
+    texture = 'On this ' + kind + ' flop,';
   }
-  return w > 0 ? e / w : undefined;
+  if (spot.toCall > 0) {
+    const villain = spot.hero === 'BB' ? spot.opener : 'BB';
+    const top = c.villainRange[0];
+    if (top && top.share >= 0.2) return texture + ' ' + villain + ' holds ' + groupName(top.name).replace(/^hands with /, '') + ' ' + pct(top.share) + '% of the time.';
+    return r.facts.rangeEquity ? texture + ' your range has ' + pct(r.facts.rangeEquity.hero) + '% equity.' : '';
+  }
+  const how = c.rangeAggr > 0.97 ? 'almost every hand' : pct(c.rangeAggr) + '% of its range';
+  const misses = spot.board.length === 3 && shareOf(c.villainRange, (b) => UNPAIRED.has(b.name)) > 0.5;
+  return texture + (misses ? ' over half of the big blind\'s range misses. ' : ' ') + spot.hero + ' bets ' + how + '.';
 }
 
 function cardsText(cards: readonly number[]): string {
@@ -156,7 +175,7 @@ function competitiveSize(best: ActionEval, other: ActionEval): boolean {
   return other.ev >= best.ev - GRADE_RULES.solverNoiseBB || other.freq >= 0.1;
 }
 
-function storyOf(r: StrategyResult, c: CoachFacts, spot: Spot): Story {
+function storyOf(r: StrategyResult, c: CoachFacts, spot: Spot, ref?: CoachAction): Story {
   const best = r.bestId;
   const kind = actionKind(best);
   const eq = (r.facts.heroEquity as number) ?? 0;
@@ -182,12 +201,9 @@ function storyOf(r: StrategyResult, c: CoachFacts, spot: Spot): Story {
     if (sig?.eqFold !== undefined && sig.eqFold < 0.5) return 'bluff';
     return 'deny';
   }
-  // A check, judged by what the best bet would have done.
-  const bet = bestBet(r);
-  const s = bet ? c.actions[bet.id] : undefined;
-  if (s?.eqFold !== undefined && s.eqCont !== undefined) {
-    if (s.eqCont >= 0.55) return names(s.conts, losesTo) && shareOf(s.conts, losesTo) >= 0.15 ? 'check_value' : 'trap';
-    if (s.eqFold >= 0.6) return madeHand(c.made) ? 'pot_control' : 'showdown_air';
+  if (ref?.eqFold !== undefined && ref.eqCont !== undefined) {
+    if (ref.eqCont >= 0.55) return names(ref.conts, losesTo) && shareOf(ref.conts, losesTo) >= 0.15 ? 'check_value' : 'trap';
+    if (ref.eqFold >= 0.6) return madeHand(c.made) ? 'pot_control' : 'showdown_air';
   }
   return c.outs >= DRAW_OUTS ? 'free_card' : 'give_up';
 }
@@ -197,13 +213,6 @@ function closestOther(r: StrategyResult): ActionEval | undefined {
   const bestKind = actionKind(r.bestId);
   const others = r.actions.filter((a) => a.id !== r.bestId && a.id !== 'allin');
   return others.filter((a) => actionKind(a.id) !== bestKind).sort((a, b) => b.ev - a.ev)[0] ?? others.sort((a, b) => b.ev - a.ev)[0];
-}
-
-/** Stories whose "why" already says what the alternative does: no second sentence about it. */
-function whyCoversAlt(story: Story, alt: ActionId): boolean {
-  const ak = actionKind(alt);
-  if (ak === 'aggressive' && ['pot_control', 'showdown_air', 'check_value', 'trap'].includes(story)) return true;
-  return alt === 'call' && story === 'fold_realise';
 }
 
 /**
@@ -228,13 +237,12 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   const chosen = byId.get(g.chosen)!;
   const villain = spot.hero === spot.opener ? 'BB' : spot.opener;
   const seed = spot.id || `${spot.node}:${spot.board.join(',')}:${spot.heroCards.join(',')}`;
-  const story = storyOf(r, c, spot);
-  const eq = (r.facts.heroEquity as number) ?? 0;
+  const eq = r.facts.heroEquity ?? 0;
   const facing = spot.toCall > 0;
-
-  // The bet whose folds and calls the explanation talks about.
-  const refBet = actionKind(best.id) === 'aggressive' ? best : bestBet(r);
-  const ref: CoachAction | undefined = refBet ? c.actions[refBet.id] : undefined;
+  // Explain the player's actual bet against a recommended check.
+  const refBet = best.id !== 'check' ? best : chosen === best ? bestBet(r) : chosen;
+  const ref = refBet && c.actions[refBet.id];
+  const story = storyOf(r, c, spot, ref);
   const missed = shareOf(c.villainRange, (b) => UNPAIRED.has(b.name));
   const behind = g.evLoss < 0.005 ? `level with ${noun(best)}` : `only ${bb(g.evLoss)}bb behind ${noun(best)}`;
   const lastVillain = [...spot.history].reverse().find((h) => h.street !== 'preflop' && h.seat !== spot.hero && h.action.kind !== 'check' && h.action.kind !== 'call');
@@ -242,59 +250,36 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   const betPct = facing && spot.pot > spot.toCall ? Math.round((spot.toCall / (spot.pot - spot.toCall)) * 100) : 0;
   const vars: Vars = {
     hand: cardsText(spot.heroCards),
-    cls: String(r.facts.heroHandClass ?? ''),
     villain,
     bestNoun: noun(best),
-    Best: upper(noun(best)),
-    gapBest: r.actions.length < 2 ? '' : `${bb(Math.max(0, best.ev - Math.max(...r.actions.filter((a) => a.id !== best.id).map((a) => a.ev), -Infinity)))}bb`,
     chosen: gerund(chosen),
     Chosen: upper(gerund(chosen)),
     behind,
-    bet: refBet ? `a ${sizeOf(refBet.label)} bet` : '',
-    betAmt: refBet?.label.match(/\(([\d.]+bb)\)/)?.[1] ?? '',
+    bet: refBet ? noun(refBet) : '',
+    response: refBet?.id === 'allin' ? 'call' : 'call or raise',
     loss: bb(g.evLoss),
     f: pct(chosen.freq),
     eq: pct(eq),
     beat: pct(c.beatNow),
     needPct: r.facts.potOdds !== undefined ? pct(r.facts.potOdds as number) : '',
-    vbetSize: betPct ? `${betPct}%` : '',
     vbets: facedRaise ? 'check-raises' : betPct ? `bets ${betPct}%` : '',
-    vverb: facedRaise ? 'check-raises' : 'bets',
     vbetN: facedRaise ? 'check-raise' : betPct ? `${betPct}% bet` : '',
-    hero: spot.hero,
     vrange: names(c.villainRange),
-    missed: pct(missed),
+    callLoss: byId.has('call') ? bb(-byId.get('call')!.ev) : '',
     evCall: byId.get('call') ? bb(byId.get('call')!.ev) : '',
   };
   if (ref) {
     const eqFo = ref.eqFold !== undefined ? 100 - pct(ref.eqFold) : '';
-    const beatFold = eqOver(ref.folds, beats);
     Object.assign(vars, {
       callers: names(ref.conts),
       callersBeat: names(ref.conts, beats),
       callersBehind: names(ref.conts, losesTo),
-      behindShare: pct(shareOf(ref.conts, losesTo)),
-      folders: names(ref.folds),
       folders2: names(ref.folds, undefined, 2),
-      foldersBeat: names(ref.folds, beats),
-      eqFoBeat: beatFold !== undefined ? 100 - pct(beatFold) : '',
-      foldW: freqWords(ref.fold),
       fold: pct(ref.fold),
       eqC: ref.eqCont !== undefined ? pct(ref.eqCont) : '',
       eqF: ref.eqFold !== undefined ? pct(ref.eqFold) : '',
       eqFo,
     });
-    // Value bets name the callers you beat; checks name the callers that beat you.
-    if (story === 'value' || story === 'value_thin') {
-      vars.callers = names(ref.conts, beats);
-      const e = eqOver(ref.conts, beats);
-      if (e !== undefined) vars.eqC = pct(e);
-    }
-    if (['pot_control', 'showdown_air', 'give_up', 'free_card'].includes(story)) {
-      vars.callers = names(ref.conts, losesTo) || String(vars.callers);
-      const e = eqOver(ref.conts, losesTo);
-      if (e !== undefined) vars.eqC = pct(e);
-    }
   }
 
   const pick = (group: Group, key: string, extra: Vars = {}): string => {
@@ -309,13 +294,6 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
   };
 
   const main: string[] = [];
-  // Sentences that can go when the card runs long, in the order they are dropped.
-  const optional: { text: string; drop: number }[] = [];
-  const opt = (text: string, drop: number): void => {
-    if (!text) return;
-    main.push(text);
-    optional.push({ text, drop });
-  };
   // 1. For a play that wasn't the best: what it cost, or that it's fine.
   const chosenKf = kindFreq(r.actions, chosen.id);
   if (g.grade === 'mistake') main.push(pick(P.open, g.evLoss < 0.1 && chosenKf < 0.05 ? 'mistake_small' : 'mistake'));
@@ -323,29 +301,36 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
 
   // 2. Why the best play works with this hand on this board.
   const whyKey = story === 'fold_realise' ? (spot.hero === spot.opener ? 'fold_realise_ip' : madeHand(c.made) ? 'fold_realise_made' : 'fold_realise') : story;
-  main.push(pick(P.why, whyKey) || pick(P.why, 'plain'));
+  main.push(boardCue(spot, c, r), pick(P.why, story) || pick(P.why, 'plain'));
 
   // 3. The alternative: the player's choice when it wasn't the best, else the closest other play.
   const alt = g.grade !== 'best' ? chosen : closestOther(r);
   // Teach a specific size only when the alternatives are both rare and outside solver noise.
-  const bets = r.actions.filter((a) => a.action.kind === 'bet');
+  const bets = r.actions.filter((a) => a.action.kind === 'bet' && a.action.to !== undefined);
   const multipleSizes = best.action.kind === 'bet' && bets.length > 1;
   const clearSize = multipleSizes && !bets.some((a) => a !== best && competitiveSize(best, a));
-  const smallest = bets.sort((a, b) => a.action.to! - b.action.to!)[0];
-  if (story === 'deny' && ref?.eqCont !== undefined && ref.eqCont < 0.45 && !(g.grade !== 'best' && actionKind(chosen.id) === 'aggressive')) {
-    opt(pick(P.alt, clearSize && best === smallest ? 'deny_called_small' : 'deny_called'), 2);
+  const [smallest, larger] = bets.sort((a, b) => a.action.to! - b.action.to!);
+  const both = multipleSizes && bets.length === 2 && bets.every((a) => a.freq >= GRADE_RULES.acceptableFreq);
+  const playLabel = both ? `Bet ${sizeOf(smallest.label)} or ${sizeOf(larger.label)}` : best.label;
+  const headline = `${playLabel} with ${vars.hand}` + (r.facts.heroHandClass ? ' · ' + r.facts.heroHandClass : '');
+  let sizing = '';
+  if (multipleSizes && chosen.id !== 'allin' && bets.length === 2) {
+    const small = raw.actions[smallest.id];
+    const big = raw.actions[larger.id];
+    if (small && big) {
+      const group = big.extraFolds;
+      sizing = pick(P.alt, 'size_compare', {
+        small: noun(smallest), large: noun(larger), smallFold: pct(small.fold), largeFold: pct(big.fold),
+      });
+      const extra = bb(larger.action.to! - smallest.action.to!);
+      const message = !group ? 'size_risk' : (group.eq ?? 0.5) >= 0.65 ? 'size_ahead' : (group.eq ?? 0.5) <= 0.35 ? 'size_behind' : 'size_target';
+      sizing += ' ' + pick(P.alt, message, { target: group ? groupName(group.name) : '', targetEq: group?.eq === undefined ? '' : pct(group.eq), extra });
+      if (!both && bets.every((a) => a.freq >= 0.1)) sizing = pick(P.alt, 'sizing_mix') + ' ' + sizing;
+    }
   }
-  if (alt && !whyCoversAlt(story, alt.id)) {
-    const t = altSentence(r, c, story, best, alt, pick, facing, spot, g.grade !== 'best');
-    if (g.grade === 'best') opt(t, 3);
-    else main.push(t);
-  }
-  // Everything within a few cents: say so, and name the habit when the whole range plays one way.
-  const evs = r.actions.filter((a) => a.id !== 'allin').map((a) => a.ev);
-  const spread = Math.max(...evs) - Math.min(...evs);
-  if (g.grade === 'best' && evs.length > 2 && spread <= 0.05) {
-    const rangeBets = actionKind(best.id) === 'aggressive' && !facing && c.rangeAggr >= 0.9 && missed >= 0.6;
-    opt(pick(P.alt, rangeBets ? 'close_range' : 'close', { spread: bb(spread), rangeWord: c.rangeAggr >= 0.98 ? 'every hand' : 'almost every hand' }), rangeBets ? 4 : 1);
+  // A check already explains what betting would do. Avoid a second, generic verdict.
+  if (alt && !sizing && best.id !== 'check' && !(alt.id === 'call' && best.id === 'fold')) {
+    main.push(altSentence(r, c, story, best, alt, pick, facing, spot, g.grade !== 'best'));
   }
 
   // 4. The rule.
@@ -362,6 +347,10 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
 
   // More detail: the other range by kind of hand, what each bet does, and the rare-play note.
   const more: string[] = [];
+  if (bets.length === 2 && spot.pot > 0 && (story === 'bluff' || story === 'semibluff' || story === 'give_up')) {
+    const prices = bets.map((a) => `${noun(a)} needs ${pct(a.action.to! / (spot.pot + a.action.to!))}% folds`);
+    more.push(`For a pure bluff that loses whenever the opponent continues, ${prices.join(' and ')} to break even. Your hand may also win after a call, and checking can have value too.`);
+  }
   if (c.villainRange.length)
     more.push(`What ${villain} has here: ${c.villainRange.filter((b) => b.share >= 0.03).slice(0, 6).map((b) => `${b.name} ${pct(b.share)}%`).join(', ')}.`);
   more.push(`${vars.hand} beats ${pct(c.beatNow)}% of those hands right now; with the cards to come it wins about ${pct(eq)}%.`);
@@ -377,17 +366,27 @@ export function coachPostflop(r: StrategyResult, g: GradeResult, spot: Spot): Co
     const t = pick(P.rare, rk, { kf: Math.max(1, pct(chosenKf)) });
     if (t) more.push(t);
   }
-  // Capitalise every sentence (group names such as "hands with nothing" can start one).
-  // Keep the card short: the paragraph and the rule together stay near 100 words.
-  const words = (t: string): number => (t ? t.split(/\s+/).length : 0);
-  const total = (): number => main.reduce((n, t) => n + words(t), 0) + words(rule);
-  for (const o of [...optional].sort((a, b) => a.drop - b.drop)) {
-    if (total() <= WORD_BUDGET) break;
-    const idx = main.indexOf(o.text);
-    if (idx >= 0) main.splice(idx, 1);
+  const caps = (t: string): string => upper(t).replace(/([.!?] )([a-z])/g, (_, p: string, ch: string) => p + ch.toUpperCase());
+  const paragraphs = [main.filter(Boolean).map(caps).join(' ')];
+  if (sizing) paragraphs.push(sizing);
+  const swap = c.comparison;
+  let comparison: Coaching['comparison'];
+  if (swap) {
+    const play = byId.get(swap.action)!;
+    const verb = play.id === 'allin' ? 'shoves'
+      : play.action.kind === 'bet' ? 'bets ' + sizeOf(play.label) + ' of the pot'
+      : play.action.kind === 'raise' ? 'raises to ' + play.action.to + 'bb' : play.action.kind + 's';
+    const hand = cardsText(swap.cards);
+    const example = swap.opponent && madeHand(c.made) && swap.ahead === (swap.equity > eq)
+      ? `Against ${cardsText(swap.opponent)} right now, ${swap.ahead ? hand : vars.hand} is ahead and ${swap.ahead ? vars.hand : hand} is behind.`
+      : pct(eq) === pct(swap.equity) ? `Both hands have about ${pct(eq)}% equity.`
+      : `Your equity changes from ${pct(eq)}% to ${pct(swap.equity)}%.`;
+    comparison = {
+      question: `Same board, ${hand} instead. Your play?`,
+      answer: `With ${hand} (${swap.hand}), the solver ${verb} ${pct(swap.frequency)}% of the time, compared with ${pct(play.freq)}% for ${vars.hand}. ${example}`,
+    };
   }
-  const caps = (t: string): string => upper(t).replace(/([.!?:;] )([a-z])/g, (_, p: string, ch: string) => (p.startsWith(':') || p.startsWith(';') ? p + ch : p + ch.toUpperCase()));
-  return { main: main.filter(Boolean).map(caps), rule: caps(rule), more: more.map(caps) };
+  return { headline, main: paragraphs, comparison, rule: caps(rule), more: more.map(caps) };
 }
 
 function altSentence(
@@ -407,32 +406,22 @@ function altSentence(
   const mixedAlt = altKf >= 0.25 && alt.freq >= 0.1;
   const bk = actionKind(best.id);
   const ak = actionKind(alt.id);
-  const extra: Vars = { alt: noun(alt), Alt: upper(noun(alt)), AltG: upper(gerund(alt)), gapWord, ...(isChoice ? { noGap: 1 } : {}) };
+  const extra: Vars = { alt: noun(alt), AltG: upper(gerund(alt)), gapWord, ...(isChoice ? { noGap: 1 } : {}) };
 
   if (bk === 'aggressive' && ak === 'aggressive' && !facing) {
-    // Another bet size.
     const sb = c.actions[best.id];
     const sa = c.actions[alt.id];
     if (!sb || !sa) return '';
-    Object.assign(extra, { altFoldW: `${pct(sa.fold)}%`, bestFoldW: `${pct(sb.fold)}%` });
-    if (competitiveSize(best, alt)) return pick(P.alt, 'size_compare', extra);
-    const bigger = sizeNum(alt.label) > sizeNum(best.label);
-    if (story === 'value' || story === 'value_thin') return pick(P.alt, bigger ? 'size_bigger_value' : 'size_smaller_value', extra);
-    return pick(P.alt, bigger ? 'size_bigger' : 'size_smaller', extra);
+    return pick(P.alt, 'size_other', { ...extra, altFold: pct(sa.fold), bestFold: pct(sb.fold) });
   }
   if (mixedAlt) {
     // Part of the solver's mix: the case for it, not against it.
     if (ak === 'passive' && !facing) {
-      const bet = bestBet(r);
-      const fl = bet ? c.actions[bet.id]?.conts.find((b) => b.name === 'flushes') : undefined;
-      if (fl && fl.share >= NAME_MIN) return pick(P.alt, 'mixed_check_flushes', { ...extra, flushShare: pct(fl.share) });
+      const flush = c.actions[best.id]?.conts.find((b) => b.name === 'flushes');
+      if (flush && flush.share >= NAME_MIN) return pick(P.alt, 'mixed_check_flushes', { ...extra, flushShare: pct(flush.share) });
       return pick(P.alt, 'mixed_check', extra);
     }
-    if (ak === 'aggressive' && !facing) {
-      const s = c.actions[alt.id];
-      if (s) return pick(P.alt, 'mixed_bet', { ...extra, altFoldW: freqWords(s.fold), altFolders: names(s.folds, undefined, 2) });
-    }
-    return pick(P.alt, 'mixed_other', extra);
+    return isChoice ? '' : pick(P.alt, 'mixed_other', { ...extra, altFreq: pct(alt.freq) });
   }
   if (!facing) {
     if (ak === 'passive') {
@@ -450,24 +439,16 @@ function altSentence(
                 : 'check_vs_deny_oop';
       return pick(P.alt, key, extra);
     }
-    if (ak === 'aggressive') return pick(P.alt, story === 'trap' ? 'bet_vs_trap' : story === 'give_up' || story === 'free_card' ? 'bet_vs_giveup' : 'bet_vs_check', extra);
     return '';
   }
-  // Facing a bet.
-  if (alt.id === 'call' && story === 'fold_realise') return pick(P.alt, 'call_vs_fold_realise', extra);
-  if (alt.id === 'fold' && story === 'call_ahead') return pick(P.alt, 'fold_vs_call_ahead', extra);
-  if (alt.id === 'call' && (story === 'raise_bluff' || story === 'raise_deny')) return pick(P.alt, 'call_vs_raise_draw', extra);
-  if (alt.id === 'fold' && story === 'draw_call') return pick(P.alt, 'fold_vs_call_draw', extra);
-  const pair = `${ak}_vs_${bk === 'passive' ? 'call' : bk === 'fold' ? 'fold' : 'raise'}`;
-  const key = (
-    {
-      fold_vs_call: 'fold_vs_call',
-      passive_vs_fold: 'call_vs_fold',
-      aggressive_vs_call: 'raise_vs_call',
-      passive_vs_raise: 'call_vs_raise',
-      fold_vs_raise: 'fold_vs_raise',
-      aggressive_vs_fold: 'raise_vs_fold',
-    } as Record<string, string>
-  )[pair];
-  return key ? pick(P.alt, key, extra) : '';
+  // Use the actual response to a raise instead of assuming it only gets called by better.
+  if (ak === 'aggressive' && bk !== 'aggressive') {
+    const response = c.actions[alt.id];
+    if (response?.eqCont === undefined) return '';
+    return pick(P.alt, 'raise_instead', { ...extra, fold: pct(response.fold), eqC: pct(response.eqCont) });
+  }
+  if (alt.id === 'call' && bk === 'aggressive') {
+    return pick(P.alt, story === 'raise_value' ? 'call_vs_raise' : 'call_vs_raise_draw', extra);
+  }
+  return '';
 }

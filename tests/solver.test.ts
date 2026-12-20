@@ -7,6 +7,7 @@ import { rngFromString } from '../src/core/rng';
 import { clearSolvedDecks, makeDeck, solvedDeck } from '../src/spots/solved';
 import { actionKind, gradeAction, kindFreq } from '../src/strategy/grade';
 import { explainPostflop } from '../src/strategy/postflop/explain';
+import type { CoachFacts } from '../src/strategy/solver/coachfacts';
 import { strategyAny } from '../src/strategy/postflop/router';
 import { locate, solverActions, solverNodeContext, solverStrategy } from '../src/strategy/solver/answer';
 import { canonicalPerms, inversePerm, permCard } from '../src/strategy/solver/suits';
@@ -145,7 +146,78 @@ describe('solver answers', () => {
       expect(r.actions.find((a) => a.id === id)!.freq).toBeGreaterThan(0.45);
       const e = explainPostflop(r, gradeAction(r, id, spot.pot), spot);
       expect(e.rule).toMatch(/worse hands.*pay more/i);
-      if (id !== r.bestId) expect(e.short[0]).toMatch(/59%.*33%.*67%.*75%/);
+      expect(e.short[0]).toMatch(/79% equity.*call or raise/i);
+      expect(e.headline).toContain('Bet 33% or 75%');
+      expect(e.short[1]).toMatch(/59%.*33%.*67%.*75%.*a four.*83%/);
+      expect(e.caveats.join(' ')).toMatch(/all sizes/i);
+      expect(e.headline).not.toContain('-0.00bb');
+    }
+  });
+
+  it('explains checking against the size actually chosen, including a shove', async () => {
+    const s = turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:small', ['check']);
+    const r = (await solverStrategy(s))!;
+    expect(r.bestId).toBe('check');
+    for (const a of r.actions.filter((a) => a.id !== 'check')) {
+      const e = explainPostflop(r, gradeAction(r, a.id, s.pot), s);
+      const size = a.id === 'allin' ? 'all-in' : a.label.split(' ')[1];
+      expect(e.short[0].toLowerCase()).toContain(size);
+      const equity = (r.facts.eqVsCont as Record<string, number>)[a.id];
+      expect(e.short[0]).toContain(`${Math.round(equity * 100)}% equity`);
+    }
+  });
+
+  it('distinguishes raw pot odds from the value of a call with betting left', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', '6h5h', ['bet:small', 'raise:3x']);
+    const r = (await solverStrategy(s))!;
+    const e = explainPostflop(r, gradeAction(r, 'call', s.pot), s);
+    expect(e.short[0]).toContain('0.06bb');
+    expect(e.rule).toMatch(/later|next street/i);
+  });
+
+  it('does not confuse a break-even call with equity barely covering the price', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', '6h5h', ['bet:small']);
+    const r = (await solverStrategy(s))!;
+    // Reproduce the rounded call EV and equity seen with QcJd on Ks7h3s.
+    r.bestId = 'fold';
+    r.facts.heroEquity = 0.342;
+    r.actions.find((a) => a.id === 'call')!.ev = 0;
+    const e = explainPostflop(r, gradeAction(r, 'fold', s.pot), s);
+    expect(e.short[0]).toMatch(/34%.*20%.*0.00bb/);
+    expect(e.short[0] + e.rule).not.toMatch(/close to|barely covers/i);
+  });
+
+  it('shows the extra risk and the break-even fold rates for a pure bluff', async () => {
+    const s = flopSpot('BTN', 'AsJh4d', '6h5h');
+    const r = (await solverStrategy(s))!;
+    const e = explainPostflop(r, gradeAction(r, r.bestId, s.pot), s);
+    expect(e.short[1]).toContain('2.48bb');
+    expect(e.detail.join(' ')).toMatch(/pure bluff.*33%.*25%.*75%.*43%/i);
+  });
+
+  it('explains why folding out a four matters differently for value and for a bluff', async () => {
+    for (const [hand, lesson] of [['AcKc', 'keep'], ['6h5h', 'better']]) {
+      const s = flopSpot('BTN', 'AsJh4d', hand);
+      const r = (await solverStrategy(s))!;
+      const e = explainPostflop(r, gradeAction(r, r.bestId, s.pot), s);
+      expect(e.short[0]).toMatch(/ace-high rainbow.*BTN bets/i);
+      expect(e.short[1]).toContain(lesson);
+    }
+  });
+
+  it('compares a real one-card change on the same line in the dealt suits', async () => {
+    for (const s of [flopSpot('BTN', 'AhJs4c', '9c9d'), turnSpot('BTN', 'AsJh4d', '7d', 'QcQd', 'bet:small', ['check'])]) {
+      const r = (await solverStrategy(s))!;
+      const e = explainPostflop(r, gradeAction(r, r.bestId, s.pot), s);
+      const alt = (r.facts.coach as CoachFacts).comparison!;
+      expect(alt.cards.filter((c) => s.heroCards.includes(c))).toHaveLength(1);
+      expect(alt.cards.some((c) => s.board.includes(c))).toBe(false);
+      const other = (await solverStrategy({ ...s, heroCards: alt.cards }))!;
+      expect(other.bestId).toBe(alt.action);
+      expect(other.bestId).not.toBe(r.bestId);
+      expect(alt.frequency).toBeCloseTo(other.actions[0].freq, 3);
+      expect(e.comparison?.answer).toContain(Math.round(alt.frequency * 100) + '%');
+      if (s.board.length === 4) expect(e.short[0]).toContain('7♦');
     }
   });
 

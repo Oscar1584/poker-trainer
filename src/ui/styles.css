@@ -285,6 +285,7 @@ body.modal-open { overflow: hidden; }
 .bullets { margin: 0.3rem 0 0.2rem 1.1rem; padding: 0; }
 .bullets li { margin: 0.3rem 0; line-height: 1.45; }
 .coach { margin: 0.4rem 0 0.3rem; line-height: 1.55; }
+.feedback summary { min-height: 44px; padding-block: 0.7rem; }
 .rule { margin: 0.5rem 0 0.3rem; padding: 0.45rem 0.7rem; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); border-radius: 4px; line-height: 1.45; }
 .detail { border-left: 3px solid var(--line); padding-left: 0.7rem; margin: 0.2rem 0 0.5rem; }
 .caveats { list-style: none; padding: 0; margin: 0.4rem 0 0; font-size: 0.8rem; color: var(--text-3); }

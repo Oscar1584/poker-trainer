@@ -33,7 +33,6 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
   const byId = new Map(result.actions.map((a) => [a.id, a]));
   const best = byId.get(grade.bestId)!;
   const chosen = byId.get(grade.chosen)!;
-  const headline = fill(T.headline[grade.grade], { best: best.label, chosen: chosen.label, loss: bb2(grade.evLoss) });
 
   // Solver answers: a coach's explanation, with the numbers behind "More detail".
   const coach = coachPostflop(result, grade, spot);
@@ -41,9 +40,11 @@ export function explainPostflop(result: StrategyResult, grade: GradeResult, spot
     const numbers = result.reasons
       .filter((r) => r.level === 'detail' && SOLVER_NUMBERS.has(r.key) && T.reasons[r.key])
       .map((r) => fill(T.reasons[r.key], r.vars ?? {}));
-    return { headline, short: [coach.main.join(' ')], rule: coach.rule || undefined, prose: true, detail: [...coach.more, ...numbers], yourChoice: '', caveats: solverCaveats(result, grade, spot) };
+    return { headline: coach.headline, short: coach.main, rule: coach.rule || undefined, comparison: coach.comparison,
+      prose: true, detail: [...coach.more, ...numbers], yourChoice: '', caveats: solverCaveats(result, grade, spot) };
   }
 
+  const headline = fill(T.headline[grade.grade], { best: best.label, chosen: chosen.label, loss: bb2(grade.evLoss) });
   // Short bullets: range + nut advantage as one bullet, then the hand, the action and the villain.
   const shortParts: string[] = [];
   const detail: string[] = [];

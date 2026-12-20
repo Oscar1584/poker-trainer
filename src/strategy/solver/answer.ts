@@ -296,6 +296,8 @@ function responseSignals(
 ): Record<string, CoachAction> {
   const out: Record<string, CoachAction> = {};
   const vs = heroVsEach(td.prep, heroCombo);
+  const sizes = L.node.actions.filter((t) => t.startsWith('B')).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  const foldRanges = new Map<string, Float64Array>();
   for (const t of L.node.actions) {
     if (!/^[BRA]/.test(t)) continue;
     const child = L.file.nodes.get([...L.line, t].join(' '));
@@ -324,13 +326,30 @@ function responseSignals(
       eqCont += cont[c] * vs[c];
       eqFold += fold[c] * vs[c];
     }
-    out[ids.get(t) ?? tokenId(t)] = {
+    const signal: CoachAction = {
       fold: wFold ? r3(wFold / (wCont + wFold)) : 0,
       eqCont: wCont ? r3(eqCont / wCont) : undefined,
       eqFold: wFold ? r3(eqFold / wFold) : undefined,
       folds: describeRange(td.prep, fold, L.board, heroCombo, 3),
       conts: describeRange(td.prep, cont, L.board, heroCombo, 4),
     };
+    out[ids.get(t) ?? tokenId(t)] = signal;
+    if (sizes.length === 2 && sizes.includes(t)) foldRanges.set(t, fold);
+  }
+  // Compare the same opponent combos at both sizes, ignoring changes below 2% of the range.
+  const small = foldRanges.get(sizes[0]);
+  const big = foldRanges.get(sizes[1]);
+  if (small && big) {
+    const total = L.node.oppReach.reduce((sum, w) => sum + w, 0) / 255;
+    let extra = 0;
+    for (let i = 0; i < big.length; i++) {
+      big[i] = Math.max(0, big[i] - small[i]);
+      extra += big[i];
+    }
+    if (extra > 0.02 * total) {
+      const [group] = describeRange(td.prep, big, L.board, heroCombo, 1);
+      if (group && extra * group.share > 0.02 * total) out[ids.get(sizes[1])!].extraFolds = group;
+    }
   }
   return out;
 }
@@ -344,6 +363,11 @@ interface Evaluated {
   actions: ActionEval[];
   bestId: ActionId;
   tokens: Map<string, ActionId>;
+}
+
+function solverValues(node: SolverNode, action: number, hand: number) {
+  const index = action * node.n + hand;
+  return { ev: r2(node.ev[index] / 100), freq: r3(node.freq[index] / 255) };
 }
 
 async function evaluate(spot: Spot): Promise<Evaluated | null> {
@@ -366,11 +390,9 @@ async function evaluate(spot: Spot): Promise<Evaluated | null> {
     const k = L.node.actions.indexOf(t);
     if (k < 0) return null; // the trees differ: never answer from a mismatched node
     tokens.set(t, l.id);
-    actions.push({ id: l.id, action: l.action, label: l.label, ev: r2(L.node.ev[k * L.node.n + heroIdx] / 100), freq: r3(L.node.freq[k * L.node.n + heroIdx] / 255) });
+    actions.push({ id: l.id, action: l.action, label: l.label, ...solverValues(L.node, k, heroIdx) });
   }
   if (actions.length !== L.node.actions.length) return null;
-  const total = actions.reduce((sum, a) => sum + a.freq, 0);
-  if (total > 0) for (const a of actions) a.freq /= total;
   const { actions: sorted, bestId } = pickBest(actions);
   return { L, heroIdx, actions: sorted, bestId, tokens };
 }
@@ -380,10 +402,65 @@ async function evaluate(spot: Spot): Promise<Evaluated | null> {
  * the one the solver plays most often is best. Best first, then by EV.
  */
 function pickBest(actions: ActionEval[]): { actions: ActionEval[]; bestId: ActionId } {
+  const total = actions.reduce((sum, a) => sum + a.freq, 0);
+  if (total > 0) for (const a of actions) a.freq /= total;
   const { actions: byEv } = finalizeActions(actions);
   const top = byEv[0].ev;
   const best = byEv.filter((a) => a.ev >= top - EV_NOISE).reduce((x, y) => (y.freq > x.freq ? y : x));
   return { actions: [best, ...byEv.filter((a) => a !== best)], bestId: best.id };
+}
+
+/** Change one hole card. Prefer a clear switch at similar equity, using the same solved line. */
+function comparisonHand(e: Evaluated, td: TreeData, equity: Float64Array): CoachFacts['comparison'] {
+  const { L, actions, bestId, tokens, heroIdx } = e;
+  const { node } = L;
+  const side = td.sides[node.player];
+  const hero = side.combo[heroIdx];
+  const [a, b] = COMBO_CARDS[hero];
+  const inv = inversePerm(L.perm);
+  let distance = Infinity;
+  let chosen: { combo: number; action: ActionId; frequency: number } | undefined;
+  for (const fixed of [a, b]) for (let card = 0; card < 52; card++) {
+    if (card === a || card === b || L.board.includes(card)) continue;
+    const combo = comboIndex(fixed, card);
+    const i = side.loc[combo];
+    if (i < 0 || node.reach[i] < 25 || !Number.isFinite(equity[combo])) continue;
+    const gap = Math.abs(equity[hero] - equity[combo]);
+    if (gap >= distance) continue;
+    const k = node.actions.findIndex((_, j) => node.freq[j * node.n + i] >= 0.8 * 255);
+    if (k < 0) continue;
+    const action = tokens.get(node.actions[k])!;
+    if (action === bestId || actions.find((x) => x.id === action)!.freq > 0.25) continue;
+    const sample = node.actions.map((t, j) => ({
+      ...actions.find((x) => x.id === tokens.get(t))!,
+      ...solverValues(node, j, i),
+    }));
+    if (pickBest(sample).bestId !== action) continue;
+    chosen = { combo, action, frequency: sample[k].freq };
+    distance = gap;
+  }
+  if (!chosen) return;
+  const { combo, action, frequency } = chosen;
+  const [x, y] = COMBO_CARDS[combo];
+  const result: CoachFacts['comparison'] = {
+    cards: [permCard(x, inv), permCard(y, inv)], action, frequency,
+    equity: equity[combo], hand: classifyHand([x, y], L.board).label,
+  };
+  // Use a common hand from the opponent's actual range that is legal in both deals.
+  const strength = td.prep.strengthNow;
+  const opponent = td.sides[1 - node.player];
+  let weight = 0;
+  for (let i = 0; i < node.oppReach.length; i++) {
+    if (node.oppReach[i] <= weight) continue;
+    const other = opponent.combo[i];
+    if ((strength[combo] - strength[other]) * (strength[hero] - strength[other]) >= 0) continue;
+    const [u, v] = COMBO_CARDS[other];
+    if ([a, b, x, y].some((card) => card === u || card === v)) continue;
+    result.opponent = [permCard(u, inv), permCard(v, inv)];
+    result.ahead = strength[combo] > strength[other];
+    weight = node.oppReach[i];
+  }
+  return result;
 }
 
 /** The hero's options with the solver's EVs and frequencies, or null when the spot is not solved. */
@@ -481,6 +558,7 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   if (uncertainWhy) facts.uncertainWhy = uncertainWhy;
   const signals = responseSignals(L, td, heroCombo, e.tokens);
   facts.coach = {
+    comparison: uncertainWhy ? undefined : comparisonHand(e, td, eq.heroCombo),
     villainRange: describeRange(td.prep, villRange, L.board, heroCombo, 5),
     beatNow: shareBeatenNow(td.prep, villRange, heroCombo),
     actions: signals,

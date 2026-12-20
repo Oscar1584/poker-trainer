@@ -91,6 +91,12 @@ export function FeedbackPanel({
         </p>
       )}
 
+      {ex.comparison && (
+        <details key={result.spotId}>
+          <summary>{ex.comparison.question}</summary>
+          <p class="coach">{ex.comparison.answer}</p>
+        </details>
+      )}
       <button type="button" class="linkish" aria-expanded={showDetail} onClick={() => setShowDetail(!showDetail)}>
         {showDetail ? 'Less detail' : 'More detail'} <span class="kbd">D</span>
       </button>

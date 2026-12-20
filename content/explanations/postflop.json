@@ -228,12 +228,12 @@
     "river": "The river is not played out: after a call or a check on the turn, the model counts each hand's equity (adjusted for position and hand type) at the end of the turn.",
     "solver": "Solver output for this board, line and hand (solved to within {expl}% of the pot).",
     "conf_uncertain_solver": "Uncertain: this line is rare, so the solver's answer is less exact here.",
-    "conf_clear_solver": "Clear-cut: the solver plays this hand this way at least 90% of the time.",
-    "conf_standard_solver": "Standard: the solver plays this hand this way 70-90% of the time.",
+    "conf_clear_solver": "The solver takes the same kind of action at least 90% of the time, counting all sizes together.",
+    "conf_standard_solver": "The solver takes the same kind of action 70–90% of the time, counting all sizes together.",
     "conf_close_solver": "Close: the solver mixes with this hand.",
     "conf_mistake_clear_solver": "Clear-cut: the solver almost never plays this hand the way you chose.",
     "conf_mistake_standard_solver": "Standard: the solver rarely plays this hand the way you chose.",
-    "conf_mistake_close_solver": "Close: the solver often plays this hand this way, but not at this size.",
+    "conf_mistake_close_solver": "The solver also uses your kind of action here. Check the frequencies and EV for the exact option you chose.",
     "river_solver": "The river is solved with 60% and 85% bets (plus all-in when the stack-to-pot ratio is 3.2 or less), the same sizes as the turn."
   }
 }
