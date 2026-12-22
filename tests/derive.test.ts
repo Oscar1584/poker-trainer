@@ -23,6 +23,7 @@ import {
   rollingBbPer100,
   type DerivedState,
 } from '../src/learn/derive';
+import { groupLosses } from '../src/learn/leaks';
 import { DIFFICULTY_CAP } from '../src/learn/difficulty';
 import { mulberry32, shuffle, type Rng } from '../src/core/rng';
 import type { Grade, Spot } from '../src/strategy/types';
@@ -183,7 +184,6 @@ describe('deriveState', () => {
     const s = deriveState([]);
     expect(s.ratings.overall.rating.r).toBe(1500);
     expect(s.decisions).toEqual([]);
-    expect(s.leaks).toEqual([]);
     expect(s.now).toBe(0);
   });
 
@@ -205,7 +205,6 @@ describe('deriveState', () => {
     const a = deriveState(base);
     const b = deriveState([...base, ...repeats], { now: a.now });
     expect(b.ratings.overall).toEqual(a.ratings.overall);
-    expect(b.leaks).toEqual(a.leaks);
     expect(b.evLoss.total).toEqual(a.evLoss.total);
     expect(b.evLoss.byConcept).toEqual(a.evLoss.byConcept);
     expect(b.evLoss.byDim).toEqual(a.evLoss.byDim);
@@ -323,26 +322,20 @@ describe('deriveState', () => {
     expect(s.flags.map((f) => f.id)).toEqual(['fl']);
   });
 
-  it('ranks leaks by recency-weighted EV loss and flags improvement', () => {
+  it('groups losses by any key, most bb lost first, with a trend once there are 20 decisions', () => {
     const es: PokerEvent[] = [];
-    // Old big losses on "old"; recent moderate losses on "recent"; "fixing" gets better.
-    for (let i = 0; i < 5; i++) es.push(decision({ t: T0 + i * MIN, concept: 'old', grade: 'mistake', evLoss: 1 }));
-    for (let i = 0; i < 5; i++) es.push(decision({ t: T0 + 60 * DAY + i * MIN, concept: 'recent', grade: 'mistake', evLoss: 1 }));
+    for (let i = 0; i < 5; i++) es.push(decision({ t: T0 + i * MIN, concept: 'costly', grade: 'mistake', evLoss: 1 }));
     for (let i = 0; i < 20; i++) {
-      es.push(decision({ t: T0 + 59 * DAY + i * MIN, concept: 'fixing', grade: i < 10 ? 'mistake' : 'acceptable', evLoss: i < 10 ? 0.3 : 0.02 }));
+      es.push(decision({ t: T0 + DAY + i * MIN, concept: 'fixing', grade: i < 10 ? 'mistake' : 'acceptable', evLoss: i < 10 ? 0.3 : 0.02 }));
     }
-    const s = deriveState(es);
-    expect(s.leaks[0].conceptKey).toBe('recent');
-    const old = s.leaks.find((l) => l.conceptKey === 'old')!;
-    expect(old.score).toBeLessThan(old.evLoss * 0.06); // ~4 half-lives ago
-    const fixing = s.leaks.find((l) => l.conceptKey === 'fixing')!;
-    expect(fixing.improving).toBe(true);
-    expect(fixing.recentAvg).toBeCloseTo(0.02, 12);
-    expect(fixing.previousAvg).toBeCloseTo(0.3, 12);
-    expect(s.leaks.find((l) => l.conceptKey === 'recent')!.improving).toBeNull();
-    // opts.now changes recency, nothing else.
-    const later = deriveState(es, { now: T0 + 400 * DAY });
-    expect(later.leaks[0].score).toBeLessThan(s.leaks[0].score);
+    es.push(decision({ t: T0 + 2 * DAY, concept: 'costly', grade: 'mistake', evLoss: 9, variant: 'relearn_exact' }));
+    const { decisions } = deriveState(es);
+    const [costly, fixing] = groupLosses(decisions, (d) => d.conceptKey);
+    expect(costly).toMatchObject({ key: 'costly', n: 5, mistakes: 5, evLoss: 5, trend: null }); // the repeat is not counted
+    expect(fixing).toMatchObject({ key: 'fixing', n: 20, mistakes: 10, acceptable: 10, best: 0 });
+    expect(fixing.trend!.recent).toBeCloseTo(0.02, 12);
+    expect(fixing.trend!.previous).toBeCloseTo(0.3, 12);
+    expect(groupLosses(decisions, () => undefined)).toEqual([]);
   });
 
   it('re-grades decisions and reports the changes', () => {

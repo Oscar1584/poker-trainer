@@ -183,12 +183,12 @@ export function BarChart({
   );
 }
 
-/** Horizontal mini bar for tables (value 0..max). */
-export function MiniBar({ value, max, color }: { value: number; max: number; color?: string }) {
+/** Horizontal mini bar for tables (value 0..max). A value above max fills the bar and leaves a gap near its end. */
+export function MiniBar({ value, max }: { value: number; max: number }) {
   const w = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
   return (
     <span class="minibar" aria-hidden="true">
-      <i style={{ width: `${w * 100}%`, background: color }} />
+      <i class={value > max ? 'over' : ''} style={{ width: `${w * 100}%` }} />
     </span>
   );
 }

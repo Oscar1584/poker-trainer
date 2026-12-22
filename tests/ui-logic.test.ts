@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { bandPath, dailySeries, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
+import { bandPath, barScale, dailySeries, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
 import {
   accuracy,
   bucketLabel,
@@ -14,9 +14,25 @@ import {
   lossTrendDirection,
   toDateInput,
 } from '../src/ui/format';
-import { conceptLabelFromDims, matchupName, sourceLabel } from '../src/ui/names';
+import { conceptLabelFromDims, heroMatchup, matchupName, sourceLabel } from '../src/ui/names';
 import { parseHash } from '../src/ui/router';
 import { DEFAULT_SETTINGS, sanitizeSettings, toast, toastStore, dismissToast } from '../src/ui/store';
+
+describe('table bars', () => {
+  const typical = [13.3, 40.8, 4.2, 3.7, 23.9, 48.8].map((value) => ({ value, n: 12 }));
+  const costly = { value: 807, n: 1 };
+  it('fill at the largest value when nothing stands out', () => {
+    expect(barScale([{ value: 10, n: 20 }, { value: 25, n: 20 }])).toBe(25);
+  });
+  it('are not shrunk by short, costly sessions, however many there are', () => {
+    for (const count of [1, 2, 5, 20]) expect(barScale([...typical, ...Array(count).fill(costly)]), `${count} sessions`).toBeLessThan(75);
+    expect(barScale([{ value: 13.3, n: 12 }, costly, costly])).toBeCloseTo(39.9);
+  });
+  it('handle tables without a loss', () => {
+    expect(barScale([])).toBe(0);
+    expect(barScale([{ value: 0, n: 5 }])).toBe(0);
+  });
+});
 
 describe('format', () => {
   it('formats bb amounts without trailing zeros', () => {
@@ -80,6 +96,11 @@ describe('format', () => {
     expect(bucketLabel('2026-12-16', 'day')).toBe('16 Dec');
     expect(bucketLabel('2026-12-14', 'week')).toBe('w 14 Dec');
     expect(bucketLabel('2026-12', 'month')).toBe('Dec 26');
+  });
+  it("names the matchup from the hero's side", () => {
+    expect(heroMatchup({ node: 'flop_cbet', position: 'BTN', matchup: 'BTNvBB' })).toBe('BTN vs BB');
+    expect(heroMatchup({ node: 'pf_bb_vs_open', position: 'BB', matchup: 'UTGvBB' })).toBe('BB vs UTG');
+    expect(heroMatchup({ node: 'pf_rfi', position: 'HJ', matchup: 'HJvBB' })).toBe('HJ opening');
   });
   it('humanizes ids and matchups', () => {
     expect(humanize('middle_connected_twotone')).toBe('Middle connected twotone');

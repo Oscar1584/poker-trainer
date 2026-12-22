@@ -47,6 +47,14 @@ export const handGroupName = (id: string): string => HAND_GROUPS.find((g) => g.i
 /** "BTNvBB" -> "BTN vs BB". */
 export const matchupName = (m: string): string => m.replace(/v(?=[A-Z])/, ' vs ');
 
+/** The matchup from the hero's side: "BB vs BTN", "BTN vs BB". An open is not against one player yet: "BTN opening". */
+export function heroMatchup({ node, position, matchup }: { node: string; position: string; matchup: string }): string {
+  if (node === 'pf_rfi') return `${position} opening`;
+  return `${position} vs ${matchup.split('v').find((seat) => seat !== position)}`;
+}
+
+export const EV_LOSS_HELP = "Big blinds given up per 100 spots compared with the best play. 0 is perfect. This isn't your win rate.";
+
 export const GRADE_LABEL: Record<Grade, string> = { best: 'Best', acceptable: 'Acceptable', mistake: 'Mistake' };
 
 export const CONFIDENCE: Record<Confidence, { label: string; help: string }> = {

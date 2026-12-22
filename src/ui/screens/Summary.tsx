@@ -42,7 +42,7 @@ export function SummaryView({ summary: s, onHome }: { summary: SessionSummary; o
           </div>
           <div class="stat">
             <div class="v">{fmtBB(s.evLoss)}bb</div>
-            <div class="k">EV lost · {fmtBB(s.evLossPer100)} bb/100</div>
+            <div class="k">EV lost · {fmtBB(s.evLossPer100)}bb per 100</div>
           </div>
           <div class="stat">
             <div class="v">
@@ -77,7 +77,7 @@ export function SummaryView({ summary: s, onHome }: { summary: SessionSummary; o
             <thead>
               <tr>
                 <th>Concept</th>
-                <th class="num">bb lost</th>
+                <th class="num">EV loss (bb)</th>
                 <th class="num">Spots</th>
               </tr>
             </thead>

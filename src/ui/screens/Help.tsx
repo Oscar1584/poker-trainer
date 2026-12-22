@@ -106,8 +106,8 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
           </li>
         </ul>
         <p>
-          <b>EV loss</b> is how many big blinds the choice gives up on average compared with the best option. The stats show it per 100 decisions (bb/100),
-          and lower is better. <b>Accuracy</b> means the share of best or acceptable answers.
+          <b>EV loss</b> is how many big blinds the choice gives up on average compared with the best option. The stats show it per 100 decisions.
+          Lower is better and 0 is perfect. It isn't your win rate: it only counts what your choices gave up. <b>Accuracy</b> means the share of best or acceptable answers.
         </p>
         <p>Every answer also gets a confidence level:</p>
         <ul class="bullets">

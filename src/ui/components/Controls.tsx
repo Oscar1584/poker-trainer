@@ -50,6 +50,22 @@ export function Seg<T extends string>({
   );
 }
 
+/** A labelled dropdown. */
+export function SelectField<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { id: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => onChange((e.target as HTMLSelectElement).value as T)}>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /** Multi-select chips. An empty selection means "any". */
 export function ChipSelect({
   selected,

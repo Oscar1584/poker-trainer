@@ -218,12 +218,12 @@ function TodayPanel({ stats }: { stats: TodayStats | null | 'error' }) {
           <div class="v">{s ? (s.rating !== null ? Math.round(s.rating) : '–') : <span class="skeleton" />}</div>
           <div class="k">{!s ? 'Rating' : s.rating !== null && s.rd ? `Rating · ±${Math.round(s.rd)}` : 'Rating (after your first spots)'}</div>
         </div>
-        <div class="stat" title="bb lost per 100 decisions over your last 100 decisions; the arrow is the trend over all your history (down is better)">
+        <div class="stat" title="Big blinds of EV lost per 100 decisions over your last 100 decisions; the arrow is the trend over all your history (down is better)">
           <div class="v">
             {s ? (s.recentPer100 !== null ? fmtBB(s.recentPer100) : '–') : <span class="skeleton" />}
             {s?.trend && <span class={`trend ${arrowCls}`}> {arrow}</span>}
           </div>
-          <div class="k">EV loss, bb/100</div>
+          <div class="k">EV loss per 100 (bb)</div>
         </div>
       </div>
       {s && s.decisionsToday > 0 && <p class="note">{s.decisionsToday} decisions so far today.</p>}

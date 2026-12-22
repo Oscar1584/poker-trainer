@@ -172,17 +172,3 @@ export function decisionEventsById(events: readonly StoredEvent[]): Map<string, 
   for (const e of events) if (e.kind === 'decision') m.set(e.id, e as DecisionEvent);
   return m;
 }
-
-/** conceptKey -> name, collected from session summaries that stored names. */
-export function conceptNamesFromSummaries(events: readonly StoredEvent[]): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const e of events) {
-    if (e.kind !== 'session_end') continue;
-    const leaks = (e as { summary?: { topLeaks?: unknown } }).summary?.topLeaks;
-    if (!Array.isArray(leaks)) continue;
-    for (const l of leaks) {
-      if (l && typeof l.conceptKey === 'string' && typeof l.conceptName === 'string') m.set(l.conceptKey, l.conceptName);
-    }
-  }
-  return m;
-}

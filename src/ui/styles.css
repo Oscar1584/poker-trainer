@@ -344,13 +344,12 @@ td.freq span { display: inline-block; width: 2.8rem; text-align: right; font-siz
 .big-num .muted { font-size: 0.95rem; font-weight: 600; }
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .minibar { display: block; height: 4px; border-radius: 2px; background: var(--bg-3); margin-top: 3px; overflow: hidden; min-width: 3rem; }
-.minibar > i { display: block; height: 100%; background: var(--accent); }
+.minibar > i { display: block; height: 100%; background: var(--warn); }
+.minibar > i.over { background: linear-gradient(to right, var(--warn) 82%, transparent 82% 88%, var(--warn) 88%); }
 .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.6rem; }
 table.data tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 table.data tbody tr[class~="sel"], table.data tbody tr { cursor: default; }
-table.data tr.unseen td { color: var(--text-3); }
-td.spots { min-width: 6rem; }
-.num-inline { font-variant-numeric: tabular-nums; }
+table.leaks th .linkish { font-size: inherit; text-align: inherit; }
 
 /* charts */
 .chart { width: 100%; overflow: hidden; margin: 0.4rem 0; }

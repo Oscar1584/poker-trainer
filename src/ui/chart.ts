@@ -139,3 +139,20 @@ export function dailySeries(
   }
   return out;
 }
+
+/** A bar is full at this many times the typical value. */
+export const BAR_SPAN = 3;
+
+/**
+ * Full width for the bars of a table: the largest value, but at most BAR_SPAN times the typical one.
+ * Typical is the median over decisions, not rows, so short, costly sessions cannot shrink the other
+ * bars unless half of all decisions come from them.
+ */
+export function barScale(rows: readonly { value: number; n: number }[]): number {
+  const sorted = rows.filter((r) => r.value > 0 && r.n > 0).sort((a, b) => a.value - b.value);
+  if (!sorted.length) return 0;
+  const total = sorted.reduce((s, r) => s + r.n, 0);
+  let seen = 0;
+  const typical = sorted.find((r) => (seen += r.n) >= total / 2)!.value;
+  return Math.min(sorted[sorted.length - 1].value, BAR_SPAN * typical);
+}

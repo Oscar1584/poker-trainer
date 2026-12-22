@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { bbPer100, bucketDecisions, bucketTrend, evLossTrend, bucketStart, DAY_MS, type DecisionRecord, type Period, type RatingDim, type RatingTrack } from '../../learn/derive';
+import { bbPer100, bucketDecisions, bucketTrend, evLossTrend, bucketStart, DAY_MS, type Period, type RatingDim, type RatingTrack } from '../../learn/derive';
 import { BarChart, LineChart, MiniBar } from '../components/Charts';
-import { Modal, Seg, moveChoice, copyText, downloadText } from '../components/Controls';
-import { dailySeries } from '../chart';
-import { dataVersion, type LoadedData, conceptNamesFromSummaries, loadData } from '../data';
+import { Modal, Seg, SelectField, moveChoice, copyText, downloadText } from '../components/Controls';
+import { BAR_SPAN, barScale, dailySeries } from '../chart';
+import { dataVersion, type LoadedData, loadData } from '../data';
 import { accuracy, bucketLabel, fmtBB, fmtDate, fmtDateTime, fmtPct, plural } from '../format';
-import { boardTypeName, conceptLabelFromDims, loadBoardTypes, matchupName, moduleName, nodeName } from '../names';
+import { boardTypeName, EV_LOSS_HELP, loadBoardTypes, matchupName, moduleName, nodeName } from '../names';
 import { navigate } from '../router';
 import { toast, useStore } from '../store';
+import { LeaksTab } from './StatsLeaks';
 
-type Tab = 'rating' | 'ev' | 'leaks' | 'sessions' | 'boards';
+type Tab = 'rating' | 'ev' | 'leaks' | 'sessions';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'rating', label: 'Rating' },
   { id: 'ev', label: 'EV loss' },
   { id: 'leaks', label: 'Leaks' },
   { id: 'sessions', label: 'Sessions' },
-  { id: 'boards', label: 'Board types' },
 ];
 
 export default function StatsScreen({ query }: { query: URLSearchParams }) {
@@ -74,10 +74,9 @@ export default function StatsScreen({ query }: { query: URLSearchParams }) {
         {data && data.state.decisions.length > 0 && (
           <>
             {tab === 'rating' && <RatingTab data={data} />}
-            {tab === 'ev' && <EvTab data={data} boardTypes={boardTypes} />}
-            {tab === 'leaks' && <LeaksTab data={data} />}
+            {tab === 'ev' && <EvTab data={data} />}
+            {tab === 'leaks' && <LeaksTab data={data} boardTypes={boardTypes} />}
             {tab === 'sessions' && <SessionsTab data={data} />}
-            {tab === 'boards' && <BoardsTab data={data} boardTypes={boardTypes} />}
           </>
         )}
       </div>
@@ -129,6 +128,7 @@ function RatingTab({ data }: { data: LoadedData }) {
   const selected: RatingTrack | undefined =
     dim === 'overall' ? data.state.ratings.overall : (data.state.ratings.dims[dim].get(value) ?? values[0]?.[1]);
   const selectedKey = dim === 'overall' ? '' : data.state.ratings.dims[dim].has(value) ? value : (values[0]?.[0] ?? '');
+  const dimLabel = DIMS.find((d) => d.id === dim)!.label;
   const [days, setDays] = useState<string>('14');
   const now = data.now;
   const pts = selected ? dailySeries(selected.history, now, Number(days), localOffset) : [];
@@ -137,27 +137,9 @@ function RatingTab({ data }: { data: LoadedData }) {
   return (
     <section class="panel">
       <div class="row filters-row">
-        <label>
-          Rating for
-          <select value={dim} onChange={(e) => setDim((e.target as HTMLSelectElement).value as typeof dim)}>
-            {DIMS.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField label="Rating for" value={dim} onChange={setDim} options={DIMS} />
         {dim !== 'overall' && (
-          <label>
-            {DIMS.find((d) => d.id === dim)?.label}
-            <select value={selectedKey} onChange={(e) => setValue((e.target as HTMLSelectElement).value)}>
-              {values.map(([k, t]) => (
-                <option key={k} value={k}>
-                  {dimValueName(dim, k)} ({t.games})
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField label={dimLabel} value={selectedKey} onChange={setValue} options={values.map(([id, t]) => ({ id, label: `${dimValueName(dim, id)} (${t.games})` }))} />
         )}
       </div>
       {selected && selected.games > 0 ? (
@@ -200,7 +182,7 @@ function RatingTab({ data }: { data: LoadedData }) {
         <table class="data">
           <thead>
             <tr>
-              <th>{DIMS.find((d) => d.id === dim)?.label}</th>
+              <th>{dimLabel}</th>
               <th class="num">Rating</th>
               <th class="num">RD</th>
               <th class="num">Decisions</th>
@@ -226,7 +208,9 @@ function RatingTab({ data }: { data: LoadedData }) {
 
 const localOffset = (t: number) => -new Date(t).getTimezoneOffset();
 
-function EvTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: string; name: string }[] }) {
+const ALL = { id: '', label: 'All' };
+
+function EvTab({ data }: { data: LoadedData }) {
   const [period, setPeriod] = useState<Period>('day');
   const [module, setModule] = useState('');
   const [position, setPosition] = useState('');
@@ -244,8 +228,6 @@ function EvTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: strin
   const total = filtered.reduce((s, d) => s + d.evLoss, 0);
   const overall = bbPer100(total, filtered.length);
   const fit = evLossTrend(filtered);
-  const boardIds = [...byDim.boardType.keys()];
-  const boardOpts = boardIds.map(id => boardTypes.find(b => b.id === id) ?? { id, name: boardTypeName(id) });
 
   return (
     <section class="panel">
@@ -260,56 +242,26 @@ function EvTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: strin
             { id: 'month', label: 'Month' },
           ]}
         />
-        <label>
-          Module
-          <select value={module} onChange={(e) => setModule((e.target as HTMLSelectElement).value)}>
-            <option value="">All</option>
-            {[...byDim.module.keys()].map((k) => (
-              <option key={k} value={k}>
-                {moduleName(k)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Position
-          <select value={position} onChange={(e) => setPosition((e.target as HTMLSelectElement).value)}>
-            <option value="">All</option>
-            {[...byDim.position.keys()].sort().map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Board type
-          <select value={board} onChange={(e) => setBoard((e.target as HTMLSelectElement).value)}>
-            <option value="">All</option>
-            {boardOpts.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField label="Module" value={module} onChange={setModule} options={[ALL, ...[...byDim.module.keys()].map((id) => ({ id, label: moduleName(id) }))]} />
+        <SelectField label="Position" value={position} onChange={setPosition} options={[ALL, ...[...byDim.position.keys()].sort().map((id) => ({ id, label: id }))]} />
+        <SelectField label="Board type" value={board} onChange={setBoard} options={[ALL, ...[...byDim.boardType.keys()].map((id) => ({ id, label: boardTypeName(id) }))]} />
       </div>
       {!filtered.length ? <p role="status">No decisions match these filters.</p> : <>
         <div class="big-num">
-          {fmtBB(overall)} <span class="muted">bb lost per 100 decisions</span>
+          {fmtBB(overall)} <span class="muted">bb of EV lost per 100 decisions</span>
           <span class="note"> · {plural(filtered.length, 'decision')}</span>
         </div>
         {fit && (
           <p class="note">
-            Trend over these decisions: {fmtBB(fit.bbPer100Start)} → {fmtBB(fit.bbPer100End)} bb/100{' '}
+            Trend over these decisions: {fmtBB(fit.bbPer100Start)} → {fmtBB(fit.bbPer100End)}bb lost per 100{' '}
             {fit.bbPer100End < fit.bbPer100Start ? <b class="right">(improving)</b> : fit.bbPer100End > fit.bbPer100Start ? <b class="wrong">(getting worse)</b> : null}
           </p>
         )}
         <BarChart
-          yTitle="bb lost / 100"
+          yTitle="EV loss per 100 (bb)"
           xTitle={period === 'day' ? 'Day' : period === 'week' ? 'Week (starting Monday)' : 'Month'}
           trend={trend}
-          bars={buckets.map((b) => ({ value: b.bbPer100, label: bucketLabel(b.key, period), title: `${bucketLabel(b.key, period)}: ${fmtBB(b.bbPer100)} bb/100 over ${plural(b.n, 'decision')}` }))}
+          bars={buckets.map((b) => ({ value: b.bbPer100, label: bucketLabel(b.key, period), title: `${bucketLabel(b.key, period)}: $${fmtBB(b.bbPer100)}bb lost per 100 over ${plural(b.n, 'decision')}` }))}
         />
         <p class="note">Lower is better. The line is a least-squares fit across the buckets. Practice and rated decisions count; exact repeats do not.</p>
       </>}
@@ -319,62 +271,7 @@ function EvTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: strin
 
 // ---------------------------------------------------------------------------------------------
 
-function LeaksTab({ data }: { data: LoadedData }) {
-  const names = useMemo(() => conceptNamesFromSummaries(data.events), [data]);
-  const leaks = data.state.leaks.slice(0, 30);
-  const maxScore = Math.max(0.001, ...leaks.map((l) => l.score));
-  if (!leaks.length) return <section class="panel muted">No EV lost on any concept yet.</section>;
-  return (
-    <section class="panel">
-      <p class="note">Concepts ranked by bb lost, with recent spots counting more (the weight halves every 14 days).</p>
-      <div class="table-scroll">
-        <table class="data leaks">
-          <thead>
-            <tr>
-              <th>Concept</th>
-              <th class="num">bb lost</th>
-              <th class="num">Per spot</th>
-              <th class="num">Spots</th>
-              <th>Trend</th>
-            </tr>
-          </thead>
-          <tbody>
-            {leaks.map((l) => (
-              <tr key={l.conceptKey}>
-                <td>
-                  <div>{names.get(l.conceptKey) ?? conceptLabelFromDims(l.dims)}</div>
-                  <MiniBar value={l.score} max={maxScore} color="var(--bad)" />
-                </td>
-                <td class="num">{fmtBB(l.evLoss)}</td>
-                <td class="num">{l.avgEvLoss.toFixed(2)}</td>
-                <td class="num">{l.n}</td>
-                <td>
-                  {l.recentAvg === 0 && l.previousAvg === 0 ? (
-                    <span class="chip clear">No recent loss</span>
-                  ) : l.improving === null ? (
-                    <span class="chip" title="Needs at least 20 spots on this concept">
-                      too few spots
-                    </span>
-                  ) : l.improving ? (
-                    <span class="chip clear" title={`Last 10: ${l.recentAvg!.toFixed(2)} bb per spot, previous 10: ${l.previousAvg!.toFixed(2)}`}>
-                      improving
-                    </span>
-                  ) : (
-                    <span class="chip uncertain" title={`Last 10: ${l.recentAvg!.toFixed(2)} bb per spot, previous 10: ${l.previousAvg!.toFixed(2)}`}>
-                      not improving
-                    </span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
+const SESSIONS_SHOWN = 50;
 
 function SessionsTab({ data }: { data: LoadedData }) {
   const sessions = useMemo(
@@ -394,7 +291,8 @@ function SessionsTab({ data }: { data: LoadedData }) {
   };
   const a = agg(recent);
   const b = agg(earlier);
-  const maxPer100 = Math.max(0.001, ...sessions.map((s) => (s.n ? (100 * s.evLoss) / s.n : 0)));
+  const max = barScale(sessions.map((s) => ({ value: bbPer100(s.evLoss, s.n), n: s.n })));
+  const offScale = sessions.slice(0, SESSIONS_SHOWN).some((s) => bbPer100(s.evLoss, s.n) > max);
   const [exporting, setExporting] = useState<{ id: string; when: string } | null>(null);
   return (
     <>
@@ -411,12 +309,12 @@ function SessionsTab({ data }: { data: LoadedData }) {
               <div class="k">earlier {b.acc === null ? '–' : fmtPct(b.acc)}</div>
             </div>
             <div class="stat">
-              <div class="k">bb lost / 100</div>
+              <div class="k">EV loss per 100</div>
               <div class="v">
-                {a.per100 === null ? '–' : fmtBB(a.per100)}{' '}
+                {a.per100 === null ? '–' : `${fmtBB(a.per100)}bb`}{' '}
                 {a.per100 !== null && b.per100 !== null && (a.per100 < b.per100 ? <span class="right trend">↓</span> : a.per100 > b.per100 ? <span class="wrong trend">↑</span> : null)}
               </div>
-              <div class="k">earlier {b.per100 === null ? '–' : fmtBB(b.per100)}</div>
+              <div class="k">earlier {b.per100 === null ? '–' : `${fmtBB(b.per100)}bb`}</div>
             </div>
             <div class="stat">
               <div class="k">Decisions</div>
@@ -435,14 +333,14 @@ function SessionsTab({ data }: { data: LoadedData }) {
                 <th>Mode</th>
                 <th class="num">Spots</th>
                 <th class="num">Accuracy</th>
-                <th class="num">bb/100</th>
+                <th class="num" title={EV_LOSS_HELP}>EV loss per 100</th>
                 {!data.demo && <th aria-label="Export" />}
               </tr>
             </thead>
             <tbody>
-              {sessions.slice(0, 50).map((s) => {
+              {sessions.slice(0, SESSIONS_SHOWN).map((s) => {
                 const acc = accuracy(s.best, s.acceptable, s.n);
-                const per100 = s.n ? (100 * s.evLoss) / s.n : 0;
+                const per100 = bbPer100(s.evLoss, s.n);
                 const mode = String((s.settings as { mode?: string } | undefined)?.mode ?? '');
                 return (
                   <tr key={s.sessionId}>
@@ -451,8 +349,8 @@ function SessionsTab({ data }: { data: LoadedData }) {
                     <td class="num">{s.answered}</td>
                     <td class="num">{acc === null ? '–' : fmtPct(acc)}</td>
                     <td class="num">
-                      {s.n ? fmtBB(per100) : '–'}
-                      <MiniBar value={per100} max={maxPer100} color="var(--warn)" />
+                      {s.n ? `${fmtBB(per100)}bb` : '–'}
+                      <MiniBar value={per100} max={max} />
                     </td>
                     {!data.demo && (
                       <td class="num">
@@ -467,6 +365,7 @@ function SessionsTab({ data }: { data: LoadedData }) {
             </tbody>
           </table>
         </div>
+        {offScale && <p class="note">A bar with a gap is off the scale: more than {BAR_SPAN} times your typical session.</p>}
       </section>
     </>
   );
@@ -513,62 +412,5 @@ function SessionExport({ sessionId, when, onClose }: { sessionId: string; when: 
         ))}
       </div>
     </Modal>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-
-function BoardsTab({ data, boardTypes }: { data: LoadedData; boardTypes: { id: string; name: string }[] }) {
-  const [pos, setPos] = useState('');
-  const rows = useMemo(() => {
-    const m = new Map<string, { n: number; good: number; loss: number }>();
-    for (const d of data.state.decisions as DecisionRecord[]) {
-      if (!d.counted || !d.dims.boardType || (pos && d.dims.position !== pos)) continue;
-      const r = m.get(d.dims.boardType) ?? { n: 0, good: 0, loss: 0 };
-      r.n++;
-      if (d.grade !== 'mistake') r.good++;
-      r.loss += d.evLoss;
-      m.set(d.dims.boardType, r);
-    }
-    const ids = [...new Set([...boardTypes.map(b => b.id), ...m.keys()])];
-    return ids.map((id) => ({ id, name: boardTypes.find((b) => b.id === id)?.name ?? boardTypeName(id), ...(m.get(id) ?? { n: 0, good: 0, loss: 0 }) }));
-  }, [data, pos, boardTypes]);
-  const seen = rows.filter((r) => r.n > 0).length;
-  const maxN = Math.max(1, ...rows.map((r) => r.n));
-  const positions = ['', ...[...data.state.evLoss.byDim.position.keys()].sort()];
-  return (
-    <section class="panel">
-      <div class="row filters-row">
-        <Seg<string> label="Position" value={pos} onChange={setPos} options={positions.map((p) => ({ id: p, label: p || 'All' }))} />
-      </div>
-      <p class="note">
-        Coverage: seen {seen} of {rows.length} board types{pos ? ` as ${pos}` : ''}. Accuracy = best or acceptable.
-      </p>
-      <div class="table-scroll">
-        <table class="data">
-          <thead>
-            <tr>
-              <th>Board type</th>
-              <th>Spots</th>
-              <th class="num">Accuracy</th>
-              <th class="num">bb/100</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} class={r.n === 0 ? 'unseen' : ''}>
-                <td>{r.name}</td>
-                <td class="spots">
-                  <span class="num-inline">{r.n}</span>
-                  <MiniBar value={r.n} max={maxN} />
-                </td>
-                <td class="num">{r.n ? fmtPct(r.good / r.n) : '–'}</td>
-                <td class="num">{r.n ? fmtBB((100 * r.loss) / r.n) : '–'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
   );
 }

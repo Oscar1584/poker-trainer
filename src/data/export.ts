@@ -15,6 +15,7 @@ import boardTypes from '../../content/boards/board-types.json';
 import version from '../../content/version.json';
 import { cardsToString } from '../core/cards';
 import { bbPer100, deriveState, type DecisionRecord, type DeriveOptions, type DerivedState, type RatingTrack } from '../learn/derive';
+import { groupLosses } from '../learn/leaks';
 import { newRating } from '../learn/glicko2';
 import type { HandGroup, NodeId } from '../strategy/types';
 import { cardsText } from '../core/cards';
@@ -177,31 +178,6 @@ function summarise(state: DerivedState, decisions: readonly DecisionRecord[]): S
     ratings,
     regraded: state.regraded.filter((r) => ids.has(r.id)).length,
   };
-}
-
-interface Group {
-  key: string;
-  label: string;
-  n: number;
-  best: number;
-  mistakes: number;
-  evLoss: number;
-}
-
-function groupBy(decisions: readonly DecisionRecord[], keyOf: (d: DecisionRecord) => string | undefined, labelOf: (k: string, d: DecisionRecord) => string): Group[] {
-  const m = new Map<string, Group>();
-  for (const d of decisions) {
-    if (!d.counted) continue;
-    const k = keyOf(d);
-    if (!k) continue;
-    let g = m.get(k);
-    if (!g) m.set(k, (g = { key: k, label: labelOf(k, d), n: 0, best: 0, mistakes: 0, evLoss: 0 }));
-    g.n++;
-    if (d.grade === 'best') g.best++;
-    if (d.grade === 'mistake') g.mistakes++;
-    g.evLoss += d.evLoss;
-  }
-  return [...m.values()].sort((a, b) => b.evLoss - a.evLoss || b.n - a.n || (a.key < b.key ? -1 : 1));
 }
 
 // --- Building the files --------------------------------------------------------------------------
@@ -394,11 +370,12 @@ function table(header: string[], rows: string[][]): string {
   return [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 }
 
-function patternTable(title: string, column: string, groups: Group[]): string {
+function patternTable(title: string, column: string, p: Prepared, keyOf: (d: DecisionRecord) => string | undefined, labelOf: (key: string) => string = (k) => k): string {
+  const groups = groupLosses(p.decisions, keyOf);
   if (!groups.length) return '';
   return `### ${title}\n\n${table(
-    [column, 'Decisions', 'Best', 'Mistakes', 'EV lost (bb)', 'bb/100'],
-    groups.map((g) => [mdEscape(g.label), String(g.n), pct(g.best / g.n), String(g.mistakes), r2(g.evLoss), r1(bbPer100(g.evLoss, g.n))]),
+    [column, 'Decisions', 'Best', 'Mistakes', 'EV lost (bb)', 'EV lost per 100 (bb)'],
+    groups.map((g) => [mdEscape(labelOf(g.key)), String(g.n), pct(g.best / g.n), String(g.mistakes), r2(g.evLoss), r1(bbPer100(g.evLoss, g.n))]),
   )}\n`;
 }
 
@@ -437,8 +414,8 @@ function buildMd(p: Prepared): ExportFile {
 
   // Leaks: concepts by EV lost in the period; the trend compares the concept's last 10 decisions
   // with the 10 before over the whole history.
-  const leakGroups = groupBy(p.decisions, (d) => d.conceptKey, (_, d) => conceptLabel(d.dims)).filter((g) => g.evLoss > 0);
-  const longTerm = new Map(p.state.leaks.map((l) => [l.conceptKey, l]));
+  const leakGroups = groupLosses(p.decisions, (d) => d.conceptKey).filter((g) => g.evLoss > 0);
+  const longTerm = new Map(groupLosses(p.state.decisions, (d) => d.conceptKey).map((g) => [g.key, g.trend]));
   const leakSection: string[] = [];
   if (leakGroups.length) {
     leakSection.push(
@@ -447,9 +424,9 @@ function buildMd(p: Prepared): ExportFile {
       table(
         ['Concept', 'Decisions', 'Mistakes', 'EV lost (bb)', 'Avg loss (bb)', 'Improving?'],
         leakGroups.slice(0, 10).map((g) => {
-          const l = longTerm.get(g.key);
-          const trend = !l || l.improving === null ? 'too few decisions' : l.improving ? `yes (${r2(l.previousAvg!)} → ${r2(l.recentAvg!)})` : `no (${r2(l.previousAvg!)} → ${r2(l.recentAvg!)})`;
-          return [mdEscape(g.label), String(g.n), String(g.mistakes), r2(g.evLoss), r2(g.evLoss / g.n), trend];
+          const t = longTerm.get(g.key);
+          const trend = t ? `${t.recent < t.previous ? 'yes' : 'no'} (${r2(t.previous)} → ${r2(t.recent)})` : 'too few decisions';
+          return [mdEscape(conceptLabel(g.first.dims)), String(g.n), String(g.mistakes), r2(g.evLoss), r2(g.evLoss / g.n), trend];
         }),
       ),
       '',
@@ -460,10 +437,10 @@ function buildMd(p: Prepared): ExportFile {
   const flags = p.flags;
 
   const tables = [
-    patternTable('By node', 'Node', groupBy(p.decisions, (d) => d.dims.node, (k) => NODE_NAMES[k as NodeId] ?? k)),
-    patternTable('By board type', 'Board type', groupBy(p.decisions, (d) => d.dims.boardType, (k) => boardTypeName(k))),
-    patternTable('By position', 'Position', groupBy(p.decisions, (d) => d.dims.position, (k) => k)),
-    patternTable('By hand group', 'Hand group', groupBy(p.decisions, (d) => d.dims.handGroup, (k) => HAND_GROUP_NAMES[k as HandGroup] ?? k)),
+    patternTable('By node', 'Node', p, (d) => d.dims.node, (k) => NODE_NAMES[k as NodeId] ?? k),
+    patternTable('By board type', 'Board type', p, (d) => d.dims.boardType, boardTypeName),
+    patternTable('By position', 'Position', p, (d) => d.dims.position),
+    patternTable('By hand group', 'Hand group', p, (d) => d.dims.handGroup, (k) => HAND_GROUP_NAMES[k as HandGroup] ?? k),
   ].filter((x) => x !== '');
   const patterns = tables.length ? ['## Patterns', '', ...tables].join('\n') : '';
 
@@ -483,13 +460,13 @@ function buildMd(p: Prepared): ExportFile {
       const rest = mistakes.slice(mistakeLimit);
       if (rest.length) {
         const lost = rest.reduce((a, d) => a + d.evLoss, 0);
-        const byConcept = groupBy(rest, (d) => d.conceptKey, (_, d) => conceptLabel(d.dims));
+        const byConcept = groupLosses(rest, (d) => d.conceptKey);
         out.push(
           '',
           `…and ${rest.length} smaller mistakes (${r2(lost)}bb in total), by concept: ` +
             byConcept
               .slice(0, 12)
-              .map((g) => `${g.label} ×${g.n}`)
+              .map((g) => `${conceptLabel(g.first.dims)} ×${g.n}`)
               .join('; ') +
             (byConcept.length > 12 ? '; …' : '') +
             '.',

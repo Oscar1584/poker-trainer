@@ -1,6 +1,6 @@
 /**
  * Derives all progress state by replaying the event log: FSRS schedules, Glicko-2 ratings,
- * concept difficulty, EV-loss statistics and leaks.
+ * concept difficulty and EV-loss statistics.
  *
  * The replay is deterministic: events are de-duplicated by id and sorted by (t, id) first, and
  * every time-relative number uses `opts.now` (default: time of the last event), never the clock.
@@ -14,7 +14,7 @@
  * - FSRS: only practice decisions with variant 'new' or 'review' review the concept card. Rated
  *   decisions do not, so rated mode measures skill without disturbing the schedule; exact repeats
  *   do not either, because the answer was just shown.
- * - EV-loss aggregates and leaks count only decisions with weight > 0. Exact repeats stay in the
+ * - EV-loss aggregates count only decisions with weight > 0. Exact repeats stay in the
  *   per-decision list (with their weight) and in each session's `answered` count.
  * - Re-grading (opts.regrade) replaces grade / evLoss / bestId everywhere: ratings, difficulty,
  *   FSRS and stats. A re-grade result with an unknown grade or a non-finite loss is ignored.
@@ -105,21 +105,6 @@ export interface SessionAgg extends EvAgg {
   summary?: Record<string, unknown>;
 }
 
-export interface Leak {
-  conceptKey: string;
-  /** Recency-weighted bb lost (each decision's loss halves every half-life). */
-  score: number;
-  n: number;
-  evLoss: number;
-  avgEvLoss: number;
-  lastT: number;
-  dims: DecisionDims;
-  /** Mean loss of the last N decisions vs the N before; null when there are fewer than 2N. */
-  improving: boolean | null;
-  recentAvg: number | null;
-  previousAvg: number | null;
-}
-
 export interface RegradeChange {
   id: string;
   before: GradedValues;
@@ -131,12 +116,8 @@ export interface DeriveOptions {
   regrade?: (event: DecisionEvent) => GradedValues | null;
   /** Starting difficulty for a concept, taken at its first decision. Default 1500. */
   seedDifficulty?: (conceptKey: string, event: DecisionEvent) => number;
-  /** Reference time for recency weighting. Default: time of the last event. */
+  /** Reference time. Default: time of the last event. */
   now?: number;
-  /** Leak recency half-life in days. Default 14. */
-  leakHalfLifeDays?: number;
-  /** N for the leak "improving" comparison (last N vs previous N). Default 10. */
-  leakWindow?: number;
   /** Glicko-2 tau. Default 0.5. */
   tau?: number;
 }
@@ -157,11 +138,10 @@ export interface DerivedState {
     byConcept: Map<string, EvAgg>;
     byDim: Record<StatDim, Map<string, EvAgg>>;
   };
-  leaks: Leak[];
   flags: FlagEvent[];
   settings: Record<string, unknown>;
   regraded: RegradeChange[];
-  /** Reference time used for recency (opts.now or the last event's time; 0 for an empty log). */
+  /** Reference time (opts.now or the last event's time; 0 for an empty log). */
   now: number;
   /** Number of distinct valid events replayed. */
   eventCount: number;
@@ -233,11 +213,6 @@ export function deriveState(events: readonly unknown[], opts: DeriveOptions = {}
   for (const d of STAT_DIMS) byDim[d] = new Map();
   const flags: FlagEvent[] = [];
   const regraded: RegradeChange[] = [];
-  // Per-concept loss series for leaks (counted decisions only).
-  const leakT = new Map<string, number[]>();
-  const leakLoss = new Map<string, number[]>();
-  const leakDims = new Map<string, DecisionDims>();
-
   const updateTrack = (track: RatingTrack, t: number, opp: { r: number; rd: number }, score: number, w: number) => {
     track.rating = rateDecision(track.rating, track.lastT, t, opp, score, w, tau);
     track.lastT = t;
@@ -318,9 +293,6 @@ export function deriveState(events: readonly unknown[], opts: DeriveOptions = {}
             if (value === undefined || value === '') continue;
             addToAgg(getOr(byDim[d], value, newAgg), e.t, g.grade, g.evLoss);
           }
-          getOr(leakT, ck, () => []).push(e.t);
-          getOr(leakLoss, ck, () => []).push(g.evLoss);
-          leakDims.set(ck, e.dims);
         }
         break;
       }
@@ -345,7 +317,6 @@ export function deriveState(events: readonly unknown[], opts: DeriveOptions = {}
   }
 
   const now = opts.now ?? (sorted.length ? sorted[sorted.length - 1].t : 0);
-  const leaks = computeLeaks(leakT, leakLoss, leakDims, now, opts.leakHalfLifeDays ?? 14, opts.leakWindow ?? 10);
 
   return {
     fsrs: fsrsStates,
@@ -353,65 +324,12 @@ export function deriveState(events: readonly unknown[], opts: DeriveOptions = {}
     difficulty,
     decisions,
     evLoss: { total, bySession, byConcept, byDim },
-    leaks,
     flags,
     settings: resolveSettings(sorted),
     regraded,
     now,
     eventCount: sorted.length,
   };
-}
-
-function mean(xs: readonly number[], from: number, to: number): number {
-  let s = 0;
-  for (let i = from; i < to; i++) s += xs[i];
-  return s / (to - from);
-}
-
-function computeLeaks(
-  times: Map<string, number[]>,
-  losses: Map<string, number[]>,
-  dims: Map<string, DecisionDims>,
-  now: number,
-  halfLifeDays: number,
-  window: number,
-): Leak[] {
-  const halfLifeMs = halfLifeDays * DAY_MS;
-  const out: Leak[] = [];
-  for (const [ck, ts] of times) {
-    const ls = losses.get(ck)!;
-    let score = 0;
-    let sum = 0;
-    for (let i = 0; i < ts.length; i++) {
-      const age = Math.max(0, now - ts[i]);
-      score += ls[i] * Math.pow(0.5, age / halfLifeMs);
-      sum += ls[i];
-    }
-    if (score <= 0) continue;
-    const n = ts.length;
-    let recentAvg: number | null = null;
-    let previousAvg: number | null = null;
-    let improving: boolean | null = null;
-    if (window > 0 && n >= 2 * window) {
-      recentAvg = mean(ls, n - window, n);
-      previousAvg = mean(ls, n - 2 * window, n - window);
-      improving = recentAvg < previousAvg;
-    }
-    out.push({
-      conceptKey: ck,
-      score,
-      n,
-      evLoss: sum,
-      avgEvLoss: sum / n,
-      lastT: ts[n - 1],
-      dims: dims.get(ck)!,
-      improving,
-      recentAvg,
-      previousAvg,
-    });
-  }
-  out.sort((a, b) => b.score - a.score || (a.conceptKey < b.conceptKey ? -1 : a.conceptKey > b.conceptKey ? 1 : 0));
-  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
