@@ -14,7 +14,7 @@ import {
   lossTrendDirection,
   toDateInput,
 } from '../src/ui/format';
-import { conceptLabelFromDims, heroMatchup, matchupName, sourceLabel } from '../src/ui/names';
+import { answerDoubt, conceptLabelFromDims, heroMatchup, matchupName, sourceLabel } from '../src/ui/names';
 import { parseHash } from '../src/ui/router';
 import { DEFAULT_SETTINGS, sanitizeSettings, toast, toastStore, dismissToast } from '../src/ui/store';
 
@@ -113,6 +113,15 @@ describe('format', () => {
     expect(sourceLabel({ source: 'chart', node: 'pf_bb_vs_open' })).toMatch(/unverified/);
     expect(sourceLabel({ source: 'chart', node: 'pf_rfi' })).toMatch(/^Chart answer/);
     expect(sourceLabel({ source: 'solver', node: 'flop_cbet' })).toBe('Solver output');
+  });
+
+  it('notes only answers that are less certain than usual', () => {
+    expect(answerDoubt('clear', 'solver')).toBeNull();
+    expect(answerDoubt('standard', 'chart', true)).toBeNull();
+    expect(answerDoubt('uncertain', 'solver')?.label).toBe('Rare spot');
+    expect(answerDoubt('close', 'solver')?.help).toMatch(/mixes/);
+    expect(answerDoubt('close', 'solver', true)?.help).toMatch(/not at this size/);
+    expect(answerDoubt('close', 'chart', true)?.help).toMatch(/outside the accepted answers/);
   });
 });
 

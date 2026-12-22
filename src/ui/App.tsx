@@ -73,16 +73,21 @@ function Toasts() {
       {toasts.map((t) => (
         <div key={t.id} class="toast">
           <span>{t.text}</span>
-          {t.action && (
-            <button
-              class="btn small primary"
-              onClick={() => {
-                dismissToast(t.id);
-                t.action!.run();
-              }}
-            >
-              {t.action.label}
-            </button>
+          {t.actions.length > 0 && (
+            <div class="toast-actions">
+              {t.actions.map(({ label, run }) => (
+                <button
+                  key={label}
+                  class="btn small primary"
+                  onClick={() => {
+                    dismissToast(t.id);
+                    run();
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
           <button class="toast-x" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>
             ×

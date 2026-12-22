@@ -1,13 +1,11 @@
 import { useEffect } from 'preact/hooks';
 import { ReportButton } from '../components/ReportButton';
-import { CONFIDENCE } from '../names';
 
 const SECTIONS = [
   { id: 'how', title: 'How the trainer works' },
   { id: 'turn', title: 'Turn and Full hand' },
-  { id: 'grades', title: 'Grades and confidence' },
+  { id: 'grades', title: 'Grades' },
   { id: 'ev', title: 'Where the answers come from' },
-  { id: 'install', title: 'Install the app' },
   { id: 'sync', title: 'Sync setup' },
   { id: 'keys', title: 'Keyboard shortcuts' },
   { id: 'report', title: 'Report a problem' },
@@ -67,6 +65,9 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             answer is saved as you go.
           </li>
           <li>
+            <b>Without a connection</b>, Preflop always works. For flops and turns, save boards first in <a href="#/settings?s=offline">Settings, Train offline</a>.
+          </li>
+          <li>
             Your history is stored on this device as a log of decisions. Your rating, EV-loss charts, leaks and review schedule are all worked out from it.
           </li>
         </ul>
@@ -101,7 +102,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
       </section>
 
       <section class="panel" id="help-grades">
-        <h2>Grades and confidence</h2>
+        <h2>Grades</h2>
         <ul class="bullets">
           <li>
             <b class="grade-s best">Best</b>: the option with the highest EV. When several are practically equal, the one the solver plays most.
@@ -119,19 +120,16 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
           <b>EV loss</b> is how many big blinds the choice gives up on average compared with the best option. The stats show it per 100 decisions.
           Lower is better and 0 is perfect. It isn't your win rate: it only counts what your choices gave up. <b>Accuracy</b> means the share of best or acceptable answers.
         </p>
-        <p>Every answer also gets a confidence level:</p>
+        <p>When an answer is less certain than usual, a note above the options says so:</p>
         <ul class="bullets">
-          {(Object.keys(CONFIDENCE) as (keyof typeof CONFIDENCE)[]).map((k) => (
-            <li key={k}>
-              <span class={`chip ${k}`}>{CONFIDENCE[k].label}</span> {CONFIDENCE[k].help.replace(/^[^:]+:\s*/, '')}
-            </li>
-          ))}
+          <li>
+            <b>Close decision:</b> the solver mixes between two kinds of play with your hand, or the hand is at the edge of the preflop chart. Focus on the reasoning.
+          </li>
+          <li>
+            <b>Rare spot:</b> with good play on both sides, this line hardly ever happens. Learn the idea and don't rely on the exact numbers.
+          </li>
         </ul>
-        <p>
-          On flops and turns the level says how consistently the solver plays your hand: clear-cut when it takes the same kind of action at least 90% of
-          the time, standard at 70-90%, close when it mixes. EV differences are often tiny, so how often the solver does something is the better guide to
-          what to learn as a rule.
-        </p>
+        <p>EV differences are often tiny, so how often the solver does something is the better guide to what to learn as a rule.</p>
       </section>
 
       <section class="panel" id="help-ev">
@@ -155,26 +153,6 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             <b>Corrections.</b> If an answer looks wrong, use "Flag / I disagree" and say why. When the content is corrected, the app grades your past decisions again in the
             background, and your stats and exports use the new grades. The Flags screen shows how it is going and what changed. Your original grades stay in the log.
           </li>
-        </ul>
-      </section>
-
-      <section class="panel" id="help-install">
-        <h2>Install the app</h2>
-        <p>
-          Installed, the trainer opens full screen like any other app. Preflop always works offline. For flops and turns, save boards first in{' '}
-          <a href="#/settings?s=offline">Settings, Train offline</a>.
-        </p>
-        <ul class="bullets">
-          <li>
-            <b>iPad / iPhone:</b> open the site in Safari, tap the Share button, then <b>Add to Home Screen</b>.
-          </li>
-          <li>
-            <b>Android:</b> open the site in Chrome, open the menu, then tap <b>Install app</b>.
-          </li>
-          <li>
-            <b>Laptop (Edge or Chrome):</b> click the install icon at the right of the address bar (or the browser menu, then <b>Install</b>).
-          </li>
-          <li>When a new version is ready the app shows "Update available". Tap Reload to switch to it.</li>
         </ul>
       </section>
 

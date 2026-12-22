@@ -1,6 +1,6 @@
 # Architecture
 
-Vite + Preact + TypeScript (strict), shipped as a PWA on GitHub Pages. Everything runs in the browser; the only server is Firebase, for sync and problem reports.
+Vite + Preact + TypeScript (strict), hosted on GitHub Pages, with a service worker for offline use. Everything runs in the browser; the only server is Firebase, for sync and problem reports.
 
 ## Layers (`src/`)
 

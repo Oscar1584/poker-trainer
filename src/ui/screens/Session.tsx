@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { TrainerSession } from '../../session/controller';
 import type { Feedback, PresentedSpot } from '../../session/types';
 import type { ActionId } from '../../strategy/types';
-import { Modal, copyText, shortcutsBlocked } from '../components/Controls';
+import { Modal, copyText, shortcutsBlocked, useMediaQuery } from '../components/Controls';
+import { RangesPanel } from '../components/RangesPanel';
 import { ReportButton } from '../components/ReportButton';
 import { Table } from '../components/Table';
 import { invalidateData } from '../data';
 import { fmtClock, fmtLoss, plural } from '../format';
 import { GRADE_LABEL, sessionLabel } from '../names';
-import { openClaudeUrl, spotReviewPrompt } from '../../data/aiprompt';
+import { reviewChats, spotReviewPrompt } from '../../data/aiprompt';
 import { navigate } from '../router';
 import { type ActiveSession, sessionStore, toast, useStore } from '../store';
 import { FeedbackPanel } from './Feedback';
@@ -60,6 +61,7 @@ function Running({ active }: { active: ActiveSession }) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [showDetail, setShowDetail] = useState(false);
   const [showRanges, setShowRanges] = useState(false);
+  const wide = useMediaQuery('(min-width: 900px)');
   const [flagOpen, setFlagOpen] = useState(false);
   const [ending, setEnding] = useState(false);
   /** Set when the engine has nothing to deal but the session is not over (see EmptyQueue). */
@@ -180,11 +182,9 @@ function Running({ active }: { active: ActiveSession }) {
     if (!feedback) return;
     const text = spotReviewPrompt(feedback);
     void copyText(text).then((ok) => {
-      const url = ok ? openClaudeUrl(text) : null;
-      toast(ok ? 'Copied. Paste it into an AI chat to review the spot.' : 'Could not copy to the clipboard.', {
-        timeout: url ? 6000 : 2600,
-        action: url ? { label: 'Open Claude', run: () => window.open(url, '_blank', 'noopener,noreferrer') } : undefined,
-      });
+      if (!ok) return toast('Could not copy to the clipboard.');
+      const actions = reviewChats(text).map(({ label, url }) => ({ label, run: () => void window.open(url, '_blank', 'noopener,noreferrer') }));
+      toast('Copied. Paste it into:', { timeout: 8000, actions });
     });
   };
 
@@ -293,6 +293,11 @@ function Running({ active }: { active: ActiveSession }) {
                 <li key={i}>{l}</li>
               ))}
             </ol>
+            {feedback && showRanges && wide && (
+              <section class="panel">
+                <RangesPanel key={feedback.result.spotId} fb={feedback} />
+              </section>
+            )}
           </div>
 
           <div class="act-col">
@@ -337,7 +342,7 @@ function Running({ active }: { active: ActiveSession }) {
 
             {feedback && (
               <>
-                <FeedbackPanel fb={feedback} showDetail={showDetail} setShowDetail={setShowDetail} showRanges={showRanges} setShowRanges={setShowRanges} />
+                <FeedbackPanel fb={feedback} showDetail={showDetail} setShowDetail={setShowDetail} showRanges={showRanges} setShowRanges={setShowRanges} rangesBeside={wide} />
                 {continuationNote(feedback) && <p class={`hand-continue ${feedback.continuation}`}>{continuationNote(feedback)}</p>}
                 {feedback.hand?.end && <HandEndPanel end={feedback.hand.end} number={feedback.hand.number} />}
                 <div class="fb-actions">

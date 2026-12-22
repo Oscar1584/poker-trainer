@@ -32,7 +32,7 @@ export function RangeGrid({
   return (
     <div>
       {title && <h3>{title}</h3>}
-      <div class="range-scroll">
+      <div class="range-size">
         <div class="rgrid" role="group" aria-label={title ?? 'Hand range'}>
           {hands.map((hand, index) => {
             const { parts, weight } = cell(hand);

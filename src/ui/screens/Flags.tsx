@@ -9,7 +9,7 @@ import { Table } from '../components/Table';
 import { dataVersion, decisionEventsById, type LoadedData, loadData, type RegradeRun, regradeRun, runPendingRegrades } from '../data';
 import { fmtDateTime, fmtLoss, fmtPct, fmtSigned, plural } from '../format';
 import type { StoredRegrades } from '../../data/regrade';
-import { CONFIDENCE, GRADE_LABEL, actionColor, actionIdLabel, confidenceInfo, conceptLabelFromDims, loadBoardTypes, sourceLabel } from '../names';
+import { answerDoubt, GRADE_LABEL, actionColor, actionIdLabel, conceptLabelFromDims, loadBoardTypes, sourceLabel } from '../names';
 import { useStore } from '../store';
 
 interface FlagRow {
@@ -220,10 +220,7 @@ function FlagDetail({ row, onClose }: { row: FlagRow; onClose: () => void }) {
         <>
           {state.grade && (
             <p>
-              Your choice now grades as <span class={`grade-s ${state.grade.grade}`}>{GRADE_LABEL[state.grade.grade]}</span> {state.grade.grade !== 'best' && fmtLoss(state.grade.evLoss)}{' '}
-              <span class={`chip ${state.result.confidence}`} title={confidenceInfo(state.result.confidence, state.result.source).help}>
-                {CONFIDENCE[state.result.confidence]?.label}
-              </span>
+              Your choice now grades as <span class={`grade-s ${state.grade.grade}`}>{GRADE_LABEL[state.grade.grade]}</span> {state.grade.grade !== 'best' && fmtLoss(state.grade.evLoss)}
             </p>
           )}
           <table class="data acts">
@@ -250,7 +247,7 @@ function FlagDetail({ row, onClose }: { row: FlagRow; onClose: () => void }) {
             </tbody>
           </table>
           <p class="note">
-            {sourceLabel(state.result)} · content {state.result.contentVersion}
+            {[sourceLabel(state.result), answerDoubt(state.result.confidence, state.result.source)?.label].filter(Boolean).join(' · ')} · content {state.result.contentVersion}
           </p>
         </>
       )}

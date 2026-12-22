@@ -28,23 +28,7 @@ export default defineConfig({
     preact(),
     VitePWA({
       registerType: 'prompt',
-      includeManifestIcons: false, // covered by the PNG and SVG precache glob
-      manifest: {
-        name: 'Poker Trainer',
-        short_name: 'Poker Trainer',
-        description: '30bb MTT strategy drills: preflop, flop and turn.',
-        theme_color: '#0f1419',
-        background_color: '#0f1419',
-        display: 'standalone',
-        orientation: 'any',
-        start_url: base,
-        scope: base,
-        icons: [
-          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-        ],
-      },
+      manifest: false,
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,json,woff2}'],
         navigateFallback: `${base}index.html`,

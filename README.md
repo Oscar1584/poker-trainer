@@ -32,11 +32,6 @@ The **Weak spots** mode deals more of what costs you the most, and the **Train**
 
 Open **https://oscar1584.github.io/poker-trainer/** and press **Start**. Your progress is saved in your browser. To keep several devices in step, create an account under **Settings > Sync between devices**. The app shows the steps.
 
-On a phone you can install it, so it opens like an app:
-
-- iPhone: in Safari, tap **Share**, then **Add to Home Screen**.
-- Android: in Chrome, open the menu and tap **Install app**.
-
 Preflop always works offline. To train flops and turns without a connection, save boards first under **Settings > Train offline**.
 
 ## How the answers work

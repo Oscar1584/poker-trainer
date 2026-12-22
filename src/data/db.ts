@@ -58,7 +58,7 @@ export function openDb(name: string = DB_NAME): Promise<Db> {
         void p?.then((db) => db.close());
       },
       terminated() {
-        // The browser closed the connection abnormally (Safari can do this to a backgrounded PWA).
+        // The browser closed the connection abnormally (Safari can do this to a page in the background).
         // Drop the dead connection so the next call reopens instead of failing until a reload.
         if (connections.get(name) === p) connections.delete(name);
       },

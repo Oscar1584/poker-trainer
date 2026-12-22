@@ -13,7 +13,7 @@ import type { Feedback } from '../session/types';
 
 /** Prompt length cap (characters). */
 export const PROMPT_MAX_CHARS = 3500;
-/** Longest text passed in a desktop-app link; longer texts rely on the clipboard. */
+/** Longest text passed in a link; longer texts rely on the clipboard. */
 export const URL_PREFILL_MAX_CHARS = 12_000;
 
 export const NODE_NAMES: Record<NodeId, string> = {
@@ -190,22 +190,20 @@ function defaultEnv(): PlatformEnv | null {
 }
 
 /**
- * Link that opens a new chat:
- * - Windows / macOS desktop: the desktop app with the text prefilled (texts up to 12,000
- *   characters; longer ones open an empty chat and rely on the clipboard).
- * - iOS / Android: the web app; prefill is not reliable there, so the clipboard is the main path.
- * - Anything else (or no navigator): null.
+ * Links that open a new chat to review the text in. It is on the clipboard too, for the ones that
+ * open empty.
+ * - Claude: the desktop app with the text filled in on Windows and macOS (long texts open an empty
+ *   chat), the web app elsewhere.
+ * - ChatGPT: the web app with the text filled in.
+ * - Gemini: an empty chat, because its links can't carry text.
  */
-export function openClaudeUrl(text: string, env: PlatformEnv | null = defaultEnv()): string | null {
-  if (!env) return null;
-  switch (detectPlatform(env)) {
-    case 'windows':
-    case 'mac':
-      return text.length <= URL_PREFILL_MAX_CHARS ? 'claude://claude.ai/new?q=' + encodeURIComponent(text) : 'claude://claude.ai/new';
-    case 'ios':
-    case 'android':
-      return 'https://claude.ai/new';
-    default:
-      return null;
-  }
+export function reviewChats(text: string, env: PlatformEnv | null = defaultEnv()): { label: string; url: string }[] {
+  const query = text.length <= URL_PREFILL_MAX_CHARS ? '?q=' + encodeURIComponent(text) : '';
+  const platform = env && detectPlatform(env);
+  const desktop = platform === 'windows' || platform === 'mac';
+  return [
+    { label: 'Claude', url: desktop ? `claude://claude.ai/new${query}` : 'https://claude.ai/new' },
+    { label: 'ChatGPT', url: `https://chatgpt.com/${query}` },
+    { label: 'Gemini', url: 'https://gemini.google.com/app' },
+  ];
 }

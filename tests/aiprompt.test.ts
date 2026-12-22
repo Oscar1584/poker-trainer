@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCards, type Card } from '../src/core/cards';
-import { detectPlatform, openClaudeUrl, PROMPT_MAX_CHARS, spotReviewPrompt } from '../src/data/aiprompt';
+import { detectPlatform, PROMPT_MAX_CHARS, reviewChats, spotReviewPrompt } from '../src/data/aiprompt';
 import { buildReport, spotDetails } from '../src/data/report';
 import { historyText } from '../src/session/historyText';
 import type { Feedback } from '../src/session/types';
@@ -174,7 +174,7 @@ describe('spotReviewPrompt', () => {
   });
 });
 
-describe('openClaudeUrl', () => {
+describe('reviewChats', () => {
   const win = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36', platform: 'Win32', maxTouchPoints: 0 };
   const mac = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18 Safari/605.1.15', platform: 'MacIntel', maxTouchPoints: 0 };
   const ipad = { ...mac, maxTouchPoints: 5 };
@@ -191,19 +191,14 @@ describe('openClaudeUrl', () => {
     expect(detectPlatform(linux)).toBe('other');
   });
 
-  it('prefills the desktop app and opens the web app on mobile', () => {
+  it('fills the text in where the chat allows it, and opens an empty chat elsewhere', () => {
     const t = 'Line one\nA♠ K♦ & 50% pot?';
-    const url = openClaudeUrl(t, win)!;
-    expect(url.startsWith('claude://claude.ai/new?q=')).toBe(true);
-    expect(decodeURIComponent(url.slice('claude://claude.ai/new?q='.length))).toBe(t);
-    expect(openClaudeUrl(t, mac)).toBe(url);
-    expect(openClaudeUrl('x'.repeat(12_000), win)!.length).toBeGreaterThan(12_000);
-    expect(openClaudeUrl('x'.repeat(12_001), win)).toBe('claude://claude.ai/new');
-    expect(openClaudeUrl(t, iphone)).toBe('https://claude.ai/new');
-    expect(openClaudeUrl(t, ipad)).toBe('https://claude.ai/new');
-    expect(openClaudeUrl(t, android)).toBe('https://claude.ai/new');
-    expect(openClaudeUrl(t, linux)).toBeNull();
-    expect(openClaudeUrl(t, null)).toBeNull();
+    const urls = (text: string, env: Parameters<typeof reviewChats>[1]) => Object.fromEntries(reviewChats(text, env).map((c) => [c.label, c.url]));
+    const query = '?q=' + encodeURIComponent(t);
+    const web = { Claude: 'https://claude.ai/new', ChatGPT: `https://chatgpt.com/${query}`, Gemini: 'https://gemini.google.com/app' };
+    for (const env of [win, mac]) expect(urls(t, env)).toEqual({ ...web, Claude: `claude://claude.ai/new${query}` });
+    for (const env of [iphone, ipad, android, linux, null]) expect(urls(t, env)).toEqual(web);
+    expect(urls('x'.repeat(12_001), win)).toEqual({ ...web, Claude: 'claude://claude.ai/new', ChatGPT: 'https://chatgpt.com/' });
   });
 });
 

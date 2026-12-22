@@ -321,8 +321,8 @@ async function importFirestore() {
 async function importFirebase(config: FirebaseOptions): Promise<Fb> {
   const [appMod, authMod, fs] = await Promise.all([importApp(), importAuth(), importFirestore()]);
   const app = appMod.getApps().find(app => app.name === '[DEFAULT]') ?? appMod.initializeApp(config);
-  // initializeAuth (not getAuth) with no popup/redirect resolver keeps the bundle small and works
-  // in an installed iOS web app; the session is kept in IndexedDB.
+  // initializeAuth (not getAuth) with no popup/redirect resolver keeps the bundle small. The
+  // session is kept in IndexedDB.
   const { initializeAuth, indexedDBLocalPersistence, ...authFns } = authMod;
   const auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
   const { getFirestore, ...rest } = fs;

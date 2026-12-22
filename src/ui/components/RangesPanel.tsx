@@ -1,7 +1,8 @@
-import { useState } from 'preact/hooks';
-import type { LegalAction } from '../../strategy/actions';
-import type { RangeCell, RangeDisplay, StrategyResult } from '../../strategy/types';
-import { Seg } from './Controls';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { handClassOf } from '../../core/hands';
+import type { Feedback } from '../../session/types';
+import type { RangeCell, RangeDisplay } from '../../strategy/types';
+import { revealSection, Seg } from './Controls';
 import { HAND_GROUPS, actionColor } from '../names';
 import { type CellPart, RangeGrid } from './RangeGrid';
 
@@ -43,12 +44,15 @@ function hasHit(d?: RangeDisplay) {
   return !!d && Object.values(d.classes).some((c) => c.hit);
 }
 
-export function RangesPanel({ result, legal, heroClass }: { result: StrategyResult; legal: LegalAction[]; heroClass?: string }) {
+export function RangesPanel({ fb: { result, presented } }: { fb: Feedback }) {
+  const { legal, spot } = presented;
   const hero = result.display?.hero;
   const villain = result.display?.villain;
   const canActions = hasActions(hero) || hasActions(villain);
   const canHit = hasHit(hero) || hasHit(villain);
   const [by, setBy] = useState<ColorBy>(canActions ? 'actions' : 'hit');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => revealSection(ref.current), []);
   if (!hero && !villain) return <p class="note">No range data for this spot.</p>;
   const labels = new Map<string, string>(legal.map((l) => [l.id, l.label]));
   for (const a of result.actions) labels.set(a.id, a.label);
@@ -64,7 +68,7 @@ export function RangesPanel({ result, legal, heroClass }: { result: StrategyResu
   };
 
   return (
-    <div class="ranges">
+    <div class="ranges" ref={ref}>
       {canActions && canHit && (
         <div class="row">
           <span class="note">Colour by</span>
@@ -83,7 +87,7 @@ export function RangesPanel({ result, legal, heroClass }: { result: StrategyResu
         {hero && (
           <RangeGrid
             title={hero.label}
-            highlight={heroClass}
+            highlight={handClassOf(spot.heroCards[0], spot.heroCards[1])}
             cell={(h) => cellParts(hero.classes[h], by, labels)}
             legend={legendFor(hero)}
           />

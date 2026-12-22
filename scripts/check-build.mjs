@@ -29,7 +29,7 @@ for (const base of ['/', '/poker-trainer/']) {
   // The board list is part of the offline copy. The boards themselves are saved from Settings.
   if (existsSync(new URL('solver/index.json', dist))) assert(precached.includes('solver/index.json'));
   assert(!precached.some(path => path.endsWith('.gz')));
-  for (const icon of ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) {
+  for (const icon of ['icon.svg', 'icon-192.png']) {
     assert.equal(precached.filter(url => url === icon).length, 1, icon);
   }
 }

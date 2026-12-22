@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { handClassOf } from '../../core/hands';
 import type { Feedback } from '../../session/types';
+import { revealSection } from '../components/Controls';
 import { RangesPanel } from '../components/RangesPanel';
 import type { Point } from '../../strategy/explanation';
 import { fmtBB, fmtLoss, fmtPct, fmtSigned } from '../format';
 import { confidenceForChoice } from '../../strategy/grade';
-import { GRADE_LABEL, actionColor, confidenceInfo, sourceLabel } from '../names';
+import { GRADE_LABEL, actionColor, answerDoubt, sourceLabel } from '../names';
 
 /** Grade, explanation, per-action table and the range grids for an answered spot. */
 export function FeedbackPanel({
@@ -14,34 +14,25 @@ export function FeedbackPanel({
   setShowDetail,
   showRanges,
   setShowRanges,
+  rangesBeside,
 }: {
   fb: Feedback;
   showDetail: boolean;
   setShowDetail: (v: boolean) => void;
   showRanges: boolean;
   setShowRanges: (v: boolean) => void;
+  /** There is room to show the ranges next to this panel, so the session screen does. */
+  rangesBeside: boolean;
 }) {
   const { grade, result, explanation: ex } = fb;
-  const confKey = confidenceForChoice(result, grade);
-  const baseConf = confidenceInfo(confKey, result.source, grade.grade === 'mistake');
-  // A borderline chart answer can still be graded a mistake: don't say "either is fine" then.
-  const conf =
-    confKey === 'close' && grade.grade === 'mistake' && result.source === 'chart'
-      ? { label: baseConf.label, help: 'Close: a borderline spot that small details can flip, but your choice is still outside the accepted answers.' }
-      : baseConf;
-  const [confOpen, setConfOpen] = useState(false);
-  useEffect(() => setConfOpen(false), [fb]);
-  // A section opened by its button or by its key (D, R) can land below the fold of the panel: bring it into view.
+  const doubt = answerDoubt(confidenceForChoice(result, grade), result.source, grade.grade === 'mistake');
+  const [doubtOpen, setDoubtOpen] = useState(false);
+  useEffect(() => setDoubtOpen(false), [fb]);
   const detailRef = useRef<HTMLDivElement>(null);
-  const rangesRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (showDetail) revealSection(detailRef.current);
   }, [showDetail]);
-  useEffect(() => {
-    if (showRanges) revealSection(rangesRef.current);
-  }, [showRanges]);
   const maxAbs = Math.max(0.01, ...result.actions.map((a) => Math.abs(a.ev)));
-  const heroClass = handClassOf(fb.presented.spot.heroCards[0], fb.presented.spot.heroCards[1]);
   const ratingDelta = fb.ratingBefore !== undefined && fb.ratingAfter !== undefined ? fb.ratingAfter - fb.ratingBefore : null;
 
   return (
@@ -49,15 +40,6 @@ export function FeedbackPanel({
       <div class="row grade-row">
         <span class={`grade ${grade.grade}`}>{GRADE_LABEL[grade.grade]}</span>
         {grade.grade !== 'best' && <span class="evloss">{fmtLoss(grade.evLoss)}</span>}
-        <button
-          type="button"
-          class={`chip ${confKey} chip-btn`}
-          title={conf.help}
-          aria-expanded={confOpen}
-          onClick={() => setConfOpen(!confOpen)}
-        >
-          {conf.label} <span aria-hidden="true">ⓘ</span>
-        </button>
         {ratingDelta !== null && (
           <span class="chip" title="Your rating before and after this spot">
             {Math.round(fb.ratingBefore!)} → {Math.round(fb.ratingAfter!)}{' '}
@@ -68,9 +50,6 @@ export function FeedbackPanel({
           </span>
         )}
       </div>
-      {confOpen && <p class="conf-help">{conf.help}</p>}
-
-      <p class="note">{sourceLabel(result)}{result.source === 'solver' && ' · You chose ' + result.actions.find(a => a.id === grade.chosen)?.label}</p>
       <p class="headline">{ex.headline}</p>
       <Lesson point={ex.why} />
       {ex.other && <Lesson point={ex.other} />}
@@ -78,6 +57,15 @@ export function FeedbackPanel({
         <b>Remember: </b>
         {ex.takeaway}
       </p>
+      <div class="row answer-source">
+        <span class="note">{sourceLabel(result)}</span>
+        {doubt && (
+          <button type="button" class="chip chip-btn" title={doubt.help} aria-expanded={doubtOpen} onClick={() => setDoubtOpen(!doubtOpen)}>
+            {doubt.label} <span aria-hidden="true">ⓘ</span>
+          </button>
+        )}
+      </div>
+      {doubt && doubtOpen && <p class="doubt-help">{doubt.help}</p>}
       <table class="data acts" aria-label="All options">
         <thead>
           <tr>
@@ -123,9 +111,14 @@ export function FeedbackPanel({
           <p>{ex.comparison.answer}</p>
         </details>
       )}
-      <button type="button" class="linkish" aria-expanded={showDetail} onClick={() => setShowDetail(!showDetail)}>
-        {showDetail ? 'Less detail' : 'More detail'} <span class="kbd">D</span>
-      </button>
+      <div class="row">
+        <button type="button" class="linkish" aria-expanded={showDetail} onClick={() => setShowDetail(!showDetail)}>
+          {showDetail ? 'Less detail' : 'More detail'} <span class="kbd">D</span>
+        </button>
+        <button type="button" class="btn small" aria-expanded={showRanges} onClick={() => setShowRanges(!showRanges)}>
+          {showRanges ? 'Hide ranges' : 'Show ranges'} <span class="kbd">R</span>
+        </button>
+      </div>
       {showDetail && (
         <div class="detail" ref={detailRef}>
           <p class="note">EV compares each play with folding, in big blinds. Pot {fmtBB(fb.presented.spot.pot)}bb. How often shows the share of times each option is used with this hand.</p>
@@ -145,15 +138,7 @@ export function FeedbackPanel({
           )}
         </div>
       )}
-
-      <button type="button" class="btn small" aria-expanded={showRanges} onClick={() => setShowRanges(!showRanges)}>
-        {showRanges ? 'Hide ranges' : 'Show ranges'} <span class="kbd">R</span>
-      </button>
-      {showRanges && (
-        <div ref={rangesRef}>
-          <RangesPanel result={result} legal={fb.presented.legal} heroClass={heroClass} />
-        </div>
-      )}
+      {showRanges && !rangesBeside && <RangesPanel fb={fb} />}
     </section>
   );
 }
@@ -165,15 +150,4 @@ function Lesson({ point }: { point: Point }) {
       <p>{point.text}</p>
     </div>
   );
-}
-
-/** Scrolls a newly opened section into view (no-op where scrollIntoView options are unsupported). */
-function revealSection(el: HTMLElement | null): void {
-  if (!el) return;
-  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  try {
-    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
-  } catch {
-    /* old browsers */
-  }
 }

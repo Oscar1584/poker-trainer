@@ -62,43 +62,22 @@ export const EV_LOSS_HELP = "Big blinds given up per 100 spots compared with the
 
 export const GRADE_LABEL: Record<Grade, string> = { best: 'Best', acceptable: 'Acceptable', mistake: 'Mistake' };
 
-export const CONFIDENCE: Record<Confidence, { label: string; help: string }> = {
-  clear: {
-    label: 'Clear-cut',
-    help: 'Clear-cut: well inside the chart. Learn this one as a rule.',
-  },
-  standard: {
-    label: 'Standard',
-    help: 'Standard: the usual answer for this kind of hand, by a fair margin.',
-  },
-  close: {
-    label: 'Close',
-    help: 'Close: near the edge of the chart, where small details can change the answer. Focus on the reasoning.',
-  },
-  uncertain: {
-    label: 'Rare spot',
-    help: "Rare spot: with good play on both sides, this line hardly ever happens. Learn the idea and don't rely on the exact numbers.",
-  },
-};
-
-/** Solver answers rate how consistently the solver plays the hand, not the EV gap (which is usually tiny). */
-export const SOLVER_CONFIDENCE_HELP: Record<Exclude<Confidence, 'uncertain'>, string> = {
-  clear: 'Clear-cut: the solver plays this hand this way (check or bet; fold, call or raise) at least 90% of the time. Learn it as a rule, even when the EV difference is small. The bet size can still be close.',
-  standard: 'Standard: the solver plays this hand this way 70-90% of the time.',
-  close: 'Close: the solver mixes with this hand, so more than one kind of play is part of the strategy. Focus on the reasoning.',
-};
-/** Same, for a mistake: how rarely the solver plays the hand the way chosen. */
-export const SOLVER_MISTAKE_HELP: Record<Exclude<Confidence, 'uncertain'>, string> = {
-  clear: 'Clear-cut: the solver almost never plays this hand the way you chose (at most 10% of the time, any size).',
-  standard: 'Standard: the solver rarely plays this hand the way you chose (at most 30% of the time, any size).',
-  close: 'Close: the solver often plays this hand this way, but not at this size.',
-};
-
-/** Label and help for a confidence level, worded for the answer's source. */
-export function confidenceInfo(conf: Confidence, source: string, mistake = false): { label: string; help: string } {
-  const base = CONFIDENCE[conf] ?? CONFIDENCE.standard;
-  if (source !== 'solver' || conf === 'uncertain') return base;
-  return { label: base.label, help: (mistake ? SOLVER_MISTAKE_HELP : SOLVER_CONFIDENCE_HELP)[conf] };
+/**
+ * A note for an answer that is less certain than usual, or null for the rest. A mistake is judged
+ * by how often the solver plays the hand the way chosen.
+ */
+export function answerDoubt(conf: Confidence, source: StrategyResult['source'], mistake = false): { label: string; help: string } | null {
+  if (conf === 'uncertain') return { label: 'Rare spot', help: "With good play on both sides, this line hardly ever happens. Learn the idea and don't rely on the exact numbers." };
+  if (conf !== 'close') return null;
+  const help =
+    source === 'solver'
+      ? mistake
+        ? 'The solver often plays this hand this way, but not at this size.'
+        : 'The solver mixes with this hand, so more than one kind of play is part of the strategy. Focus on the reasoning.'
+      : mistake
+        ? 'A borderline spot that small details can change, but your choice is still outside the accepted answers.'
+        : 'This hand is near the edge of the chart, where small details can change the answer. Focus on the reasoning.';
+  return { label: 'Close decision', help };
 }
 
 /** Where an answer comes from. */

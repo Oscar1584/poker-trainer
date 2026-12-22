@@ -206,7 +206,7 @@ export function adoptLoggedSettings(logged: Record<string, unknown>): void {
 export interface Toast {
   id: number;
   text: string;
-  action?: { label: string; run: () => void };
+  actions: { label: string; run: () => void }[];
   /** ms; 0 = stays until dismissed. */
   timeout: number;
 }
@@ -215,8 +215,8 @@ export const toastStore = createStore<Toast[]>([]);
 let toastId = 0;
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
-export function toast(text: string, opts: { action?: Toast['action']; timeout?: number } = {}): void {
-  const t: Toast = { id: ++toastId, text, action: opts.action, timeout: opts.timeout ?? 2600 };
+export function toast(text: string, opts: { actions?: Toast['actions']; timeout?: number } = {}): void {
+  const t: Toast = { id: ++toastId, text, actions: opts.actions ?? [], timeout: opts.timeout ?? 2600 };
   toastStore.set((list) => {
     const next = [...list, t];
     const transient = next.filter(item => item.timeout > 0);

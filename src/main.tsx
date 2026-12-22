@@ -35,7 +35,7 @@ idle(() => {
       .then(({ registerSW }) => {
         const update = registerSW({
           onNeedRefresh() {
-            toast('Update available', { timeout: 0, action: { label: 'Reload', run: () => void update(true) } });
+            toast('Update available', { timeout: 0, actions: [{ label: 'Reload', run: () => void update(true) }] });
           },
         });
       })
