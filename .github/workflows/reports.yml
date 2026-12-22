@@ -1,6 +1,6 @@
 name: Reports from the app
 
-# Copies problem reports sent from the app into issues, once an hour.
+# Copies problem reports sent from the app into issues.
 # Setup: the reports bot's email and password are stored as the Actions secrets REPORTS_BOT_EMAIL and
 # REPORTS_BOT_PASSWORD. Without them the job does nothing.
 on:

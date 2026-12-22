@@ -19,6 +19,8 @@ import { pathToFileURL } from 'node:url';
 
 /** At most this many issues per run, so a flood of reports can't flood the issue list. */
 export const MAX_PER_RUN = 10;
+/** More are read than copied, so reports that keep failing can't hold up the rest. */
+const READ_PER_RUN = 100;
 
 const CATEGORIES = {
   explanation: { label: 'Explanation not good', labels: ['explanation'] },
@@ -91,9 +93,9 @@ export async function main(env = process.env) {
   );
   const fsHeaders = { Authorization: `Bearer ${auth.idToken}` };
   const base = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
-  const list = await json(await fetch(`${base}/reports?pageSize=${MAX_PER_RUN}&orderBy=createdAt`, { headers: fsHeaders }), 'Reading reports');
+  const list = await json(await fetch(`${base}/reports?pageSize=${READ_PER_RUN}&orderBy=createdAt`, { headers: fsHeaders }), 'Reading reports');
   const docs = list.documents ?? [];
-  console.log(`${docs.length} report(s) to copy.`);
+  console.log(`${docs.length} report(s) waiting.`);
 
   const ghHeaders = {
     Authorization: `Bearer ${env.GITHUB_TOKEN}`,
@@ -115,7 +117,9 @@ export async function main(env = process.env) {
     if (issues.length < 100) break;
   }
   let failures = 0;
+  let created = 0;
   for (const d of docs) {
+    if (created >= MAX_PER_RUN) break;
     try {
       const id = createHash('sha256').update(d.name).digest('hex');
       const key = d.name.split('/').pop();
@@ -125,6 +129,7 @@ export async function main(env = process.env) {
         issue.body = `<!-- report:${id} -->\n${issue.body}`;
         const made = await json(await fetch(endpoint, { method: 'POST', headers: ghHeaders, body: JSON.stringify(issue) }), 'Creating an issue');
         copied.add(id);
+        created++;
         console.log(`Created issue #${made.number}.`);
       }
       await json(await fetch(`${base}/reports/${key}`, { method: 'DELETE', headers: fsHeaders }), 'Deleting the report');

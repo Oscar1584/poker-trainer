@@ -1,0 +1,33 @@
+name: Database rules
+
+# Tests firestore.rules against a local emulator. Needs no Firebase account and no secrets.
+on:
+  pull_request:
+    branches: [main]
+    paths: &rules
+      - firestore.rules
+      - firebase.test.json
+      - tests/firestore-rules.mjs
+      - .github/workflows/rules.yml
+  push:
+    branches: [main]
+    paths: *rules
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - run: npm ci
+      - run: npx --yes --package firebase-tools@16.0.1 npm run test:rules

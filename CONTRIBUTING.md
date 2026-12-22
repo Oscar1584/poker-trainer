@@ -44,7 +44,7 @@ You need [Node.js](https://nodejs.org/) 22 and [Git](https://git-scm.com/).
 
 Two parts are optional:
 
-- **Solver answers (optional).** Flop and turn answers on solved boards come from solver data that is too large for the repository, so it is published as a GitHub release. Without it, those answers come from the built-in estimate model, which is fine for most work. To download it (about 210 MB):
+- **Solver answers.** Flop and turn answers come from solver data that is too large for the repository, so it is published as a GitHub release. Without it you can train preflop and run the tests, which bring one solved board of their own. To download it (about 210 MB):
 
   ```
   npm run solver-data
@@ -52,7 +52,7 @@ Two parts are optional:
 
   Once it is installed, `npm run dev` updates it by itself whenever `content/solver-data.json` names a newer release, for example after a `git pull`.
 
-- **Sync between devices (optional).** Sync needs your own Firebase project and is off unless `VITE_FIREBASE_CONFIG` is set. You don't need it to work on the app: progress is saved in the browser either way.
+- **Sync between devices.** Sync needs your own Firebase project and is off unless `VITE_FIREBASE_CONFIG` is set. You don't need it to work on the app: progress is saved in the browser either way.
 
 ## Run the tests
 
@@ -68,9 +68,9 @@ To run one test file while you work:
 npx vitest run tests/hand.test.ts
 ```
 
-All three commands must pass before a pull request can be merged. They also run automatically on every pull request.
+All three commands must pass before a pull request can be merged. They also run automatically on every pull request, and so do the database rules tests when a change touches the rules.
 
-For changes to sync or reports, run `npm run test:rules` separately with the Firebase CLI and Java 25 on your PATH. This starts a local Firestore emulator with the placeholder IDs. It takes just over a minute to check the reporting cooldown. No Firebase account is needed.
+To run the database rules tests yourself, use `npm run test:rules` with the Firebase CLI and Java 25 on your PATH. This starts a local Firestore emulator with the placeholder IDs. It takes just over a minute to check the reporting cooldown. No Firebase account is needed.
 
 ## What a good pull request looks like
 
@@ -78,7 +78,7 @@ For changes to sync or reports, run `npm run test:rules` separately with the Fir
 - **Says what and why.** Describe the problem, what you changed and how you checked it. For a change to an answer, include the spot (positions, cards, board, the action line) and why the new answer is better: solver output, or clear poker reasoning.
 - **Has tests.** Poker logic (cards, equity, strategy, grading, spaced repetition) needs tests for the new behaviour. Bug fixes need a test that failed before the fix.
 - **Keeps answers repeatable.** Strategy and spot code must give the same answer every time: use the seeded random generator in `src/core/rng.ts`, never `Math.random`.
-- **Bumps the content version.** If your change can change any answer or grade, bump `contentVersion` in `content/version.json`. Past decisions are then re-graded against the new content.
+- **Bumps the content version.** If your change can change any answer or grade, bump `contentVersion` in `content/version.json`. The app then re-grades past decisions against the new content in the background, and keeps the results.
 - **Works on a phone.** For screen changes, check a narrow phone-width window as well as a desktop one, and add before and after screenshots to the pull request.
 - **Contains nothing private.** No passwords, keys or tokens, and no personal data.
 

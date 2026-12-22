@@ -2,10 +2,10 @@
 
 Practise tournament poker decisions at 30 big blinds, and learn why each play is right.
 
-**[Open the app](https://oscar1584.github.io/poker-trainer/)**: free, no account, works offline.
+**[Open the app](https://oscar1584.github.io/poker-trainer/)**: free, and no account needed.
 
 <p>
-  <img src="docs/screenshots/desktop-answer.png" alt="An answered flop spot: the grade, the reasons in plain words, and the solver's numbers" width="70%">
+  <img src="docs/screenshots/desktop-answer.png" alt="An answered flop spot: the grade, why the best play works, what is wrong with the other one, and an idea to remember" width="70%">
   <img src="docs/screenshots/phone-stats.png" alt="The rating chart on a phone" width="25%">
 </p>
 
@@ -16,7 +16,8 @@ A trainer for tournament players who want to understand short-stack poker, not j
 You make a decision and the app shows:
 
 - the best play, and how many bb your choice cost;
-- why it is best: what your hand is trying to do (get value, protect itself, bluff) and why the other options do worse;
+- why it is best, in plain words: what your hand is trying to do, and what goes wrong (or not) with the other option;
+- one idea to remember that works in other hands too;
 - the solver's numbers behind the answer.
 
 It covers preflop opens and big blind defence, flop and turn play from both sides, and whole hands from preflop to the turn.
@@ -25,17 +26,19 @@ It also tracks your progress. Ideas you get wrong come back sooner, like flashca
 
 ## Use it
 
-Open **https://oscar1584.github.io/poker-trainer/** and press **Start**. Your progress is saved in your browser. To move it to another device, export a backup in **Settings** and import it there.
+Open **https://oscar1584.github.io/poker-trainer/** and press **Start**. Your progress is saved in your browser. To keep several devices in step, create an account under **Settings > Sync between devices**. The app shows the steps.
 
-On a phone you can install it, so it opens like an app and works offline:
+On a phone you can install it, so it opens like an app:
 
 - iPhone: in Safari, tap **Share**, then **Add to Home Screen**.
 - Android: in Chrome, open the menu and tap **Install app**.
 
+Preflop always works offline. To train flops and turns without a connection, save boards first under **Settings > Train offline**.
+
 ## How the answers work
 
 - **Preflop:** charts for 30bb with a 2.2bb open.
-- **Flop and turn:** a solver, a program that works out the best strategy for both players, has solved hundreds of flops on the same bet sizes the app offers. The live app includes this data. Boards it hasn't solved use the app's own estimate, which is labelled as one.
+- **Flop and turn:** a solver, a program that works out the best strategy for both players, has solved hundreds of flops on the same bet sizes the app offers. The app only deals hands the solver has an answer for.
 - **Grades:** the aim is to learn the right idea, not only to lose fewer bb. So a play the solver almost never makes with your hand is a mistake, even when it costs only a fraction of a big blind. The explanation tells you why the better play wins and, if the solver still makes your play now and then, why. Choosing a different bet size is graded by what it costs.
 - **Not covered yet:** other stack sizes, re-raised pots, pots with three or more players, and the river.
 
@@ -51,7 +54,7 @@ You need [Node.js](https://nodejs.org/) 22 and [Git](https://git-scm.com/).
    npm ci
    ```
 
-2. Optional: download the solver data (about 210 MB). Without it, flop and turn answers use the estimate.
+2. Download the solver data (about 210 MB). Without it, only preflop works.
 
    ```
    npm run solver-data
@@ -67,7 +70,7 @@ You need [Node.js](https://nodejs.org/) 22 and [Git](https://git-scm.com/).
 
 4. Optional: run the tests with `npm test`, or build the site into `dist/` with `npm run build`.
 
-5. Optional: sync between devices needs your own free Firebase project. Put its web config in `.env.local` as `VITE_FIREBASE_CONFIG`, and publish `firestore.rules` with your own user id.
+5. Optional: sync between devices needs your own free Firebase project. Put its web config in `.env.local` as `VITE_FIREBASE_CONFIG`, turn on Email/Password (and Anonymous, for problem reports) sign-in in Firebase Authentication, and publish `firestore.rules`. Anyone can then create their own account in Settings and sync privately.
 
 ## Help wanted
 

@@ -27,13 +27,13 @@ Run `npm test`, `npm run typecheck` and `npm run build` before you say a change 
 ## Where things are
 
 - `src/core/`: cards, hands, hand evaluation, ranges, board and hand classification. Cards are numbers 0 to 51 (rank * 4 + suit).
-- `src/equity/`: exact range-against-range equity. In the app it runs in a Web Worker.
-- `src/strategy/`: `getStrategy(spot)` is the single entry point for answers. `types.ts` holds the shared types. `solver/` reads the precomputed solver data, `postflop/` is the estimate model used when there is no solver data, and `grade.ts` holds the grading rules.
+- `src/equity/`: exact equity of a range against a range on one board.
+- `src/strategy/`: `getStrategy(spot)` is the single entry point for answers. `types.ts` holds the shared types, `preflop.ts` reads the charts, `solver/` reads the precomputed solver data, and `grade.ts` holds the grading rules. The explanations are written by `preflop-coach.ts` and `solver/coach.ts`.
 - `src/spots/`: seeded spot generation and selection.
 - `src/learn/`: spaced repetition, rating and EV-loss statistics, all rebuilt by replaying the event log.
 - `src/data/`: the append-only IndexedDB event log, sync and exports.
 - `src/ui/`: Preact screens and components.
-- `content/`: editable JSON (charts, game settings, board types, explanation texts, model parameters).
+- `content/`: editable JSON (charts, game settings, board types, lessons).
 - `docs/ARCHITECTURE.md`: a longer description of the code.
 
 ## Rules
@@ -43,11 +43,12 @@ Run `npm test`, `npm run typecheck` and `npm run build` before you say a change 
 3. **Keep the pure layers pure.** `core/`, `equity/`, `strategy/` and `learn/` must not touch the DOM, IndexedDB or the network.
 4. **Bump the content version** in `content/version.json` when a change can change any answer or grade.
 5. **Test poker logic thoroughly.** Add tests in `tests/*.test.ts` for new behaviour, and a failing-first test for bug fixes.
-6. **Never label an estimate as solver output.** Answers from the estimate model must stay labelled as estimates.
+6. **Never guess an answer.** A flop or turn spot without a solver answer throws `UnsolvedSpotError` and is not dealt.
 7. **Ask before changing the preflop charts.** Don't edit `content/ranges/` unless an issue has agreed the change.
 8. **Keep the main bundle small.** Heavy maths belongs in the worker or in lazily loaded modules.
 9. **Use TypeScript strict mode.** Don't add `any` or `// @ts-ignore` to silence errors.
-10. **Mobile first.** Screens must work on a narrow phone with large tap targets, and in the dark theme.
+10. **Explain for a beginner.** An explanation says why the best play works, what is wrong with the other option, and one idea that holds in other hands. Keep it short and keep the numbers in the detail.
+11. **Mobile first.** Screens must work on a narrow phone with large tap targets, and in the dark theme.
 
 ## Never
 
