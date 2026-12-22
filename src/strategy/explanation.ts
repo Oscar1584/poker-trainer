@@ -1,3 +1,5 @@
+import { amount } from './game';
+
 /** One short block of an explanation: a title and its answer. */
 export interface Point {
   title: string;
@@ -25,24 +27,19 @@ export const percent = (x: number): number => Math.round(x * 100);
 /** Joins the sentences that apply. */
 export const sentences = (...parts: (string | false | undefined)[]): string => parts.filter(Boolean).join(' ');
 
-const DOING: Record<string, string> = { bet: 'betting', raise: 'raising', go: 'going' };
+const DOING: Record<string, string> = { bet: 'betting', raise: 'raising', go: 'going', '3-bet': '3-betting' };
 /** "bet 33%" as "betting 33%". */
 export function doing(verb: string): string {
   const [first, ...rest] = verb.split(' ');
   return [DOING[first] ?? `${first}ing`, ...rest].join(' ');
 }
 
-/** "about 3 times in 10", with words at the extremes. */
+/** "about 40% of the time", with words at the extremes. */
 export function often(x: number): string {
-  const tenths = Math.round(x * 10);
-  if (tenths <= 0) return 'almost never';
-  if (tenths >= 10) return 'almost always';
-  return tenths === 1 ? 'about once in 10' : `about ${tenths} times in 10`;
+  if (x < 0.05) return 'almost never';
+  return x > 0.95 ? 'almost always' : `about ${percent(x)}% of the time`;
 }
 
-/** Two chances to compare: in tenths when they are far apart, otherwise in percent. */
-export function compareChances(have: number, need: number): { have: string; need: string } {
-  const tenths = (x: number): number => Math.round(x * 10);
-  if (Math.abs(tenths(have) - tenths(need)) >= 2 && tenths(need) > 0) return { have: often(have), need: often(need) };
-  return { have: `about ${percent(have)}% of the time`, need: `about ${percent(need)}%` };
-}
+const tenth = (x: number): number => Math.round(x * 10) / 10;
+/** The break-even sum as a player does it at the table: "3.9 ÷ 17.6 = 22%". The total adds up to the amounts shown. */
+export const breakEven = (risk: number, pot: number): string => `${amount(risk)} ÷ ${amount(tenth(risk) + tenth(pot))} = ${percent(risk / (pot + risk))}%`;

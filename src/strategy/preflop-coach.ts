@@ -1,6 +1,7 @@
 import lessons from '../../content/explanations/lessons.json';
+import { RANK_WORDS } from '../core/cards';
 import { type RfiSeat, rfiChart } from '../core/rangedata';
-import { type Explanation, capital, compareChances, doing, often, percent, sentences } from './explanation';
+import { type Explanation, breakEven, capital, doing, often, percent, sentences } from './explanation';
 import { amount } from './game';
 import { type EdgeInfo, type HandShape, actionWord, handShape, openWidth, playersBehind } from './preflop';
 import type { ActionEval, ActionId, GradeResult, Seat, Spot, StrategyResult } from './types';
@@ -10,7 +11,6 @@ import type { ActionEval, ActionId, GradeResult, Seat, Spot, StrategyResult } fr
  * play works, what the other option gets wrong, and what to remember.
  */
 
-const RANK_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'jack', 'queen', 'king', 'ace'];
 const TEN = 8;
 const JACK = 9;
 
@@ -35,7 +35,7 @@ function verb(id: ActionId): string {
 /** What the hand can become after the flop. */
 function strength({ hand, shape }: Scene): string {
   const { hi, lo, pair, suited, gap } = shape;
-  if (pair) return hi >= TEN ? `${hand} is ahead of almost everything before the flop, and worse hands will pay you.` : `${hand} already beats every hand without a pair, and it can turn into a hidden three of a kind.`;
+  if (pair) return hi >= TEN ? `${hand} is ahead of almost everything before the flop, and worse hands will pay you.` : `${hand} already beats every hand without a pair, and it can flop a set that nobody sees coming.`;
   if (suited && gap <= 1) return `${hand} can make straights and flushes, so it plays well when someone calls.`;
   if (suited) return `${hand} can make a flush as well as a pair, so it has more than one way to win.`;
   if (lo >= TEN) return `${hand} often makes top pair with a good kicker.`;
@@ -45,9 +45,9 @@ function strength({ hand, shape }: Scene): string {
 /** Why the hand struggles when it gets played. */
 function weakness({ hand, shape }: Scene): string {
   const { hi, lo, pair, suited } = shape;
-  if (pair) return `${hand} usually needs three of a kind, which comes on about one flop in 8. With 30bb you can't win enough when it does.`;
+  if (pair) return `${hand} usually has to flop a set, which happens about 12% of the time. With 30bb the implied odds are too small to pay for the misses.`;
   if (suited) return `Being suited helps less than it looks: even if you see all five cards, ${hand} makes a flush only about once in 16 hands.`;
-  if (hi >= JACK && lo < TEN) return `When ${hand} makes a pair, the hands that play against you often have the same pair with a better kicker.`;
+  if (hi >= JACK && lo < TEN) return `When ${hand} makes a pair, you are often dominated: the hands that play against you have the same pair with a better kicker.`;
   return `${hand} rarely makes more than a weak pair.`;
 }
 
@@ -92,15 +92,16 @@ function openingLesson(s: Scene): string {
 function whyDefending(s: Scene): string {
   const { hand, model: m } = s;
   const opener = nameOf(s.opener);
-  const { have, need } = compareChances(m.eq, m.potOdds);
+  const need = `${breakEven(m.toCall, m.potAfterCall - m.toCall)} equity`;
+  const have = `about ${percent(m.eq)}%`;
   switch (s.best.id) {
     case 'call':
-      return `You pay only ${amount(m.toCall)}bb more to play for ${amount(m.potAfterCall)}bb. You need to win ${need}, and ${hand} wins ${have} against the hands ${opener} opens. ${strength(s)}`;
+      return `Calling ${amount(m.toCall)}bb needs ${need}, and ${hand} has ${have} against the hands ${opener} opens. ${strength(s)}`;
     case 'fold':
       return sentences(
         m.eq >= m.potOdds
-          ? `The price looks good: you win ${have} and need ${need}. But you act first after the flop, so you often have to fold before the end.`
-          : `Even at this price you don't win often enough: ${have}, when you need ${need}.`,
+          ? `The pot odds look good: you need ${need} and have ${have}. But you act first after the flop, so you realise only part of it.`
+          : `Even at this price you fall short: you need ${need} and have ${have}.`,
         weakness(s),
       );
     case 'allin':

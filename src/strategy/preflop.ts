@@ -1,6 +1,6 @@
 import equityTable from '../../content/ranges/30bb/preflop-equity.json';
 import contentVersionFile from '../../content/version.json';
-import { RANKS } from '../core/cards';
+import { RANKS, RANK_WORDS } from '../core/cards';
 import { ALL_CLASSES, classComboCount, handClassOf } from '../core/hands';
 import { type BbAction, type BbEntry, type RfiEntry, type RfiSeat, RFI_SEATS, bbDefence, rfiChart } from '../core/rangedata';
 import { legalActions } from './actions';
@@ -94,7 +94,6 @@ export function handShape(hand: string): HandShape {
   return { hi, lo, pair, suited: hand[2] === 's', gap: pair ? -1 : hi - lo - 1 };
 }
 
-const RANK_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'jack', 'queen', 'king', 'ace'];
 const rankWord = (r: number): string => RANK_WORDS[r];
 const plural = (w: string): string => (w === 'six' ? 'sixes' : `${w}s`);
 

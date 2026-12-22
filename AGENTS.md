@@ -47,7 +47,7 @@ Run `npm test`, `npm run typecheck` and `npm run build` before you say a change 
 7. **Ask before changing the preflop charts.** Don't edit `content/ranges/` unless an issue has agreed the change.
 8. **Keep the main bundle small.** Heavy maths belongs in the worker or in lazily loaded modules.
 9. **Use TypeScript strict mode.** Don't add `any` or `// @ts-ignore` to silence errors.
-10. **Explain for a beginner.** An explanation says why the best play works, what is wrong with the other option, and one idea that holds in other hands. Keep it short and keep the numbers in the detail.
+10. **Explain to a beginner or intermediate player.** They know position, ranges, equity, pot odds, implied odds and EV, and need practice using them. An explanation says why the best play works, what is wrong with the other option, and one idea that holds in other hands. Show at most one calculation, only when it decides the play, in a form they can repeat at the table. Keep it short and keep the other numbers in the detail.
 11. **Mobile first.** Screens must work on a narrow phone with large tap targets, and in the dark theme.
 
 ## Never

@@ -1,8 +1,8 @@
 import lessons from '../../../content/explanations/lessons.json';
 import { classifyTurn } from '../../core/board';
-import { type Card, cardText, cardsText } from '../../core/cards';
+import { type Card, RANK_WORDS, cardText, cardsText, rankOf } from '../../core/cards';
 import { classifyHand, type HandClass, type MadeKind } from '../../core/handclass';
-import { type Explanation, type Point, capital, compareChances, doing, often, percent, sentences } from '../explanation';
+import { type Explanation, type Point, breakEven, capital, doing, often, percent, sentences } from '../explanation';
 import { amount, villainOf } from '../game';
 import { acceptableLoss, actionKind, gradeAction } from '../grade';
 import type { ActionEval, GradeResult, Spot, StrategyResult } from '../types';
@@ -33,7 +33,7 @@ interface Scene {
   beatNow: number;
   /** The equity that makes a call break even if the betting stops. */
   price: number;
-  /** A straight or flush draw worth playing for, usually behind for now. */
+  /** A straight or flush draw is the main thing the hand has. */
   drawing: boolean;
   /** Nothing is left to bet after a call. */
   callIsAllIn: boolean;
@@ -46,6 +46,7 @@ function sceneOf(result: StrategyResult, spot: Spot): Scene {
   const facts = result.facts.coach as CoachFacts;
   const hand = classifyHand(spot.heroCards, spot.board);
   const opponent = villainOf(spot);
+  const noPair = NO_PAIR.has(hand.made);
   return {
     spot,
     result,
@@ -55,7 +56,7 @@ function sceneOf(result: StrategyResult, spot: Spot): Scene {
     equity: result.facts.heroEquity ?? 0,
     beatNow: facts.beatNow,
     price: spot.toCall / (spot.pot + spot.toCall),
-    drawing: hand.outs >= (NO_PAIR.has(hand.made) ? 4 : 8) && facts.beatNow < 0.5,
+    drawing: hand.outs >= (noPair ? 4 : 8) && (facts.beatNow < 0.5 || (noPair && hand.outs >= 8)),
     callIsAllIn: spot.toCall > 0 && Math.min((spot.stacks[spot.hero] ?? 0) - spot.toCall, spot.stacks[opponent] ?? 0) < 0.05,
     nextCard: spot.board.length === 3 ? 'the turn' : 'the river',
     villain: opponent === 'BB' ? 'the big blind' : opponent === 'BTN' ? 'the button' : opponent,
@@ -127,6 +128,12 @@ function drawTarget({ draws }: HandClass): 'straight or flush' | 'flush' | 'stra
 /** "9 cards make your flush" */
 const outsText = (s: Scene): string => `${s.hand.outs} cards make your ${drawTarget(s.hand)}`;
 
+/** The hero's equity, for a sentence. */
+const equityText = (s: Scene): string => `about ${percent(s.equity)}%`;
+
+/** The pot odds, worked out. */
+const priceSum = ({ spot }: Scene): string => breakEven(spot.toCall, spot.pot);
+
 /** The hero's hand in a sentence: "your top pair", "your flush draw". */
 const heroHand = (s: Scene): string =>
   NO_PAIR.has(s.hand.made) && s.drawing ? `your ${drawTarget(s.hand)} draw` : `your ${MADE_WORDS[s.hand.made][0]}`;
@@ -139,6 +146,7 @@ function example(s: Scene, cards: Example | undefined, side: 'better' | 'worse')
   let what = phrase;
   if (NO_PAIR.has(hand.made)) {
     if (hand.outs >= 4) what = `a ${drawTarget(hand)} draw`;
+    else if (hand.made === 'no_pair') what = `${RANK_WORDS[Math.max(...cards.map(rankOf))]} high`;
   } else if (hand.made === s.hand.made) {
     what = hand.made === 'top_pair' ? `top pair, ${side} kicker` : hand.made === 'two_pair' || hand.made === 'trips' ? `${side} ${name}` : `a ${side} ${name}`;
   }
@@ -186,10 +194,9 @@ function whyBest(s: Scene, job: Job): string {
         s.drawing ? `Only ${outsText(s)}, so you usually miss and have paid for nothing.` : s.equity < s.price ? 'Few cards can turn that around.' : 'You win sometimes, but you would have to pay more bets to get there.',
       );
     case 'allin': {
-      const { have, need } = compareChances(s.equity, s.price);
       return sentences(
-        'This call puts all the chips in, so nobody can push you out later.',
-        `You win ${have} and only need ${need}.`,
+        'This call puts all the chips in, so your equity counts in full: no later bet can push you out.',
+        `You need ${priceSum(s)} and have ${equityText(s)}.`,
         s.drawing ? `${outsText(s)}.` : behind && `You beat hands like ${behind}.`,
       );
     }
@@ -203,7 +210,14 @@ function whyBest(s: Scene, job: Job): string {
       );
     case 'drawCall': {
       const highCards = s.hand.outs < 8 && s.hand.draws.includes('overcards') ? ', and pairing a high card can help too' : '';
-      return `You are probably behind now, but ${outsText(s)}${highCards}. Calling lets you see ${nextCard}, with more chips to win when you hit.`;
+      const hit = s.hand.outs / (50 - s.spot.board.length);
+      return sentences(
+        `${s.beatNow < 0.5 ? 'You are probably behind now, but' : 'You have no pair yet, but'} ${outsText(s)}${highCards}.`,
+        `That is about ${percent(hit)}% on ${nextCard}, and the price asks for ${priceSum(s)}.`,
+        hit >= s.price ? 'The draw alone pays for the call.'
+          : s.equity > 2 * hit + 0.05 ? 'The rest comes from implied odds and from the times you win without hitting.'
+          : 'Implied odds make up the rest: you can still win more chips when you hit.',
+      );
     }
     case 'float':
       return sentences(
@@ -217,16 +231,17 @@ function whyBest(s: Scene, job: Job): string {
     case 'raiseValue': {
       const payer = example(s, reply.worseCall, 'worse');
       return sentences(
-        payer ? `Worse hands will pay you: ${villain} can call with hands like ${payer}.` : `Even when ${villain} calls, you win ${often(reply.eqCont ?? s.equity)}.`,
-        `You want more chips in the pot while you are ahead.`,
+        payer ? `Worse hands will pay you: ${villain} can call with hands like ${payer}.` : 'You are far enough ahead to bet for value.',
+        reply.eqCont !== undefined && `Against everything that stays in you have about ${percent(reply.eqCont)}% equity, so you want a bigger pot.`,
       );
     }
     case 'thin': {
       const payer = example(s, reply.worseCall, 'worse');
       const rival = example(s, reply.betterContinue, 'better');
       return sentences(
-        payer ? `Enough worse hands can call, like ${payer}.` : `Even when ${villain} calls, you win ${often(reply.eqCont ?? s.equity)}.`,
-        rival && `Some better hands call too, like ${rival}, but you still come out ahead.`,
+        payer ? `Enough worse hands can call, like ${payer}.` : 'You are a little ahead of the hands that call.',
+        rival && `Some better hands call too, like ${rival}.`,
+        reply.eqCont !== undefined && `Against all of them together you still have about ${percent(reply.eqCont)}% equity.`,
       );
     }
     case 'protection':
@@ -241,15 +256,16 @@ function whyBest(s: Scene, job: Job): string {
     case 'semiBluff':
     case 'raiseDraw': {
       const target = example(s, reply.betterFold, 'better');
-      return `You have two ways to win. ${target ? `Better hands like ${target} can fold now` : `${capital(villain)} can fold now`}, and if they don't, ${outsText(s)}.`;
+      return `You have fold equity and outs. ${target ? `Better hands like ${target} can fold now` : `${capital(villain)} can fold now`}, and if they don't, ${outsText(s)}.`;
     }
     case 'bluff':
     case 'raiseBluff': {
       const target = example(s, reply.betterFold, 'better');
+      const called = reply.eqCont ?? 0;
       return sentences(
         `${capital(heroHand(s))} won't win often by itself.`,
         target && `${capital(move(s, s.best))} can make better hands fold, like ${target}.`,
-        bluffMaths(s, s.best, true),
+        bluffMaths(s, s.best, true) ?? (called >= 0.1 && `When they stay in you still have about ${percent(called)}% equity, so it needs fewer folds than a pure bluff.`),
       );
     }
     case 'giveUp':
@@ -269,7 +285,7 @@ function whyBest(s: Scene, job: Job): string {
     case 'freeCard':
       return inPosition
         ? `Checking shows you ${nextCard} for free, and ${outsText(s)}. You can put chips in when you hit.`
-        : `${outsText(s)}, but you are behind until one comes. Checking keeps the pot small, and you may see ${nextCard} for free.`;
+        : `${outsText(s)}, but you have little until one comes. Checking keeps the pot small, and you may see ${nextCard} for free.`;
   }
 }
 
@@ -282,11 +298,9 @@ function alreadyIn({ spot }: Scene): number {
 /** How often a pure bluff works and has to work, when that supports the point being made. */
 function bluffMaths(s: Scene, a: ActionEval, works: boolean): string | undefined {
   const risk = a.action.to! - alreadyIn(s);
-  const needed = risk / (s.spot.pot + risk);
   const { fold } = replyTo(s, a);
-  if (works !== fold > needed) return;
-  const { have, need } = compareChances(fold, needed);
-  return works ? `They fold ${have}, and you only need ${need}.` : `They fold ${have}, but a bluff this big needs ${need}.`;
+  if (works !== fold > risk / (s.spot.pot + risk)) return;
+  return `Risking ${amount(risk)}bb to win ${amount(s.spot.pot)}bb has to work ${breakEven(risk, s.spot.pot)} of the time, and they fold ${works ? '' : 'only '}about ${percent(fold)}%.`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -302,26 +316,27 @@ function whyNot(s: Scene, job: Job, a: ActionEval): string {
 
 function notFolding(s: Scene, job: Job): string {
   if (job === 'allin') return `Folding gives up a pot of ${amount(s.spot.pot)}bb that you win often enough to pay for the call.`;
-  const { have, need } = compareChances(s.equity, s.price);
-  if (s.equity >= s.price) return `You win this pot too often to give it up. A call pays off if you win ${need}, and you win ${have}.`;
-  const extra = job === 'raiseDraw' || job === 'raiseBluff' ? 'how often a raise makes them fold' : 'the extra chips you win when you improve';
-  return `By price alone it is close: you win ${have} and need ${need}. What tips it is ${extra}.`;
+  if (s.equity >= Math.max(0.6, s.price)) return `You have ${equityText(s)} equity and the price asks for only ${percent(s.price)}%. Folding gives up ${amount(s.best.ev)}bb of EV.`;
+  if (job === 'drawCall' && s.equity >= s.price)
+    return `Counting everything that can still help, you have ${equityText(s)} equity, more than the price asks for. Folding gives up ${amount(s.best.ev)}bb of EV.`;
+  const sum = `Calling ${amount(s.spot.toCall)}bb to win ${amount(s.spot.pot)}bb needs ${priceSum(s)} equity, and you have ${equityText(s)}.`;
+  if (s.equity >= s.price) return `${sum} You don't have to be ahead, only good enough for the price.`;
+  return `${sum} What tips it is ${job === 'raiseDraw' || job === 'raiseBluff' ? 'the fold equity of a raise' : 'your implied odds: the extra chips you win when you improve'}.`;
 }
 
 function notCalling(s: Scene, job: Job): string {
   switch (job) {
     case 'fold': {
-      const { have, need } = compareChances(s.equity, s.price);
-      if (s.equity < s.price) return `It costs ${amount(s.spot.toCall)}bb, and you need to win ${need} to make that back. You win ${have}.`;
-      if (s.callIsAllIn) return `It is very close: you win ${have} and need ${need}.`;
-      return `The price looks fine: you win ${have} and need ${need}. But that only counts if you get to the end. Another bet is likely, and then you usually have to fold.`;
+      if (s.equity < s.price) return `Calling ${amount(s.spot.toCall)}bb to win ${amount(s.spot.pot)}bb needs ${priceSum(s)} equity. You have only ${equityText(s)}.`;
+      if (s.callIsAllIn) return `It is very close: you need ${priceSum(s)} and have ${equityText(s)}.`;
+      return `The pot odds look fine: you need ${priceSum(s)} and have ${equityText(s)} equity. But you won't realise all of it. Another bet is likely, and then you usually have to fold.`;
     }
     case 'raiseValue':
       return `Calling is safe, but it wins less. ${capital(s.villain)} may stop betting, or a bad card may scare them off before you get paid.`;
     case 'raiseProtect':
       return `Calling lets those hands see ${s.nextCard} cheaply, and some of them will pass you.`;
     case 'raiseDraw':
-      return 'Calling leaves you one way to win: hitting your draw. Raising can also win the pot right now.';
+      return 'Calling leaves you one way to win: hitting your draw. Raising adds fold equity.';
     default:
       return 'Calling keeps you in a pot that you rarely win without a bluff later.';
   }
@@ -335,7 +350,7 @@ function notChecking(s: Scene, job: Job): string {
     case 'protection':
       return `A check gives those hands ${s.nextCard} for free, and some of them will pass you.`;
     case 'semiBluff':
-      return 'A check mostly wins when your draw comes in. You give up all the times they would simply fold.';
+      return 'A check mostly wins when your draw comes in. You give up your fold equity.';
     default:
       return 'A check mostly gives up. You would need a lucky card or a later bluff to win a pot you can often take now.';
   }
@@ -366,6 +381,17 @@ function notBetting(s: Scene, job: Job, a: ActionEval): string {
 
 const isForValue = (job: Job): boolean => job === 'value' || job === 'thin' || job === 'raiseValue';
 
+/** Why a bigger bluff is worse, when it needs more extra folds than it gets. */
+function biggerBluff(s: Scene, a: ActionEval): string | undefined {
+  const needs = (x: ActionEval): number => {
+    const risk = x.action.to! - alreadyIn(s);
+    return risk / (s.spot.pot + risk);
+  };
+  const folds = (x: ActionEval): number => replyTo(s, x).fold;
+  if (needs(a) - needs(s.best) <= folds(a) - folds(s.best)) return;
+  return `Right idea, but too big. It has to work ${percent(needs(a))}% of the time instead of ${percent(needs(s.best))}%, and they fold ${percent(folds(a))}% instead of ${percent(folds(s.best))}%.`;
+}
+
 /** The right idea with the wrong amount. */
 function otherSize(s: Scene, job: Job, a: ActionEval): string {
   const forValue = isForValue(job);
@@ -373,6 +399,8 @@ function otherSize(s: Scene, job: Job, a: ActionEval): string {
   const best = replyTo(s, s.best);
   const extraFolds = Math.abs(mine.fold - best.fold);
   if (a.action.to! > s.best.action.to!) {
+    const maths = (job === 'bluff' || job === 'raiseBluff') && biggerBluff(s, a);
+    if (maths) return maths;
     const more = `It risks ${amount(a.action.to! - s.best.action.to!)}bb more`;
     if (forValue) {
       const lost = extraFolds >= 0.05 && example(s, mine.worseFold, 'worse');
@@ -410,10 +438,8 @@ function tradeOff(s: Scene, job: Job, a: ActionEval): string {
       ? 'It builds the pot now, but may chase away hands that would keep paying you.'
       : 'It can win the pot at once, but makes the pot bigger when better hands stay.';
   if (kind === 'fold' || best === 'fold') {
-    const { have, need } = compareChances(s.equity, s.price);
-    return s.equity - s.price >= 0.08 && !s.callIsAllIn
-      ? `The price is good, because you win ${have} and need ${need}. But later bets can push you out before the end, so there is little to gain.`
-      : `You win ${have} and need ${need} to call, so it is close.`;
+    const odds = `A call needs ${priceSum(s)} equity and you have ${equityText(s)}`;
+    return s.equity - s.price >= 0.08 && !s.callIsAllIn ? `${odds}, but later bets stop you from realising all of it.` : `${odds}, so it is close.`;
   }
   if (s.spot.toCall > 0) return s.beatNow < 0.5 ? 'Calling risks less, but you usually have to improve to win.' : 'Calling keeps weaker hands in, but lets them see another card.';
   return s.beatNow < 0.5 ? 'Checking risks nothing, but gives up the chance to win the pot now.' : 'Checking keeps the pot small, but gives a free card.';

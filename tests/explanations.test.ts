@@ -28,11 +28,14 @@ const spoken = (e: Explanation): string => [e.why.text, e.other?.title, e.other?
 function checkText(e: Explanation, where: string): void {
   const all = [e.headline, e.why.title, spoken(e), ...e.detail, ...e.caveats, e.comparison?.question, e.comparison?.answer].filter(Boolean).join(' ');
   expect(all, where).not.toMatch(/\{|\}|NaN|undefined|null|Infinity| {2}|\.\.| ,|—/);
-  expect(all, where).not.toMatch(/\bmodel\b|equilibrium|GTO|realis/i);
+  expect(all, where).not.toMatch(/\bmodel\b|equilibrium|GTO/i);
   expect(spoken(e).split(/\s+/).length, `${where}: ${spoken(e)}`).toBeLessThanOrEqual(MAX_WORDS);
-  // Percentages belong in the details, except for a close comparison of two chances.
-  expect((e.why.text.match(/%/g) ?? []).length, `${where}: ${e.why.text}`).toBeLessThanOrEqual(2);
-  expect(e.other!.title, where).toMatch(/^(Why not .+\?|(Fold|Check|Call|Bett|Rais|Open|3-bett?|Go)ing.* is fine too)$/);
+  // Every sum adds up: the total is the price plus the pot named next to it, and the percentage is right.
+  for (const [sum, risk, total, pct] of all.matchAll(/([\d.]+) ÷ ([\d.]+) = (\d+)%/g)) expect(Math.abs((100 * +risk) / +total - +pct), `${where}: ${sum}`).toBeLessThan(1.1);
+  for (const [text, risk, pot, , total] of all.matchAll(/([\d.]+)bb to win ([\d.]+)bb[^÷]*?([\d.]+) ÷ ([\d.]+)/g)) expect(+risk + +pot, `${where}: ${text}`).toBeCloseTo(+total, 5);
+  // At most one calculation: a price or a bluff, worked out next to what the hand has.
+  expect((e.why.text.match(/%/g) ?? []).length, `${where}: ${e.why.text}`).toBeLessThanOrEqual(3);
+  expect(e.other!.title, where).toMatch(/^(Why not .+\?|(Fold|Check|Call|Bett|Rais|Open|3-bett|Go)ing.* is fine too)$/);
   for (const text of [e.why.text, e.other!.text, e.takeaway]) expect(text, where).toMatch(/^[A-Z0-9].*[.?!]$/);
   expect(new Set([e.why.text, e.other!.text, e.takeaway]).size, where).toBe(3);
 }
@@ -149,6 +152,14 @@ describe('postflop explanations', () => {
     expect(await job(flopSpot('BTN', 'AsJh4d', 'AcKd'))).toBe('value');
     expect(['bluff', 'semiBluff']).toContain(await job(flopSpot('BTN', 'AsJh4d', '6h5h')));
     expect(await job(flopSpot('BTN', 'AsJh4d', '6s5s', ['bet:small', 'raise:3x']))).not.toMatch(/raiseValue|value/);
+  });
+
+  it('treat a strong draw as a draw, even when it is ahead of weaker hands', async () => {
+    const spot = flopSpot('BTN', 'AsJh4d', 'QhTd');
+    const result = await solverStrategy(spot);
+    const facts = { ...(result.facts.coach as CoachFacts), beatNow: 0.6, actions: { 'bet:small': { fold: 0.4, eqCont: 0.4, worseFold: parseCards('9c8c') as [Card, Card] } } };
+    const openEnded = { ...spot, board: parseCards('Js9h4d'), heroCards: parseCards('QhTd') as [Card, Card] };
+    expect(jobOf({ ...result, bestId: 'bet:small', facts: { ...result.facts, coach: facts } }, openEnded)).toBe('semiBluff');
   });
 
   it('compare with a real one-card change in the dealt suits', async () => {

@@ -10,6 +10,8 @@ export const SUIT_SYMBOLS = ['♣', '♦', '♥', '♠'];
 export const SUIT_NAMES = ['clubs', 'diamonds', 'hearts', 'spades'];
 
 export const rankOf = (c: Card): number => c >> 2;
+/** Rank names by rank, from "two" to "ace". */
+export const RANK_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'jack', 'queen', 'king', 'ace'];
 export const suitOf = (c: Card): number => c & 3;
 export const makeCard = (rank: number, suit: number): Card => rank * 4 + suit;
 

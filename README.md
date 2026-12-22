@@ -13,10 +13,12 @@ Practise tournament poker decisions at 30 big blinds, and learn why each play is
 
 A trainer for tournament players who want to understand short-stack poker, not just memorise answers. Every hand is eight-handed, with 30 big blinds (bb) each.
 
+It is for players who know the basics (position, ranges, equity, pot odds, expected value) and need practice using them.
+
 You make a decision and the app shows:
 
 - the best play, and how many bb your choice cost;
-- why it is best, in plain words: what your hand is trying to do, and what goes wrong (or not) with the other option;
+- why it is best: what your hand is trying to do, the pot odds or bluff maths when they decide it, and what goes wrong (or not) with the other option;
 - one idea to remember that works in other hands too;
 - the solver's numbers behind the answer.
 

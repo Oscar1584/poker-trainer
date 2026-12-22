@@ -1,5 +1,5 @@
 import type { Card } from '../../core/cards';
-import { RANKS, rankOf } from '../../core/cards';
+import { RANKS, rankOf, RANK_WORDS } from '../../core/cards';
 import { classifyHand } from '../../core/handclass';
 import { COMBO_CARDS, NUM_COMBOS } from '../../core/hands';
 import { type PreparedBoard, sweepPrepared } from '../../equity/prepared';
@@ -19,7 +19,6 @@ export interface Bucket {
   eq?: number;
 }
 
-const RANK_NAME = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'jack', 'queen', 'king', 'ace'];
 
 /** The group a two-card hand belongs to on this board. */
 export function bucketOf(hole: readonly [Card, Card], board: readonly Card[]): string {
@@ -57,7 +56,7 @@ export function bucketOf(hole: readonly [Card, Card], board: readonly Card[]): s
       return r !== undefined ? `${RANKS[r]}x` : 'weak pairs';
     }
     case 'pocket_pair_below_top':
-      return `pocket pairs below the ${RANK_NAME[top]}`;
+      return `pocket pairs below the ${RANK_WORDS[top]}`;
     case 'underpair':
       return 'small pocket pairs';
     default:
