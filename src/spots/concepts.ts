@@ -216,20 +216,30 @@ export function preflopConceptKeyForSpot(spot: Spot): string {
   return preflopConceptKey(spot.node, spot.opener, preflopGroupOf(hand));
 }
 
-/** Filters a user can set for a session. */
+/** What a session may deal. Anything left out (or empty) is not restricted. */
 export interface ConceptFilter {
   modules?: readonly Module[];
   /** Hero seats. 'BB' selects the BB's decisions. */
   positions?: readonly Seat[];
-  /** Board types; applies to flop concepts only. */
+  /** The raiser's seat, which with a position gives a matchup. */
+  openers?: readonly Seat[];
+  nodes?: readonly NodeId[];
+  /** Flop types. Turn concepts have none of their own: their flop is chosen when the spot is dealt. */
   boardTypes?: readonly string[];
+  /** Hand types (preflop or postflop groups). */
+  groups?: readonly string[];
 }
 
 export function matchesFilter(key: string, f: ConceptFilter | undefined): boolean {
   if (!f) return true;
   const p = parseConceptKey(key);
-  if (f.modules && f.modules.length && !f.modules.includes(p.module)) return false;
-  if (f.positions && f.positions.length && !f.positions.includes(p.hero)) return false;
-  if (p.module === 'flop' && f.boardTypes && f.boardTypes.length && !f.boardTypes.includes(p.boardType!)) return false;
-  return true;
+  const allows = <T,>(wanted: readonly T[] | undefined, value: T): boolean => !wanted?.length || wanted.includes(value);
+  return (
+    allows(f.modules, p.module) &&
+    allows(f.positions, p.hero) &&
+    allows(f.openers, p.opener) &&
+    allows(f.nodes, p.node) &&
+    allows(f.groups, p.group) &&
+    (!p.boardType || allows(f.boardTypes, p.boardType))
+  );
 }

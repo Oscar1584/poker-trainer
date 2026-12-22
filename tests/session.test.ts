@@ -11,7 +11,7 @@ import { curriculum } from '../src/spots/curriculum';
 import { RELEARN_MAX_GAP, RELEARN_MIN_GAP } from '../src/spots/select';
 import { gradeAction } from '../src/strategy/grade';
 import { guidedQuestions } from '../src/session/guided';
-import { buildPreflopSpot } from '../src/spots/generate';
+import { buildPreflopSpot, dealtId } from '../src/spots/generate';
 import { preflopStrategy } from '../src/strategy/preflop';
 import { SolverUnavailableError, UnsolvedSpotError } from '../src/strategy/errors';
 import { boardId } from '../src/spots/solved';
@@ -511,4 +511,52 @@ it('varies the position of the correct range width reproducibly', () => {
     positions.add(q.options.findIndex(o => o.id === q.correctId));
   }
   expect(positions.size).toBe(3);
+});
+
+describe('focused practice', () => {
+  const focused = (o: Partial<SessionOptions>): SessionOptions => ({ mode: 'practice', style: 'quick', modules: ['preflop', 'flop', 'turn'], focus: { pick: 'even', label: 'Test' }, ...o });
+
+  it('never runs out, brings a missed concept back with a new hand and counts like practice', async () => {
+    const h = harness();
+    const s = createSession(focused({ modules: ['preflop'], nodes: ['pf_rfi'], positions: ['BTN'], groups: ['suited_aces'] }), h.deps);
+    let last = '';
+    for (let i = 0; i < 25; i++) {
+      const p = (await s.next())!;
+      expect(p.context.conceptKey).toBe('pf_rfi|BTN|suited_aces');
+      const hand = dealtId(p.spot);
+      expect(hand).not.toBe(last);
+      const fb = await answerSpot(s, p, true);
+      last = fb.grade.grade === 'mistake' ? hand : '';
+    }
+    const decisions = (await eventsOf(h.dbName)).filter((e): e is DecisionEvent => e.kind === 'decision');
+    expect(decisions.some((d) => d.grade === 'mistake')).toBe(true);
+    expect(decisions.filter((d) => d.variant === 'new').length).toBe(1);
+    expect(decisions.filter((d) => d.variant === 'review').length).toBe(24);
+    expect(decisions.every((d) => d.mode === 'practice' && d.weight === 0.5)).toBe(true);
+  });
+
+  it('remembers what was missed in earlier sessions', async () => {
+    const h = harness();
+    const options = focused({ modules: ['flop'], nodes: ['flop_cbet'], positions: ['BTN'], boardTypes: ['paired_low'], groups: ['value'] });
+    const missed = new Set<string>();
+    const first = createSession(options, h.deps);
+    while (!missed.size) {
+      const p = (await first.next())!;
+      if ((await answerSpot(first, p, true)).grade.grade === 'mistake') missed.add(dealtId(p.spot));
+    }
+    await first.end();
+    const second = createSession(options, { ...h.deps, seed: 99 });
+    for (let i = 0; i < 10; i++) {
+      const p = (await second.next())!;
+      expect(missed.has(dealtId(p.spot))).toBe(false);
+      await answerSpot(second, p);
+    }
+  });
+
+  it('stops with nothing to deal when no spot of the kind exists', async () => {
+    const h = harness();
+    const s = createSession(focused({ modules: ['turn'] }), { ...h.deps, deck: async () => null });
+    expect(await s.next()).toBeNull();
+    expect(s.status()).toMatchObject({ exhausted: true, nothingToRate: false });
+  });
 });

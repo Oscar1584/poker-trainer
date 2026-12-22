@@ -7,7 +7,7 @@ import { ReportButton } from '../components/ReportButton';
 import { Table } from '../components/Table';
 import { invalidateData } from '../data';
 import { fmtClock, fmtLoss, plural } from '../format';
-import { GRADE_LABEL } from '../names';
+import { GRADE_LABEL, sessionLabel } from '../names';
 import { openClaudeUrl, spotReviewPrompt } from '../../data/aiprompt';
 import { navigate } from '../router';
 import { type ActiveSession, sessionStore, toast, useStore } from '../store';
@@ -267,6 +267,7 @@ function Running({ active }: { active: ActiveSession }) {
       {empty && !error && (
         <EmptyQueue
           kind={empty.kind}
+          focused={!!active.options.focus}
           more={empty.more}
           answered={presented !== null}
           onContinue={() => {
@@ -380,6 +381,7 @@ function Running({ active }: { active: ActiveSession }) {
 /** Shown when the engine has nothing to deal: nothing to rate yet, or nothing matches the filters. */
 function EmptyQueue({
   kind,
+  focused,
   more,
   answered,
   onContinue,
@@ -387,6 +389,7 @@ function EmptyQueue({
   onHome,
 }: {
   kind: 'rate' | 'done';
+  focused: boolean;
   more: number;
   answered: boolean;
   onContinue: () => void;
@@ -411,7 +414,9 @@ function EmptyQueue({
             <p class="muted">
               {more > 0
                 ? `Every due review is done. ${more} more new concept${more === 1 ? ' is' : 's are'} available if you want to keep going.`
-                : 'No spots can be dealt for your filters right now. Widen the filters and start again.'}
+                : focused
+                  ? 'No spots of this kind can be dealt right now. Train something wider.'
+                  : 'No spots can be dealt for your filters right now. Widen the filters and start again.'}
             </p>
           </>
         )}
@@ -480,7 +485,9 @@ function SessionHeader({
       <span class="sb-time" title="Time in session">
         {fmtClock(elapsed)}
       </span>
-      <span class={`chip ${o.mode === 'rated' ? 'close' : ''}`}>{o.mode === 'rated' ? 'Rated' : 'Practice'}</span>
+      <span class={`chip sb-mode ${o.mode === 'rated' ? 'close' : ''}`} title={o.focus?.label}>
+        {sessionLabel(o)}
+      </span>
       {offlineBoards !== undefined && (
         <span class="chip close" title="No connection: flops and turns are dealt from the boards saved on this device">
           Offline{offlineBoards > 0 && ` · ${plural(offlineBoards, 'board')}`}

@@ -1,6 +1,10 @@
 /**
- * Groups decisions to show where EV is lost. Only counted decisions are used.
+ * Groups decisions to show where EV is lost, and turns a group into spots to train. Only counted
+ * decisions are used.
  */
+import type { DecisionDims } from '../data/events';
+import type { ConceptFilter } from '../spots/concepts';
+import type { Module } from '../strategy/types';
 import type { DecisionRecord } from './derive';
 
 /** Decisions per half of the trend: the last 10 are compared with the 10 before. */
@@ -57,4 +61,24 @@ export function groupLosses(decisions: readonly DecisionRecord[], keyOf: (d: Dec
     };
   });
   return groups.sort((a, b) => b.evLoss - a.evLoss || b.n - a.n || (a.key < b.key ? -1 : 1));
+}
+
+/** What the decisions of a group have in common. */
+export type SharedPart = 'street' | 'position' | 'matchup' | 'decision' | 'board' | 'hand';
+
+/** The spots that share these parts with a decision, to train exactly that group. */
+export function similarSpots(d: DecisionDims, shared: ReadonlySet<SharedPart>): ConceptFilter & { modules: readonly Exclude<Module, 'hand'>[] } {
+  const opening = d.node === 'pf_rfi';
+  const matchup = shared.has('matchup');
+  // Only spots after the flop have a board, and only there does the raiser play against one player.
+  const postflop = shared.has('board') || (matchup && !opening && d.position !== 'BB');
+  const nodes = shared.has('decision') || (matchup && opening) ? [d.node] : undefined;
+  return {
+    modules: shared.has('street') ? [d.module as Exclude<Module, 'hand'>] : postflop ? ['flop', 'turn'] : ['preflop', 'flop', 'turn'],
+    ...((matchup || shared.has('position')) && { positions: [d.position] }),
+    ...(matchup && !opening && { openers: [d.matchup.split('v')[0] as DecisionDims['position']] }),
+    ...(nodes && { nodes }),
+    ...(shared.has('board') && d.boardType && { boardTypes: [d.boardType] }),
+    ...(shared.has('hand') && d.handGroup && { groups: [d.handGroup] }),
+  };
 }

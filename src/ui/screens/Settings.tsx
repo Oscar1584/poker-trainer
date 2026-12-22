@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { Mode, Style } from '../../session/types';
+import type { Style } from '../../session/types';
 import { Modal, Seg, downloadText } from '../components/Controls';
 import { ReportButton } from '../components/ReportButton';
 import { appDetails } from '../../data/report';
@@ -9,7 +9,7 @@ import { useSyncStatus } from '../components/SyncChip';
 import { invalidateData, loadData } from '../data';
 import { dateRange, fmtAgo, fmtDateTime, toDateInput } from '../format';
 import type { ExportFormat, ExportScope } from '../../data/export';
-import { sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
+import { sessionStore, settingsStore, toast, TRAIN_MODES, type TrainMode, updateSettings, useStore } from '../store';
 
 export default function SettingsScreen({ query }: { query: URLSearchParams }) {
   const s = useStore(settingsStore);
@@ -50,15 +50,7 @@ export default function SettingsScreen({ query }: { query: URLSearchParams }) {
         <h2>Training</h2>
         <div class="setting-row">
           <span>Default mode</span>
-          <Seg<Mode>
-            label="Default mode"
-            value={s.defaultMode}
-            onChange={(v) => updateSettings({ defaultMode: v })}
-            options={[
-              { id: 'practice', label: 'Practice' },
-              { id: 'rated', label: 'Rated' },
-            ]}
-          />
+          <Seg<TrainMode> label="Default mode" value={s.defaultMode} onChange={(v) => updateSettings({ defaultMode: v })} options={TRAIN_MODES} />
         </div>
         <div class="setting-row">
           <span>Default style</span>

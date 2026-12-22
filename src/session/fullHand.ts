@@ -1,5 +1,5 @@
 import equityTable from '../../content/ranges/30bb/preflop-equity.json';
-import { boardTypeFrequencies, type BoardTypeId, BOARD_TYPE_IDS } from '../core/board';
+import { type BoardTypeId, BOARD_TYPE_IDS } from '../core/board';
 import type { Card } from '../core/cards';
 import type { SolvedDeck } from '../spots/solved';
 import { CLASS_COMBOS, COMBO_CARDS, classComboCount, handClassOf, NUM_COMBOS } from '../core/hands';
@@ -144,12 +144,11 @@ export function dealHand(o: DealOptions): HandSetup {
   // A flop with no suit version (or no turn) left around the dealt cards is rare: draw another one.
   const dead = [h1, h2, v1, v2];
   const types = typesFor(m.opener);
-  const natural = boardTypeFrequencies();
   let flop: [Card, Card, Card] | null = null;
   let turn: Card | null = null;
   for (let tries = 0; turn === null; tries++) {
     if (tries === 100) throw new UnsolvedSpotError('No board fits around the dealt cards');
-    flop = deck.randomFlop(rng, types[pickWeighted(rng, types.map((t) => natural[t]))], dead);
+    flop = deck.randomFlop(rng, { types, dead });
     turn = flop && deck.randomTurn(flop, rng, dead);
   }
   return { number: o.number, depth, opener: m.opener, hero: m.hero, villain, heroCards: [h1, h2], villainCards: [v1, v2], flop: flop!, turn };

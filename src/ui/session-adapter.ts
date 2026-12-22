@@ -1,5 +1,7 @@
 import type { TrainerSession } from '../session/controller';
 import type { SessionOptions } from '../session/types';
+import { navigate } from './router';
+import { sessionStore, toast } from './store';
 
 /** Warms up the worker while the player chooses a drill. Start retries a failed import. */
 export function preloadSession(): void {
@@ -12,4 +14,20 @@ export async function startSession(options: SessionOptions): Promise<TrainerSess
   const session = createSession(options, await defaultDeps());
   await session.ready();
   return session;
+}
+
+/** Starts a session and shows it, unless the player has left the page (`waiting`) in the meantime. */
+export async function openSession(options: SessionOptions, waiting: () => boolean): Promise<void> {
+  try {
+    const controller = await startSession(options);
+    if (!waiting()) {
+      await controller.end();
+      return;
+    }
+    sessionStore.set({ controller, options, startedAt: Date.now() });
+    navigate('session');
+  } catch (err) {
+    console.error(err);
+    toast(`Could not start the session: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
+  }
 }

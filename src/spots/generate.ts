@@ -1,6 +1,6 @@
 import type { BoardTypeId } from '../core/board';
 import type { Card } from '../core/cards';
-import { CLASS_COMBOS, COMBO_CARDS, classComboCount } from '../core/hands';
+import { CLASS_COMBOS, COMBO_CARDS, classComboCount, handClassOf } from '../core/hands';
 import type { RfiSeat } from '../core/rangedata';
 import { type Rng, pickWeighted } from '../core/rng';
 import { legalActions } from '../strategy/actions';
@@ -8,6 +8,7 @@ import { configFor, replay, round2, SEAT_ORDER, spotId, srpPreflopHistory, stree
 import { UnsolvedSpotError } from '../strategy/errors';
 import type { NodeContext, NodeContextFn } from '../strategy/node-context';
 import { preflopInstructiveWeight } from '../strategy/preflop';
+import { canonicalPerms } from '../strategy/solver/suits';
 import type { ActionId, HandGroup, HistoryItem, NodeId, Seat, Spot, Street } from '../strategy/types';
 import {
   type PreflopGroup,
@@ -17,7 +18,7 @@ import {
   parseConceptKey,
   turnConceptTag,
 } from './concepts';
-import type { SolvedDeck } from './solved';
+import { type SolvedDeck, withoutLatest } from './solved';
 
 /*
  * Seeded spot generation. Same concept + same RNG state = same spot.
@@ -46,6 +47,18 @@ export interface PostflopSource {
   deck(depth: number, opener: Seat): Promise<SolvedDeck | null>;
   nodeContext: NodeContextFn;
 }
+
+/** What to deal within a concept. */
+export interface DealWishes {
+  /** Flop types for turn concepts (a flop concept has its own). Default: any. */
+  boardTypes?: readonly string[];
+  /** Hands or flops to leave out while others are left, as `dealtId`s, latest last. */
+  avoid?: readonly string[];
+}
+
+/** What makes a spot recognisable within its concept: the hand preflop, the flop (in any suits) after it. */
+export const dealtId = ({ board, heroCards }: Pick<Spot, 'board' | 'heroCards'>): string =>
+  board.length ? canonicalPerms(board.slice(0, 3)).canon : handClassOf(heroCards[0], heroCards[1]);
 
 /** Boards tried before giving up on a concept. */
 const MAX_BOARD_TRIES = 10;
@@ -103,17 +116,17 @@ export function buildPreflopSpot(node: 'pf_rfi' | 'pf_bb_vs_open', opener: Seat,
 }
 
 /** Instructive weight per hand class of a preflop group (combos x instructiveness). */
-export function preflopHandWeights(node: 'pf_rfi' | 'pf_bb_vs_open', opener: Seat, group: PreflopGroup): { hands: readonly string[]; weights: number[] } {
-  const hands = handsInPreflopGroup(group);
+export function preflopHandWeights(node: 'pf_rfi' | 'pf_bb_vs_open', opener: Seat, group: PreflopGroup, avoid?: readonly string[]): { hands: readonly string[]; weights: number[] } {
+  const hands = withoutLatest(handsInPreflopGroup(group), (h) => h, avoid);
   const weights = hands.map((h) => classComboCount(h) * preflopInstructiveWeight(node, opener as RfiSeat, h));
   return { hands, weights };
 }
 
-function generatePreflopSpot(conceptKey: string, rng: Rng, depth: number): GeneratedSpot {
+function generatePreflopSpot(conceptKey: string, rng: Rng, depth: number, { avoid }: DealWishes): GeneratedSpot {
   const p = parseConceptKey(conceptKey);
   if (p.module !== 'preflop') throw new Error(`Not a preflop concept: ${conceptKey}`);
   const node = p.node as 'pf_rfi' | 'pf_bb_vs_open';
-  const { hands, weights } = preflopHandWeights(node, p.opener, p.group as PreflopGroup);
+  const { hands, weights } = preflopHandWeights(node, p.opener, p.group as PreflopGroup, avoid);
   if (!hands.length || !weights.some(w => w > 0)) throw new Error('No playable hands for ' + conceptKey);
   const hand = hands[pickWeighted(rng, weights)];
   const combos = CLASS_COMBOS.get(hand)!;
@@ -239,13 +252,20 @@ async function buildLine(nodeContext: NodeContextFn, depth: number, opener: Seat
   return null;
 }
 
+/** The boards a line can be dealt on. */
+interface BoardWishes {
+  boardTypes?: readonly BoardTypeId[];
+  turnTag?: TurnConceptTag;
+  avoid?: readonly string[];
+}
+
 /**
- * A flop (of `type` when given) and, for a turn concept, one of its stored turn cards with the
+ * A flop and, for a turn concept, one of its stored turn cards with the
  * wanted tag (re-drawing flops that have none). Null when nothing fits.
  */
-function dealBoard(deck: SolvedDeck, type: BoardTypeId | undefined, tag: TurnConceptTag | undefined, rng: Rng): { flop: Card[]; turn: Card | null } | null {
+function dealBoard(deck: SolvedDeck, { boardTypes, turnTag: tag, avoid }: BoardWishes, rng: Rng): { flop: Card[]; turn: Card | null } | null {
   for (let redraw = 0; redraw < 50; redraw++) {
-    const flop = deck.randomFlop(rng, type);
+    const flop = deck.randomFlop(rng, { types: boardTypes, avoid });
     if (!flop) return null;
     if (!tag) return { flop, turn: null };
     const opts = deck.turnOptions(flop).filter((c) => turnConceptTag(flop, c) === tag);
@@ -260,17 +280,17 @@ export interface DealtLine extends Line {
 }
 
 /**
- * A solved board for a node (of a board type, or with a turn card of a tag) and the action leading
+ * A solved board for a node (of some board types, with a turn card of a tag) and the action leading
  * to it. Null when the line is never played on the board that was drawn, 'none' when no board fits.
  */
 export async function dealLine(
-  { node, opener, boardType, turnTag }: { node: NodeId; opener: Seat; boardType?: BoardTypeId; turnTag?: TurnConceptTag },
+  { node, opener, ...wishes }: { node: NodeId; opener: Seat } & BoardWishes,
   deck: SolvedDeck,
   nodeContext: NodeContextFn,
   rng: Rng,
   depth = 30,
 ): Promise<DealtLine | null | 'none'> {
-  const dealt = dealBoard(deck, boardType, turnTag, rng);
+  const dealt = dealBoard(deck, wishes, rng);
   if (!dealt) return 'none';
   const line = await buildLine(nodeContext, depth, opener, node, dealt.flop, dealt.turn, rng);
   if (!line) return null;
@@ -278,13 +298,13 @@ export async function dealLine(
   return { ...line, ctx };
 }
 
-async function generatePostflopSpot(conceptKey: string, rng: Rng, { deck, nodeContext }: PostflopSource, depth: number): Promise<GeneratedSpot> {
+async function generatePostflopSpot(conceptKey: string, rng: Rng, { deck, nodeContext }: PostflopSource, depth: number, wishes: DealWishes): Promise<GeneratedSpot> {
   const p = parseConceptKey(conceptKey);
   const group = p.group as HandGroup;
-  const boardType = p.boardType as BoardTypeId | undefined;
+  const boardTypes = (p.boardType ? [p.boardType] : wishes.boardTypes?.length ? wishes.boardTypes : undefined) as BoardTypeId[] | undefined;
   const boards = await deck(depth, p.opener);
   for (let tries = 0; boards && tries < MAX_BOARD_TRIES; tries++) {
-    const line = await dealLine({ node: p.node, opener: p.opener, boardType, turnTag: p.turnTag }, boards, nodeContext, rng, depth);
+    const line = await dealLine({ node: p.node, opener: p.opener, boardTypes, turnTag: p.turnTag, avoid: wishes.avoid }, boards, nodeContext, rng, depth);
     if (line === 'none') break;
     if (!line) continue;
     const { board, history, ctx } = line;
@@ -313,6 +333,6 @@ async function generatePostflopSpot(conceptKey: string, rng: Rng, { deck, nodeCo
 }
 
 /** Deals a spot for a concept. */
-export async function generateSpot(concept: string, rng: Rng, source: PostflopSource, depth = 30): Promise<GeneratedSpot> {
-  return parseConceptKey(concept).module === 'preflop' ? generatePreflopSpot(concept, rng, depth) : generatePostflopSpot(concept, rng, source, depth);
+export async function generateSpot(concept: string, rng: Rng, source: PostflopSource, depth = 30, wishes: DealWishes = {}): Promise<GeneratedSpot> {
+  return parseConceptKey(concept).module === 'preflop' ? generatePreflopSpot(concept, rng, depth, wishes) : generatePostflopSpot(concept, rng, source, depth, wishes);
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Mode, SessionOptions, Style } from '../../session/types';
+import type { SessionOptions, Style } from '../../session/types';
 import type { Module, Seat } from '../../strategy/types';
 import { ChipSelect, Seg, shortcutsBlocked } from '../components/Controls';
 import { OfflineNote } from '../components/OfflineBoards';
@@ -7,11 +7,17 @@ import { SyncChip } from '../components/SyncChip';
 import { dataVersion, type TodayStats, todayStats } from '../data';
 import { fmtBB, lossTrendDirection } from '../format';
 import { MODULES, TRAINED_SEATS, loadBoardTypes } from '../names';
-import { navigate } from '../router';
-import { preloadSession, startSession } from '../session-adapter';
-import { sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
+import { openSession, preloadSession } from '../session-adapter';
+import { sessionStore, settingsStore, TRAIN_MODES, type TrainMode, updateSettings, useStore } from '../store';
+import type { WeakSummary } from '../weak';
 
 const POSTFLOP: Module[] = ['flop', 'turn', 'hand'];
+
+const MODE_NOTES: Record<TrainMode, string> = {
+  practice: 'Due reviews and new concepts, in random order. Counts at half weight for your rating.',
+  weak: 'A mix of everything you have practised. What costs you the most comes up most, with new hands instead of the ones you missed. Counts at half weight for your rating.',
+  rated: 'Fresh spots from concepts you have seen. Full weight for your rating; the concept is hidden until you answer.',
+};
 
 /** Full hand is a mode of its own: choosing it clears the other modules, and choosing another module clears it. */
 export function exclusiveHand(before: readonly string[], after: string[]): string[] {
@@ -23,7 +29,7 @@ export function exclusiveHand(before: readonly string[], after: string[]): strin
 
 export function Home() {
   const settings = useStore(settingsStore);
-  const [mode, setMode] = useState<Mode>(settings.defaultMode);
+  const [mode, setMode] = useState<TrainMode>(settings.defaultMode);
   const [style, setStyle] = useState<Style>(settings.defaultStyle);
   // Guided questions can give the answer away, so Rated always plays the Default ('quick') style.
   const effectiveStyle: Style = mode === 'rated' ? 'quick' : style;
@@ -62,27 +68,18 @@ export function Home() {
   const start = async () => {
     if (starting) return;
     setStarting(true);
-    const options: SessionOptions = {
-      mode,
-      style: effectiveStyle,
-      modules: effectiveModules,
-      positions: settings.positions.length ? (settings.positions as Seat[]) : undefined,
-      boardTypes: showBoards && settings.boardTypes.length ? settings.boardTypes : undefined,
-    };
-    try {
-      const controller = await startSession(options);
-      if (!mounted.current) {
-        await controller.end();
-        return;
-      }
-      sessionStore.set({ controller, options, startedAt: Date.now() });
-      navigate('session');
-    } catch (err) {
-      console.error(err);
-      toast(`Could not start the session: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
-    } finally {
-      if (mounted.current) setStarting(false);
-    }
+    const options: SessionOptions =
+      mode === 'weak'
+        ? { mode: 'practice', style: effectiveStyle, modules: ['preflop', 'flop', 'turn'], focus: { pick: 'weak', label: 'Weak spots' } }
+        : {
+            mode,
+            style: effectiveStyle,
+            modules: effectiveModules,
+            positions: settings.positions.length ? (settings.positions as Seat[]) : undefined,
+            boardTypes: showBoards && settings.boardTypes.length ? settings.boardTypes : undefined,
+          };
+    await openSession(options, () => mounted.current);
+    if (mounted.current) setStarting(false);
   };
 
   const startRef = useRef(start);
@@ -115,21 +112,10 @@ export function Home() {
         <div class="setup">
           <div class="setup-row">
             <span class="setup-k">Mode</span>
-            <Seg<Mode>
-              label="Mode"
-              value={mode}
-              onChange={setMode}
-              options={[
-                { id: 'practice', label: 'Practice' },
-                { id: 'rated', label: 'Rated' },
-              ]}
-            />
+            <Seg<TrainMode> label="Mode" value={mode} onChange={setMode} options={TRAIN_MODES} />
           </div>
-          <p class="note setup-note">
-            {mode === 'practice'
-              ? 'Due reviews and new concepts, in random order. Counts at half weight for your rating.'
-              : 'Fresh spots from concepts you have seen. Full weight for your rating; the concept is hidden until you answer.'}
-          </p>
+          <p class="note setup-note">{MODE_NOTES[mode]}</p>
+          {mode === 'weak' && <WeakNote />}
           <div class="setup-row">
             <span class="setup-k">Style</span>
             <Seg<Style>
@@ -151,7 +137,7 @@ export function Home() {
           </p>
         </div>
 
-        <details class="filters">
+        {mode !== 'weak' && <details class="filters">
           <summary>
             Filters
             <span class="dim filter-sum">
@@ -189,12 +175,30 @@ export function Home() {
               </div>
             )}
           </div>
-        </details>
+        </details>}
         <OfflineNote />
       </section>
 
       <TodayPanel stats={stats} />
     </main>
+  );
+}
+
+/** What the player's own answers say is weak. */
+function WeakNote() {
+  const [weak, setWeak] = useState<WeakSummary | null>(null);
+  const version = useStore(dataVersion);
+  useEffect(() => {
+    let active = true;
+    import('../weak').then((m) => m.weakSummary()).then((w) => active && setWeak(w), () => undefined);
+    return () => { active = false; };
+  }, [version]);
+  if (!weak) return null;
+  return (
+    <p class="note setup-note" role="status">
+      {weak.missing > 0 ? `Answer ${weak.missing} more to find your weak spots. Until then this is an even mix.` : weak.names.length ? <>Weakest now: <b>{weak.names.join(' · ')}</b></> : 'Nothing stands out right now, so this is close to an even mix.'}{' '}
+      <a href="#/stats?tab=leaks">Train one kind of spot</a>
+    </p>
   );
 }
 

@@ -22,8 +22,8 @@ import { HAS_FULL_DATA, useFullData } from './helpers/solver-data';
 const LINES_PER_ROW = 40;
 const FLOP_NODES = ['flop_cbet', 'flop_bb_vs_cbet', 'flop_ip_vs_xr'] as const;
 const ROWS = trainedOpeners().flatMap((opener) => [
-  ...FLOP_NODES.flatMap((node) => BOARD_TYPE_IDS.map((boardType) => ({ node, opener, boardType, turnTag: undefined, situation: boardType as string }))),
-  ...TURN_NODES.flatMap((node) => TURN_CONCEPT_TAGS.map((turnTag) => ({ node, opener, boardType: undefined, turnTag, situation: turnTag as string }))),
+  ...FLOP_NODES.flatMap((node) => BOARD_TYPE_IDS.map((boardType) => ({ node, opener, boardTypes: [boardType], turnTag: undefined, situation: boardType as string }))),
+  ...TURN_NODES.flatMap((node) => TURN_CONCEPT_TAGS.map((turnTag) => ({ node, opener, boardTypes: undefined, turnTag, situation: turnTag as string }))),
 ]);
 
 /** Share of the hero's range in each hand group. */

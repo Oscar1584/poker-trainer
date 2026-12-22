@@ -132,7 +132,7 @@ describe('solved deck', () => {
       seen.add(canonicalFlop(f).map(cardToString).join(''));
     }
     expect([...seen].sort()).toEqual(['AsJh4d', 'Ks9h6d']);
-    expect(deck.randomFlop(rng, 'monotone_low')).toBeNull();
+    expect(deck.randomFlop(rng, { types: ['monotone_low'] })).toBeNull();
   });
 
   it('maps stored turn cards to the dealt suits', () => {

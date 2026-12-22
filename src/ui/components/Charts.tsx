@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { bandPath, linePath, linearScale, niceTicks, spreadIndices, tickLabel } from '../chart';
+import { bandPath, BAR_SPAN, linePath, linearScale, niceTicks, spreadIndices, tickLabel } from '../chart';
 
 /** Width of an element in CSS pixels, kept up to date (charts render at real size, so text stays readable). */
 function useWidth<T extends HTMLElement>(): [preact.RefObject<T>, number] {
@@ -184,6 +184,13 @@ export function BarChart({
 }
 
 /** Horizontal mini bar for tables (value 0..max). A value above max fills the bar and leaves a gap near its end. */
+/** Explains the gap MiniBar draws in a bar that is off the scale (see `barScale`). */
+export const BarGapNote = ({ typical }: { typical: string }) => (
+  <p class="note">
+    A bar with a gap is off the scale: more than {BAR_SPAN} times your typical {typical}.
+  </p>
+);
+
 export function MiniBar({ value, max }: { value: number; max: number }) {
   const w = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
   return (

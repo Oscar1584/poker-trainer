@@ -40,10 +40,18 @@ export function useStore<T>(store: Store<T>): T {
 
 // ---- settings ----
 
+/** What the Train page offers. Weak spots is practice that picks its own spots. */
+export type TrainMode = Mode | 'weak';
+export const TRAIN_MODES: { id: TrainMode; label: string }[] = [
+  { id: 'practice', label: 'Practice' },
+  { id: 'weak', label: 'Weak spots' },
+  { id: 'rated', label: 'Rated' },
+];
+
 export interface Settings {
   theme: 'dark' | 'light';
   fourColor: boolean;
-  defaultMode: Mode;
+  defaultMode: TrainMode;
   defaultStyle: Style;
   /** Last session set-up on Home (remembered between visits). */
   modules: string[];
@@ -89,7 +97,7 @@ export function sanitizeSettings(x: unknown): Settings {
   return {
     theme: o.theme === 'light' ? 'light' : o.theme === 'dark' ? 'dark' : d.theme,
     fourColor: typeof o.fourColor === 'boolean' ? o.fourColor : d.fourColor,
-    defaultMode: o.defaultMode === 'rated' || o.defaultMode === 'practice' ? o.defaultMode : d.defaultMode,
+    defaultMode: TRAIN_MODES.find((m) => m.id === o.defaultMode)?.id ?? d.defaultMode,
     defaultStyle: o.defaultStyle === 'quick' || o.defaultStyle === 'guided' ? o.defaultStyle : d.defaultStyle,
     modules: strArr(o.modules, d.modules),
     positions: strArr(o.positions, d.positions),

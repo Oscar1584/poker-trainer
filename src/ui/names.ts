@@ -3,6 +3,7 @@
  * Board type names live in content/boards/board-types.json and are loaded on demand, so the
  * 20 KB file stays out of the first-load bundle.
  */
+import type { Focus } from '../session/types';
 import type { Confidence, Grade, HandGroup, Module, NodeId, Seat, StrategyResult } from '../strategy/types';
 import { humanize } from './format';
 
@@ -52,6 +53,10 @@ export function heroMatchup({ node, position, matchup }: { node: string; positio
   if (node === 'pf_rfi') return `${position} opening`;
   return `${position} vs ${matchup.split('v').find((seat) => seat !== position)}`;
 }
+
+/** What a session trained, from its options (or the copy of them in the log). */
+export const sessionLabel = (o: { mode?: unknown; focus?: unknown } | undefined): string =>
+  (o?.focus as Focus | undefined)?.label ?? (o?.mode === 'rated' ? 'Rated' : o?.mode === 'practice' ? 'Practice' : '–');
 
 export const EV_LOSS_HELP = "Big blinds given up per 100 spots compared with the best play. 0 is perfect. This isn't your win rate.";
 

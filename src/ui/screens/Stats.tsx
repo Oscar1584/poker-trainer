@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { bbPer100, bucketDecisions, bucketTrend, evLossTrend, bucketStart, DAY_MS, type Period, type RatingDim, type RatingTrack } from '../../learn/derive';
-import { BarChart, LineChart, MiniBar } from '../components/Charts';
+import { BarGapNote, BarChart, LineChart, MiniBar } from '../components/Charts';
 import { Modal, Seg, SelectField, moveChoice, copyText, downloadText } from '../components/Controls';
-import { BAR_SPAN, barScale, dailySeries } from '../chart';
+import { barScale, dailySeries } from '../chart';
 import { dataVersion, type LoadedData, loadData } from '../data';
 import { accuracy, bucketLabel, fmtBB, fmtDate, fmtDateTime, fmtPct, plural } from '../format';
-import { boardTypeName, EV_LOSS_HELP, loadBoardTypes, matchupName, moduleName, nodeName } from '../names';
+import { boardTypeName, EV_LOSS_HELP, loadBoardTypes, matchupName, moduleName, nodeName, sessionLabel } from '../names';
 import { navigate } from '../router';
 import { toast, useStore } from '../store';
 import { LeaksTab } from './StatsLeaks';
@@ -341,11 +341,10 @@ function SessionsTab({ data }: { data: LoadedData }) {
               {sessions.slice(0, SESSIONS_SHOWN).map((s) => {
                 const acc = accuracy(s.best, s.acceptable, s.n);
                 const per100 = bbPer100(s.evLoss, s.n);
-                const mode = String((s.settings as { mode?: string } | undefined)?.mode ?? '');
                 return (
                   <tr key={s.sessionId}>
                     <td>{fmtDateTime(s.startT ?? s.firstT, data.now)}</td>
-                    <td>{mode === 'rated' ? 'Rated' : mode === 'practice' ? 'Practice' : '–'}</td>
+                    <td>{sessionLabel(s.settings)}</td>
                     <td class="num">{s.answered}</td>
                     <td class="num">{acc === null ? '–' : fmtPct(acc)}</td>
                     <td class="num">
@@ -365,7 +364,7 @@ function SessionsTab({ data }: { data: LoadedData }) {
             </tbody>
           </table>
         </div>
-        {offScale && <p class="note">A bar with a gap is off the scale: more than {BAR_SPAN} times your typical session.</p>}
+        {offScale && <BarGapNote typical="session" />}
       </section>
     </>
   );

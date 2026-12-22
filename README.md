@@ -26,6 +26,8 @@ It covers preflop opens and big blind defence, flop and turn play from both side
 
 It also tracks your progress. Ideas you get wrong come back sooner, like flashcards. A rating, like a chess rating, rises as your decisions improve. And bb lost per 100 decisions shows what your mistakes cost.
 
+The **Weak spots** mode deals more of what costs you the most, and the **Train** buttons under **Stats > Leaks** practise one kind of spot. Both use new hands instead of the ones you missed.
+
 ## Use it
 
 Open **https://oscar1584.github.io/poker-trainer/** and press **Start**. Your progress is saved in your browser. To keep several devices in step, create an account under **Settings > Sync between devices**. The app shows the steps.

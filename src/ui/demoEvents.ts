@@ -7,6 +7,7 @@ import { SCHEMA_VERSION, type DecisionDims, type PokerEvent } from '../data/even
 import { mulberry32 } from '../core/rng';
 import { parseCards } from '../core/cards';
 import { SEAT_ORDER as SEATS, configFor, replay, srpPreflopHistory } from '../strategy/game';
+import { flopConceptKey, HAND_GROUPS, PREFLOP_GROUPS, preflopConceptKey } from '../spots/concepts';
 import type { Grade, NodeId, Seat, Spot } from '../strategy/types';
 
 const BOARD_TYPES = [
@@ -15,7 +16,6 @@ const BOARD_TYPES = [
   'low_connected', 'paired_high', 'paired_low', 'monotone_high',
 ];
 const OPENERS: Seat[] = ['UTG', 'HJ', 'BTN'];
-const GROUPS = ['value', 'medium', 'weak', 'draw', 'air'];
 const DAY = 86_400_000;
 
 function demoSpot(opener: Seat, hero: Seat, node: NodeId, i: number): Spot {
@@ -66,7 +66,10 @@ export function demoEvents(now: number): PokerEvent[] {
         const preflop = rng() < 0.2;
         const node: NodeId = preflop ? (heroIsBB ? 'pf_bb_vs_open' : 'pf_rfi') : heroIsBB ? 'flop_bb_vs_cbet' : 'flop_cbet';
         const boardType = preflop ? undefined : BOARD_TYPES[Math.floor(rng() * BOARD_TYPES.length)];
-        const handGroup = GROUPS[Math.floor(rng() * GROUPS.length)];
+        const roll = rng();
+        const postflopGroup = HAND_GROUPS[Math.floor(roll * HAND_GROUPS.length)];
+        const preflopGroup = PREFLOP_GROUPS[Math.floor(roll * PREFLOP_GROUPS.length)];
+        const handGroup = preflop ? preflopGroup : postflopGroup;
         // Some concepts are persistent leaks: BB vs c-bet on connected boards with draws.
         const leak = (boardType === 'middle_connected_twotone' || boardType === 'low_connected') && handGroup === 'draw';
         const r = rng();
@@ -92,7 +95,7 @@ export function demoEvents(now: number): PokerEvent[] {
           sessionId,
           kind: 'decision',
           spot: demoSpot(opener, hero, node, n),
-          conceptKey: [node, opener, boardType ?? '-', handGroup].join('|'),
+          conceptKey: boardType ? flopConceptKey(node, opener, boardType, postflopGroup) : preflopConceptKey(node, opener, preflopGroup),
           dims,
           chosen: grade === 'best' ? 'bet:small' : 'check',
           grade,

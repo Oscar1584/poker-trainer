@@ -1,6 +1,7 @@
 import type { Explanation } from '../strategy/explanation';
 import type { Card } from '../core/cards';
 import type { LegalAction } from '../strategy/actions';
+import type { ConceptFilter } from '../spots/concepts';
 import type { ActionId, Grade, GradeResult, Module, NodeId, Seat, Spot, StrategyResult } from '../strategy/types';
 import type { TableView } from './tableView';
 
@@ -8,14 +9,22 @@ export type Mode = 'practice' | 'rated';
 export type Style = 'guided' | 'quick';
 export type Variant = 'new' | 'review' | 'relearn_exact' | 'rated';
 
-export interface SessionOptions {
+/** A practice session on one part of the game, without the review schedule. */
+export interface Focus {
+  /** 'weak': the kinds of spots that cost the player most come up most. 'even': everything the filter allows, equally often. */
+  pick: 'weak' | 'even';
+  /** Shown in the session header and in the list of sessions. */
+  label: string;
+}
+
+/** What to train; the filter fields say which spots may be dealt. */
+export interface SessionOptions extends ConceptFilter {
   depth?: number;
   mode: Mode;
   style: Style;
   /** Modules to draw from; 'hand' = full-hand mode (preflop -> flop -> turn). */
-  modules: Module[];
-  positions?: Seat[]; // hero seats to include (filter)
-  boardTypes?: string[]; // board type ids to include (filter)
+  modules: readonly Module[];
+  focus?: Focus;
   lengthMinutes?: number; // optional time limit (the app sets none: sessions run until the player stops)
   maxSpots?: number; // optional spot limit (the app sets none)
   /** Optional cap on new concepts per day (soft). Unset: no cap, and practice never runs dry. */

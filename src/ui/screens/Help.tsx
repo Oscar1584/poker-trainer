@@ -46,6 +46,16 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             you can fix it while it is fresh.
           </li>
           <li>
+            <b>Weak spots</b> deals everything you have practised, but what costs you the most comes up most: the weakest kinds of spots up to 3 times as
+            often as your strongest. Each position, matchup, decision, board and hand type gets a score from the EV you lose there. One costly mistake
+            hardly moves it, and recent answers count most, so the mix changes as you improve.
+          </li>
+          <li>
+            <b>Train</b> next to a row in <a href="#/stats?tab=leaks">Stats, Leaks</a> practises only that kind of spot. Here and in Weak spots, what you
+            missed comes back a few spots later with a different hand or flop, so you learn the idea and not the one hand. Expect a higher EV loss
+            while you train what you find hard.
+          </li>
+          <li>
             <b>Rated</b> deals fresh spots from concepts you have already met and moves your rating more. The concept name stays hidden until you answer.
           </li>
           <li>

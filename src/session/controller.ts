@@ -24,8 +24,20 @@ import {
 } from '../spots/concepts';
 import { trainedOpeners } from '../spots/curriculum';
 import type { SolvedDeck } from '../spots/solved';
-import { generateSpot, type GeneratedSpot, type PostflopSource } from '../spots/generate';
-import { dayStartOf, instructiveness, interleave, planPractice, PracticeQueue, type QueueItem, RatedPicker, ratedCandidates } from '../spots/select';
+import { type DealWishes, dealtId, generateSpot, type GeneratedSpot, type PostflopSource } from '../spots/generate';
+import {
+  type ConceptPicker,
+  dayStartOf,
+  focusCandidates,
+  FocusPicker,
+  instructiveness,
+  interleave,
+  planPractice,
+  PracticeQueue,
+  type QueueItem,
+  RatedPicker,
+  ratedCandidates,
+} from '../spots/select';
 import { legalActions } from '../strategy/actions';
 import { SolverUnavailableError, UnsolvedSpotError } from '../strategy/errors';
 import { streetOfBoard } from '../strategy/game';
@@ -51,7 +63,7 @@ import type {
 
 /*
  * Session controller: picks spots (practice: FSRS due + new concepts with exact relearn after a
- * mistake; rated: fresh spots from introduced concepts), computes the strategy in the background,
+ * mistake, or fresh spots from one part of the game; rated: fresh spots from introduced concepts), computes the strategy in the background,
  * grades answers, writes events and keeps the running summary.
  *
  * Everything random is seeded: each queue item deals its cards from its own RNG stream derived
@@ -163,9 +175,10 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   const depth = options.depth ?? 30;
   const handMode = options.modules.includes('hand');
   const modules = options.modules.filter((m): m is Exclude<Module, 'hand'> => m !== 'hand');
-  const filter: ConceptFilter = { modules, positions: options.positions, boardTypes: options.boardTypes };
+  const { focus, positions, openers, nodes, boardTypes, groups } = options;
+  const filter: ConceptFilter = { modules, positions, openers, nodes, boardTypes, groups };
   const queueRng: Rng = rngFromString(`${deps.seed}|queue`);
-  const pickRng: Rng = rngFromString(`${deps.seed}|rated`);
+  const pickRng: Rng = rngFromString(`${deps.seed}|pick`);
   const itemRng = (uid: string, attempt: number): Rng => rngFromString(`${deps.seed}|${uid}|${attempt}`);
 
   let events: unknown[] = [];
@@ -173,7 +186,9 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   let ratingStart = 1500;
   let source: Source;
   let practiceQueue: PracticeQueue | null = null;
-  let picker: RatedPicker | null = null;
+  let picker: ConceptPicker | null = null;
+  /** Focused practice: the hands and flops answered wrong per concept, latest last, so new ones are dealt instead. */
+  const missedBefore = new Map<string, string[]>();
   let moreNew: string[] = [];
   let nothingToRate = false;
   let exhausted = false;
@@ -204,9 +219,9 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     derived = deriveState(events, { now, regrade: await deps.regrade?.(events) });
     ratingStart = derived.ratings.overall.rating.r;
     if (handMode) {
-      const none = handMatchups(options.positions, depth).length === 0;
+      const none = handMatchups(positions, depth).length === 0;
       source = { take: () => null, peek: () => null, remaining: () => (none ? 0 : Infinity) };
-    } else if (options.mode === 'practice') {
+    } else if (options.mode === 'practice' && !focus) {
       const plan = planPractice({ derived, now, newPerDay: options.newPerDay, filter, utcOffsetMinutes: deps.utcOffsetMinutes });
       moreNew = plan.moreNew;
       // Random order, so every session starts somewhere different.
@@ -230,20 +245,26 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         remaining: () => q.length,
       };
     } else {
-      const cands = ratedCandidates(derived, filter);
-      nothingToRate = cands.length === 0;
-      const p = new RatedPicker(cands, derived.decisions, pickRng);
+      const cands = focus ? focusCandidates(derived, filter, focus.pick) : ratedCandidates(derived, filter);
+      nothingToRate = !focus && cands.length === 0;
+      const p = focus ? new FocusPicker(cands, derived.decisions, focus.pick, pickRng) : new RatedPicker(cands, derived.decisions, pickRng);
       picker = p;
+      if (focus) {
+        const wrong = new Set(derived.decisions.filter((d) => d.grade === 'mistake').map((d) => d.id));
+        for (const e of events as PokerEvent[]) if (e.kind === 'decision' && wrong.has(e.id)) noteMissed(e.conceptKey, e.spot);
+      }
       let upcoming: QueueItem | null = null;
       let n = 0;
       const pick = (now: number): QueueItem | null => {
-        const k = p.next(now);
-        return k ? { uid: `r${n++}`, conceptKey: k, variant: 'rated' } : null;
+        const k = p.next(now, undealable);
+        return k ? { uid: `r${n++}`, conceptKey: k, variant: focus ? 'review' : 'rated' } : null;
       };
       source = {
         take: (now) => {
           const it = upcoming ?? pick(now);
           upcoming = null;
+          // Set now, not when it was picked: the answer in between may have been the concept's first.
+          if (it && focus) it.variant = practiceVariant(it.conceptKey);
           return it;
         },
         peek: (now) => (upcoming ??= pick(now)),
@@ -254,6 +275,12 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   })();
   // Keep an init failure from surfacing as an unhandled rejection; callers see it on their next call.
   init.catch(() => undefined);
+
+  function noteMissed(conceptKey: string, spot: Spot): void {
+    missedBefore.set(conceptKey, [...(missedBefore.get(conceptKey) ?? []), dealtId(spot)]);
+  }
+
+  const practiceVariant = (conceptKey: string): 'new' | 'review' => (derived.fsrs.has(conceptKey) ? 'review' : 'new');
 
   async function append(e: PokerEvent): Promise<void> {
     await deps.db.append(e);
@@ -289,12 +316,13 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   async function prepare(item: QueueItem): Promise<Prepared | null> {
     if (item.repeat) return { item, gen: item.repeat.generated, result: item.repeat.result };
     const isPreflop = parseConceptKey(item.conceptKey).module === 'preflop';
+    const wishes: DealWishes = { boardTypes, avoid: missedBefore.get(item.conceptKey) };
     let best: { gen: GeneratedSpot; result: StrategyResult; score: number } | null = null;
     for (let attempt = 0; attempt < MAX_INSTRUCTIVE_TRIES; attempt++) {
       const rng = itemRng(item.uid, attempt);
       let gen: GeneratedSpot;
       try {
-        gen = await generateSpot(item.conceptKey, rng, spotSource, depth);
+        gen = await generateSpot(item.conceptKey, rng, spotSource, depth, wishes);
       } catch (err) {
         if (!(err instanceof UnsolvedSpotError)) throw err;
         // No hand of this group on any board: skip the concept, for the whole session unless more boards can load.
@@ -379,10 +407,10 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       await finish(limit);
       return null;
     }
-    // A concept that can't be dealt is skipped. The practice queue is finite, so every item may be
-    // tried; rated picks never run out, so only a few skips are allowed there.
-    const maxSkips = options.mode === 'rated' ? 20 : Infinity;
-    for (let skips = 0; skips < maxSkips; skips++) {
+    // A concept that can't be dealt is skipped and not picked again. Without a connection it may be
+    // picked again, because more boards can load later, so a picker gets only a few skips then.
+    const maxSkips = picker ? 20 : Infinity;
+    for (let skips = 0; skips < maxSkips; ) {
       const item = retry ?? source.take(deps.now());
       retry = null;
       if (!item) {
@@ -399,7 +427,10 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         retry = item;
         throw err;
       }
-      if (!prep) continue; // this concept can't be dealt right now: skip it
+      if (!prep) {
+        if (!undealable.has(item.conceptKey)) skips++;
+        continue;
+      }
       if (picker) picker.record(item.conceptKey, deps.now());
       const spot = prep.gen.spot;
       const presented: PresentedSpot = {
@@ -416,6 +447,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       prefetchNext();
       return presented;
     }
+    exhausted = options.mode === 'practice';
     current = null;
     return null;
   }
@@ -487,8 +519,15 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     cur.answered = true;
     cur.chosen = actionId;
     decisions.push({ conceptKey: cur.item.conceptKey, grade: grade.grade, evLoss: grade.evLoss, weight, variant });
-    if (grade.grade === 'mistake' && mode === 'practice' && practiceQueue) {
-      practiceQueue.requeueExact(cur.item.conceptKey, cur.gen, result, cur.item.repeat?.repeats ?? 0);
+    if (grade.grade === 'mistake') {
+      practiceQueue?.requeueExact(cur.item.conceptKey, cur.gen, result, cur.item.repeat?.repeats ?? 0);
+      if (picker instanceof FocusPicker) {
+        noteMissed(cur.item.conceptKey, spot);
+        picker.missed(cur.item.conceptKey);
+        // The next spot may have been dealt before this answer: deal it again if it could be the same one.
+        const upcoming = source.peek(now);
+        if (upcoming?.conceptKey === cur.item.conceptKey && prefetched.delete(upcoming.uid)) prefetchNext();
+      }
     }
     const fb: Feedback = { presented: cur.presented, grade, result, explanation, ratingBefore, ratingAfter, guidedAnswers };
     if (handMode && hand && cur.presented.fullHand) {
@@ -576,14 +615,14 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         gen.conceptKey = turnConceptKey(spot.node, spot.opener, gen.turnTag, group);
       }
     }
-    const variant = options.mode === 'rated' ? 'rated' : derived.fsrs.has(gen.conceptKey) ? 'review' : 'new';
+    const variant = options.mode === 'rated' ? 'rated' : practiceVariant(gen.conceptKey);
     return { item: { uid: `h${handNo}.${p.step}`, conceptKey: gen.conceptKey, variant }, gen, result };
   }
 
   /** Deals a hand and plays it up to the hero's first decision. */
   async function startHand(number: number): Promise<FullHand> {
     const decks = Object.fromEntries(await Promise.all(trainedOpeners(depth).map(async (opener) => [opener, await spotSource.deck(depth, opener)] as const)));
-    const setup = dealHand({ seed: deps.seed, number, depth, positions: options.positions, boardTypes: options.boardTypes, decks });
+    const setup = dealHand({ seed: deps.seed, number, depth, positions, boardTypes, decks });
     const h = new FullHand(setup, deps.actions, deps.seed);
     await h.start();
     return h;
@@ -602,7 +641,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
           await finish(limit);
           return null;
         }
-        if (!handMatchups(options.positions, depth).length) {
+        if (!handMatchups(positions, depth).length) {
           exhausted = true;
           current = null;
           return null;

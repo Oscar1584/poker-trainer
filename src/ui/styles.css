@@ -247,6 +247,8 @@ body.modal-open { overflow: hidden; }
 .session { display: flex; flex-direction: column; min-height: 100dvh; }
 .session-bar { flex-wrap: wrap; gap: 0.5rem 0.7rem; padding-bottom: 0.7rem; }
 .sb-progress { font-weight: 700; font-variant-numeric: tabular-nums; }
+.sb-mode { display: block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { .sb-mode { max-width: 5.3rem; } }
 .sb-time { color: var(--text-2); font-variant-numeric: tabular-nums; font-size: 0.9rem; }
 .session-grid { width: 100%; max-width: 1180px; margin: 0 auto; padding: 0.75rem 0.9rem 1.5rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
 .session-grid.dealing { opacity: 0.6; transition: opacity 0.15s; }
@@ -349,6 +351,7 @@ td.freq span { display: inline-block; width: 2.8rem; text-align: right; font-siz
 .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.6rem; }
 table.data tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 table.data tbody tr[class~="sel"], table.data tbody tr { cursor: default; }
+table.leaks .row-action { position: sticky; right: 0; background: var(--bg-2); padding-right: 0; }
 table.leaks th .linkish { font-size: inherit; text-align: inherit; }
 
 /* charts */

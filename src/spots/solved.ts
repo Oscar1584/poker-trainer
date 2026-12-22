@@ -17,11 +17,29 @@ import { turnConceptTag } from './concepts';
 /** Id of a solved board: the same flop is solved separately for each opener. */
 export const boardId = (opener: string, canon: string): string => `${opener}/${canon}`;
 
+export interface FlopWishes {
+  /** Board types to choose from (default: all of them). */
+  types?: readonly BoardTypeId[];
+  /** Cards that are already dealt. */
+  dead?: readonly Card[];
+  /** Flops to leave out while others are left (see `withoutLatest`), in canonical form, latest last. */
+  avoid?: readonly string[];
+}
+
+/** The options without the latest `avoid` ones, always keeping at least half, so the choice never narrows to a few. */
+export function withoutLatest<T>(options: readonly T[], idOf: (option: T) => string, avoid: readonly string[] = []): readonly T[] {
+  if (!avoid.length) return options;
+  const ids = new Set(options.map(idOf));
+  const latest = [...new Set([...avoid].reverse())].filter((id) => ids.has(id));
+  const out = new Set(latest.slice(0, Math.floor(options.length / 2)));
+  return options.filter((o) => !out.has(idOf(o)));
+}
+
 export interface SolvedDeck {
   /** Board types with at least one solved flop. */
   types: ReadonlySet<BoardTypeId>;
-  /** A random solved flop (of `type` when given) avoiding dead cards, or null if none fits. */
-  randomFlop(rng: Rng, type?: BoardTypeId, dead?: readonly Card[]): [Card, Card, Card] | null;
+  /** A random solved flop, or null if none fits. */
+  randomFlop(rng: Rng, wishes?: FlopWishes): [Card, Card, Card] | null;
   /** Turn cards with solver answers on this flop (dealt suits), minus dead cards. */
   turnOptions(flop: readonly Card[], dead?: readonly Card[]): Card[];
   /** A turn card at natural concept-tag frequency among the stored ones, or null if none is left. */
@@ -46,13 +64,13 @@ export async function solvedDeck(depth: number, opener: Seat, saved?: ReadonlySe
 }
 
 export function makeDeck(flops: Record<string, string[]>): SolvedDeck {
-  const byType = new Map<BoardTypeId, Card[][]>();
+  const byType = new Map<BoardTypeId, { canon: string; cards: Card[] }[]>();
   const turnsOf = new Map<string, Set<string>>();
   for (const [canon, turns] of Object.entries(flops)) {
     const cards = parseCards(canon);
     const t = classifyFlop(cards);
     if (!byType.has(t)) byType.set(t, []);
-    byType.get(t)!.push(cards);
+    byType.get(t)!.push({ canon, cards });
     turnsOf.set(canon, new Set(turns));
   }
   const freq = boardTypeFrequencies();
@@ -74,12 +92,13 @@ export function makeDeck(flops: Record<string, string[]>): SolvedDeck {
 
   return {
     types,
-    randomFlop(rng, type, dead = []) {
+    randomFlop(rng, { types: wanted, dead = [], avoid } = {}) {
+      const choices = wanted ? typeList.filter((t) => wanted.includes(t)) : typeList;
+      if (!choices.length) return null;
       for (let tries = 0; tries < 200; tries++) {
-        const t = type ?? typeList[pickWeighted(rng, typeList.map((x) => freq[x]))];
-        const list = byType.get(t);
-        if (!list?.length) return null;
-        const f = randomRawFlopOfCanonical(list[Math.floor(rng() * list.length)], rng, dead);
+        const t = choices.length === 1 ? choices[0] : choices[pickWeighted(rng, choices.map((x) => freq[x]))];
+        const list = withoutLatest(byType.get(t)!, (f) => f.canon, avoid);
+        const f = randomRawFlopOfCanonical(list[Math.floor(rng() * list.length)].cards, rng, dead);
         if (f) return f;
       }
       return null;

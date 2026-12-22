@@ -1,18 +1,19 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { classifyFlop } from '../../core/board';
 import { bbPer100, DAY_MS, type DecisionRecord } from '../../learn/derive';
-import { groupLosses, type LossGroup, type LossTrend } from '../../learn/leaks';
+import { groupLosses, type LossGroup, type LossTrend, type SharedPart, similarSpots } from '../../learn/leaks';
+import { curriculum } from '../../spots/curriculum';
 import { barScale } from '../chart';
-import { MiniBar } from '../components/Charts';
+import { BarGapNote, MiniBar } from '../components/Charts';
 import { ChipSelect, SelectField } from '../components/Controls';
 import { decisionEventsById, type LoadedData } from '../data';
 import { accuracy, fmtBB, fmtPct, plural } from '../format';
-import { boardTypeName, EV_LOSS_HELP, handGroupName, heroMatchup, MODULES, nodeName, TRAINED_SEATS } from '../names';
-
-type Part = 'board' | 'position' | 'matchup' | 'decision' | 'hand';
+import { boardTypeName, EV_LOSS_HELP, handGroupName, heroMatchup, moduleName, MODULES, nodeName, TRAINED_SEATS } from '../names';
+import { openSession } from '../session-adapter';
+import { settingsStore } from '../store';
 
 /** What the table can be split by. Several parts together give one row per combination. */
-const PARTS: { id: Part; label: string; name: (d: DecisionRecord) => string | undefined }[] = [
+const PARTS: { id: Exclude<SharedPart, 'street'>; label: string; name: (d: DecisionRecord) => string | undefined }[] = [
   { id: 'position', label: 'Position', name: (d) => d.dims.position },
   { id: 'matchup', label: 'Position vs position', name: (d) => heroMatchup(d.dims) },
   { id: 'decision', label: 'Decision', name: (d) => nodeName(d.dims.node) },
@@ -54,6 +55,9 @@ export function LeaksTab({ data, boardTypes }: { data: LoadedData; boardTypes: {
   const [days, setDays] = useState('');
   const [sort, setSort] = useState<Column>('lost');
   const [showAll, setShowAll] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   const counted = useMemo(() => countedWithBoardType(data), [data]);
   const matchups = useMemo(() => [...new Set(counted.map((d) => heroMatchup(d.dims)))].sort(), [counted]);
@@ -79,6 +83,22 @@ export function LeaksTab({ data, boardTypes }: { data: LoadedData; boardTypes: {
     // Board names load after the first render.
   }, [decisions, parts, sort, boardTypes]);
 
+  // A row shares its own parts and whatever the filters fix. Rows that only come up in full hands have nothing to train.
+  const trainable = useMemo(() => {
+    const shared = new Set(parts as SharedPart[]);
+    if (street) shared.add('street');
+    if (position) shared.add((TRAINED_SEATS as string[]).includes(position) ? 'position' : 'matchup');
+    return new Map(rows.map((r) => [r.key, similarSpots(r.first.dims, shared)] as const).filter(([, spots]) => curriculum(spots).length));
+  }, [rows, parts, street, position]);
+
+  const train = async (row: string) => {
+    setStarting(true);
+    const label = [row, street && moduleName(street), position].filter((x, i, all) => x && all.indexOf(x) === i).join(' · ');
+    await openSession({ mode: 'practice', style: settingsStore.get().defaultStyle, ...trainable.get(row)!, focus: { pick: 'even', label } }, () => mounted.current);
+    if (mounted.current) setStarting(false);
+  };
+
+  const shown = showAll ? rows : rows.slice(0, ROWS_SHOWN);
   const max = barScale(rows.map((r) => ({ value: bbPer100(r.evLoss, r.n), n: r.n })));
   const lost = decisions.reduce((s, d) => s + d.evLoss, 0);
   const grouped = rows.reduce((s, r) => s + r.n, 0);
@@ -124,10 +144,11 @@ export function LeaksTab({ data, boardTypes }: { data: LoadedData; boardTypes: {
                     </th>
                   ))}
                   {hasTrend && <th>Trend</th>}
+                  <th class="row-action" aria-label="Train" />
                 </tr>
               </thead>
               <tbody>
-                {rows.slice(0, showAll ? undefined : ROWS_SHOWN).map((r) => {
+                {shown.map((r) => {
                   const per100 = bbPer100(r.evLoss, r.n);
                   return (
                     <tr key={r.key}>
@@ -140,13 +161,21 @@ export function LeaksTab({ data, boardTypes }: { data: LoadedData; boardTypes: {
                       </td>
                       <td class="num">{fmtBB(r.evLoss)}bb</td>
                       {hasTrend && <td>{r.trend && <TrendChip trend={r.trend} />}</td>}
+                      <td class="row-action">
+                        {trainable.has(r.key) && (
+                          <button class="btn small" disabled={starting} aria-label={`Train ${r.key}`} title="Practise new hands of exactly this kind" onClick={() => void train(r.key)}>
+                            Train
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
-          {!showAll && rows.length > ROWS_SHOWN && (
+          {shown.some((r) => bbPer100(r.evLoss, r.n) > max) && <BarGapNote typical="row" />}
+          {shown.length < rows.length && (
             <button class="btn" onClick={() => setShowAll(true)}>
               Show all {rows.length} rows
             </button>
