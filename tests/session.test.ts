@@ -6,7 +6,6 @@ import type { DecisionEvent, FlagEvent, PokerEvent, SessionEndEvent, SessionStar
 import { applyDecision, createSession, type SessionDeps, type TrainerSession } from '../src/session/controller';
 import { deriveState } from '../src/learn/derive';
 import type { Feedback, PresentedSpot, SessionOptions } from '../src/session/types';
-import { createFakePostflopModel, fakePostflopStrategy } from '../src/spots/fakeModel';
 import { matchesFilter, parseConceptKey } from '../src/spots/concepts';
 import { curriculum } from '../src/spots/curriculum';
 import { RELEARN_MAX_GAP, RELEARN_MIN_GAP } from '../src/spots/select';
@@ -14,8 +13,9 @@ import { gradeAction } from '../src/strategy/grade';
 import { guidedQuestions } from '../src/session/guided';
 import { buildPreflopSpot } from '../src/spots/generate';
 import { preflopStrategy } from '../src/strategy/preflop';
-import { getStrategy } from '../src/strategy/index';
-import type { Spot, StrategyResult } from '../src/strategy/types';
+import { SolverUnavailableError, UnsolvedSpotError } from '../src/strategy/errors';
+import { boardId } from '../src/spots/solved';
+import { FAKE_DECK, fakeSolver, fakeStrategy } from './helpers/fake-solver';
 
 const T0 = Date.UTC(2026, 11, 16, 9, 0, 0);
 let dbSeq = 0;
@@ -30,22 +30,15 @@ interface Harness {
   clock: { t: number };
 }
 
-function harness(opts: { seed?: number; dbName?: string; clock?: { t: number }; postflop?: 'fake' | 'throw' } = {}): Harness {
+function harness(opts: { seed?: number; dbName?: string; clock?: { t: number } } = {}): Harness {
   const dbName = opts.dbName ?? `session-test-${dbSeq++}`;
   if (!opened.includes(dbName)) opened.push(dbName);
   const clock = opts.clock ?? { t: T0 };
-  const postflop = opts.postflop ?? 'fake';
-  const strategy = async (spot: Spot): Promise<StrategyResult> => {
-    if (spot.node === 'pf_rfi' || spot.node === 'pf_bb_vs_open') return getStrategy(spot);
-    if (postflop === 'throw') throw new Error('postflop strategy not available');
-    return fakePostflopStrategy(spot);
-  };
   return {
     dbName,
     clock,
     deps: {
-      getStrategy: strategy,
-      model: createFakePostflopModel(),
+      ...fakeSolver(),
       db: { append: (e) => appendEvent(e, { dbName }), all: () => allEvents(dbName) },
       now: () => clock.t,
       seed: opts.seed ?? 7,
@@ -195,16 +188,6 @@ describe('practice session (preflop, real charts)', () => {
     await expect(s.answer((await s.strategy()).bestId, 100)).resolves.toBeTruthy();
   });
 
-  it('modules that cannot be dealt yet give an empty session, not everything', async () => {
-    // Full hands need the turn: without it (here forced off) the session has nothing to deal.
-    const s = createSession(practice({ modules: ['hand'] }), { ...harness().deps, modelStreets: ['preflop', 'flop'] });
-    expect(await s.next()).toBeNull();
-    expect(s.moreNewAvailable()).toBe(0);
-    const r = createSession({ mode: 'rated', style: 'quick', modules: ['turn'], newPerDay: 10 }, harness().deps);
-    expect(await r.next()).toBeNull();
-    expect(r.status().nothingToRate).toBe(true);
-  });
-
   it('ends at the spot limit and at the time limit', async () => {
     const h = harness();
     const s = createSession(practice({ maxSpots: 3 }), h.deps);
@@ -333,7 +316,7 @@ describe('rated session', () => {
   });
 });
 
-describe('postflop path (stand-in model and strategy)', () => {
+describe('postflop spots', () => {
   it('deals flop spots with board context and grades them', async () => {
     const h = harness();
     const s = createSession(practice({ modules: ['flop'], newPerDay: 4 }), h.deps);
@@ -348,7 +331,7 @@ describe('postflop path (stand-in model and strategy)', () => {
       expect(p.table.spr).toBeGreaterThan(0);
       expect(p.historyText.some((l) => l.startsWith('Flop '))).toBe(true);
       const fb = await answerSpot(s, p, n === 1);
-      expect(fb.explanation.caveats).toContain('Estimate (model v1).');
+      expect(fb.result.source).toBe('solver');
       if (n > 12) break;
     }
     expect(n).toBeGreaterThanOrEqual(5); // 4 new + the exact repeat of the first mistake
@@ -357,9 +340,13 @@ describe('postflop path (stand-in model and strategy)', () => {
     expect(d.some((x) => x.variant === 'relearn_exact' && x.spot.id === d[0].spot.id)).toBe(true);
   });
 
-  it('skips concepts whose strategy fails instead of stalling', async () => {
-    const h = harness({ postflop: 'throw' });
-    // 40 new concepts: the 18 BTN preflop ones come first, then BTN c-bets (all failing here).
+  it('skips concepts the solver has no answer for', async () => {
+    const h = harness();
+    h.deps.getStrategy = async (spot) => {
+      if (spot.board.length) throw new UnsolvedSpotError('no answer');
+      return fakeStrategy(spot);
+    };
+    // 40 new concepts: the 18 BTN preflop ones come first, then BTN c-bets (all without an answer here).
     const s = createSession(practice({ modules: ['preflop', 'flop'], newPerDay: 40 }), h.deps);
     let n = 0;
     for (let p = await s.next(); p; p = await s.next()) {
@@ -370,14 +357,64 @@ describe('postflop path (stand-in model and strategy)', () => {
     expect(n).toBe(18);
     expect(s.status().ended).toBe(false);
   });
+});
 
-  it('uses an injected postflop explainer', async () => {
+describe('without a connection', () => {
+  const offlineHarness = (saved: string[]) => {
     const h = harness();
-    h.deps.explainPostflop = (_r, g) => ({ headline: `custom ${g.grade}`, short: ['a', 'b'], detail: [], yourChoice: '', caveats: ['Estimate (model v1).'] });
-    const s = createSession(practice({ modules: ['flop'], newPerDay: 1 }), h.deps);
+    const asked: (ReadonlySet<string> | null)[] = [];
+    h.deps.offlineBoards = async () => new Set(saved);
+    h.deps.deck = async (_depth, _opener, boards) => {
+      asked.push(boards);
+      return FAKE_DECK;
+    };
+    return { h, asked };
+  };
+
+  it('deals only from the boards saved on the device, and says how many', async () => {
+    const { h, asked } = offlineHarness([boardId('BTN', 'AsJh4d')]);
+    const s = createSession(practice({ modules: ['flop'] }), h.deps);
     const p = (await s.next())!;
-    const fb = await answerSpot(s, p);
-    expect(fb.explanation.headline).toBe('custom best');
+    expect(p.spot.board.length).toBe(3);
+    expect(s.status().offlineBoards).toBe(1);
+    expect((await answerSpot(s, p)).result.source).toBe('solver');
+    expect(asked.length).toBeGreaterThan(0);
+    for (const boards of asked) expect([...boards!]).toEqual(['BTN/AsJh4d']);
+  });
+
+  it('stops with a clear message when no board is saved, and still trains preflop', async () => {
+    for (const module of ['flop', 'turn', 'hand'] as const) {
+      const s = createSession(practice({ modules: [module] }), offlineHarness([]).h.deps);
+      await expect(s.next(), module).rejects.toThrow(/no boards are saved on this device/);
+    }
+    const s = createSession(practice(), offlineHarness([]).h.deps);
+    expect((await s.next())!.context.module).toBe('preflop');
+  });
+
+  it('goes on with the saved boards when a download fails mid-session', async () => {
+    const h = harness();
+    let lost = false;
+    h.deps.offlineBoards = async (failed) => ((lost ||= failed) ? new Set([boardId('BTN', 'AsJh4d')]) : null);
+    h.deps.deck = async (_depth, _opener, boards) => {
+      if (!boards) throw new SolverUnavailableError();
+      return FAKE_DECK;
+    };
+    const s = createSession(practice({ modules: ['flop'] }), h.deps);
+    expect((await s.next())!.spot.board.length).toBe(3);
+    expect(s.status().offlineBoards).toBe(1);
+  });
+
+  it('keeps the spot for later when nothing can be loaded', async () => {
+    const h = harness();
+    let online = false;
+    h.deps.deck = async () => {
+      if (!online) throw new SolverUnavailableError();
+      return FAKE_DECK;
+    };
+    const s = createSession(practice({ modules: ['flop'], newPerDay: 1 }), h.deps);
+    await expect(s.next()).rejects.toThrow(SolverUnavailableError);
+    online = true;
+    expect(await s.next()).not.toBeNull(); // the only concept of the day was not lost
   });
 });
 

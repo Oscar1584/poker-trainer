@@ -101,15 +101,4 @@ export function parseSolverFile(buf: ArrayBuffer, hands: SolverHands | null = nu
   return { exploitabilityPct, iterations, hands: own, nodes };
 }
 
-/** Index of each hand (by the two cards, either order) in a player's list. */
-export function handIndex(list: Uint8Array): Map<number, number> {
-  const m = new Map<number, number>();
-  for (let i = 0; i < list.length / 2; i++) {
-    const a = list[2 * i];
-    const b = list[2 * i + 1];
-    m.set(a < b ? a * 52 + b : b * 52 + a, i);
-  }
-  return m;
-}
-
 export const pairKey = (a: number, b: number): number => (a < b ? a * 52 + b : b * 52 + a);

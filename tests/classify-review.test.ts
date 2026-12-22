@@ -3,12 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { cardsToString, cardToString, makeCard, parseCards, rankOf, suitOf } from '../src/core/cards';
 import { CAT, categoryOf, classifyHand, handValue } from '../src/core/handclass';
 import {
-  ALL_CANONICAL_FLOPS,
+  allCanonicalFlops,
   canonicalFlopKey,
   classifyFlop,
   classifyTurn,
-  flopFeatures,
-  randomFlop,
   straightHighOfMask,
   SUIT_PERMS,
 } from '../src/core/board';
@@ -107,21 +105,7 @@ describe('review: canonical flops exhaustive', () => {
           count.set(k, (count.get(k) ?? 0) + 1);
         }
     expect(count.size).toBe(1755);
-    for (const f of ALL_CANONICAL_FLOPS) expect(count.get(f.key)).toBe(f.weight);
-  });
-
-  it('randomFlop is uniform over raw flops of a type around dead cards', () => {
-    const rng = mulberry32(4242);
-    const dead = parseCards('As');
-    const counts = new Map<string, number>();
-    const N = 49000;
-    for (let i = 0; i < N; i++) {
-      const f = randomFlop(rng, 'trips', dead);
-      const k = [...f].sort((x, y) => x - y).join(',');
-      counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
-    expect(counts.size).toBe(49);
-    for (const n of counts.values()) expect(Math.abs(n - N / 49)).toBeLessThan(150);
+    for (const f of allCanonicalFlops()) expect(count.get(f.key)).toBe(f.weight);
   });
 });
 
@@ -177,11 +161,10 @@ describe('review: labels and groups', () => {
 });
 
 describe('review: board types and turns', () => {
-  it('classifyFlop and flopFeatures ignore card order', () => {
-    for (const f of ALL_CANONICAL_FLOPS) {
+  it('classifyFlop ignores card order', () => {
+    for (const f of allCanonicalFlops()) {
       const [a, b, c] = f.cards;
       expect(classifyFlop([c, a, b])).toBe(f.type);
-      expect(flopFeatures([b, c, a])).toEqual(flopFeatures([a, b, c]));
     }
   });
 

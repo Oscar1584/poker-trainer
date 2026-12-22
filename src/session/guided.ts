@@ -2,8 +2,10 @@ import { rngFromString, shuffle } from '../core/rng';
 import { handClassOf } from '../core/hands';
 import type { RfiSeat } from '../core/rangedata';
 import { villainOf } from '../strategy/game';
+import { capital } from '../strategy/explanation';
 import { actionWord, openWidth } from '../strategy/preflop';
-import type { ActionId, HandGroup, Spot, StrategyResult } from '../strategy/types';
+import { type Job, jobOf } from '../strategy/solver/coach';
+import type { ActionId, Spot, StrategyResult } from '../strategy/types';
 import type { GuidedQuestion } from './types';
 
 /*
@@ -11,15 +13,37 @@ import type { GuidedQuestion } from './types';
  * that grades the decision, so the hints can never disagree with the answer.
  */
 
-/** What the hero's hand wants at the node. The postflop model may set facts.handPlan directly. */
-export type HandPlan = 'value' | 'protection' | 'bluff' | 'bluff_catch' | 'draw' | 'give_up';
-export const HAND_PLAN_LABELS: Record<HandPlan, string> = {
-  value: 'Value: get called by worse',
-  protection: 'Protection: deny equity to overcards and draws',
-  bluff: 'Bluff: make better hands fold',
-  bluff_catch: 'Bluff-catch: get to showdown cheaply',
-  draw: 'Draw: see the next card at a good price',
-  give_up: 'Give up: no profitable way to continue',
+/** What the hero's hand can want, as the player picks it. */
+const PLANS = {
+  value: 'Win chips from worse hands',
+  protection: 'Stop weaker hands from catching up',
+  bluff: 'Make better hands fold',
+  showdown: 'Reach the end without a big pot',
+  draw: 'See another card at a good price',
+  give_up: 'Give up: it is rarely worth more chips',
+} as const;
+type Plan = keyof typeof PLANS;
+
+const PLAN_OF_JOB: Record<Job, Plan> = {
+  value: 'value',
+  thin: 'value',
+  trap: 'value',
+  callAhead: 'value',
+  raiseValue: 'value',
+  protection: 'protection',
+  raiseProtect: 'protection',
+  bluff: 'bluff',
+  semiBluff: 'bluff',
+  raiseBluff: 'bluff',
+  raiseDraw: 'bluff',
+  bluffCatch: 'showdown',
+  showdown: 'showdown',
+  allin: 'showdown',
+  drawCall: 'draw',
+  freeCard: 'draw',
+  float: 'draw',
+  fold: 'give_up',
+  giveUp: 'give_up',
 };
 
 const pct = (x: number): number => Math.round(x * 100);
@@ -151,49 +175,16 @@ function postflopQuestions(result: StrategyResult, spot: Spot): GuidedQuestion[]
         (correct === 'even' ? 'Neither side has many more, so big bets and raises are not automatic.' : `${capital(name(correct))} can use bigger bets and raises.`),
     });
   }
-  const plan = handPlan(result);
-  if (plan) {
-    const ids: HandPlan[] = ['value', 'protection', 'bluff', 'bluff_catch', 'draw', 'give_up'];
-    const cls = (f.heroHandClass as string) ?? 'your hand';
-    out.push({
-      id: 'hand_wants',
-      prompt: 'What does your hand want here?',
-      options: ids.map((id) => ({ id, label: HAND_PLAN_LABELS[id] })),
-      correctId: plan,
-      // Never name the best action here: the question comes before the hero acts.
-      explain: `${capital(cls)}. Its job here is ${planPhrase(HAND_PLAN_LABELS[plan])}. Pick the action that does that job best.`,
-    });
-  }
-  return out.slice(0, 3);
+  const plan = PLAN_OF_JOB[jobOf(result, spot)];
+  out.push({
+    id: 'hand_wants',
+    prompt: 'What does your hand want here?',
+    options: Object.entries(PLANS).map(([id, label]) => ({ id, label })),
+    correctId: plan,
+    // Never name the best action here: the question comes before the hero acts.
+    explain: `You have ${f.heroHandClass}. Its goal here: ${uncapital(PLANS[plan])}. Pick the action that does this best.`,
+  });
+  return out;
 }
 
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-
-const PLANS: ReadonlySet<string> = new Set(['value', 'protection', 'bluff', 'bluff_catch', 'draw', 'give_up']);
-
-/**
- * The hand's plan: facts.handPlan when the model provides it, otherwise inferred from the best
- * action and the hand group.
- */
-export function handPlan(result: StrategyResult): HandPlan | null {
-  const given = result.facts.handPlan;
-  if (typeof given === 'string' && PLANS.has(given)) return given as HandPlan;
-  const group = result.facts.heroHandGroup as HandGroup | undefined;
-  if (!group) return null;
-  const best = result.bestId;
-  const aggressive = best.startsWith('bet') || best.startsWith('raise') || best === 'allin';
-  if (aggressive) return group === 'value' ? 'value' : group === 'medium' ? 'protection' : 'bluff';
-  if (best === 'fold') return 'give_up';
-  if (best === 'call') return group === 'draw' ? 'draw' : group === 'value' ? 'value' : 'bluff_catch';
-  // check
-  if (group === 'value') return 'value';
-  if (group === 'medium' || group === 'weak') return 'bluff_catch';
-  if (group === 'draw') return 'draw';
-  return 'give_up';
-}
-
-/** "Value: get called by worse" -> "value (get called by worse)". */
-function planPhrase(label: string): string {
-  const i = label.indexOf(':');
-  return i < 0 ? label.toLowerCase() : `${label.slice(0, i).toLowerCase()} (${label.slice(i + 1).trim()})`;
-}
+const uncapital = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);

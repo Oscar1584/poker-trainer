@@ -26,8 +26,8 @@ export interface QueueItem {
   uid: string;
   conceptKey: string;
   variant: Variant;
-  /** Set for exact repeats: the spot to show again, with its strategy when known. */
-  repeat?: { generated: GeneratedSpot; result?: StrategyResult; repeats: number };
+  /** Set for exact repeats: the spot to show again, with its answer. */
+  repeat?: { generated: GeneratedSpot; result: StrategyResult; repeats: number };
 }
 
 export interface PracticePlanInput {
@@ -37,7 +37,7 @@ export interface PracticePlanInput {
   newPerDay?: number;
   filter?: ConceptFilter;
   utcOffsetMinutes?: UtcOffset;
-  /** Override for tests; default = the curriculum of the available modules. */
+  /** Override for tests; default = the full curriculum. */
   curriculum?: readonly string[];
 }
 
@@ -140,7 +140,7 @@ export class PracticeQueue {
    * After a mistake: the exact same spot comes back after `gap` (5-10) more spots. If fewer spots are
    * left it goes to the end of the queue. Returns the gap, or -1 if it has come back often enough.
    */
-  requeueExact(conceptKey: string, generated: GeneratedSpot, result?: StrategyResult, repeats = 0): number {
+  requeueExact(conceptKey: string, generated: GeneratedSpot, result: StrategyResult, repeats = 0): number {
     if (repeats >= RELEARN_MAX_REPEATS) return -1;
     const gap = RELEARN_MIN_GAP + Math.floor(this.rng() * (RELEARN_MAX_GAP - RELEARN_MIN_GAP + 1));
     const item: QueueItem = { uid: this.uid(), conceptKey, variant: 'relearn_exact', repeat: { generated, result, repeats: repeats + 1 } };

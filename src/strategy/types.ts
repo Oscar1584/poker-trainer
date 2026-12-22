@@ -70,9 +70,9 @@ export interface ActionEval {
   id: ActionId;
   action: Action;
   label: string; // e.g. "Bet 33% (2.0bb)"
-  /** Estimated EV of this action for the hero, in bb, relative to folding now (fold = 0). */
+  /** EV of this action for the hero, in bb, relative to folding now (fold = 0). */
   ev: number;
-  /** Frequency in the strategy (0..1): derived from the EVs for the model, the solver's own for solver output. */
+  /** How often the solver or the chart plays it with this hand (0..1). */
   freq: number;
 }
 
@@ -81,18 +81,15 @@ export interface SpotFacts {
   rangeEquity?: { hero: number; villain: number }; // range vs range equity (0..1)
   nutShare?: { hero: number; villain: number }; // share of the strongest hands (0..1)
   heroEquity?: number; // hero hand vs villain range (0..1)
-  heroEquityVsContinue?: number; // hero hand vs villain's continuing range when called/raised (0..1)
   heroHandClass?: string; // e.g. "top pair, weak kicker"
   heroHandGroup?: HandGroup;
-  boardType?: string; // board type id
-  spr?: number;
   potOdds?: number; // share of the final pot hero must invest to call
   [k: string]: unknown;
 }
 
 export type HandGroup = 'value' | 'medium' | 'weak' | 'draw' | 'air';
 
-/** Result of the strategy layer for one spot. A future solver adapter returns the same shape. */
+/** Answer for one spot, from the solver data or the preflop chart. */
 export interface StrategyResult {
   spotId: string;
   node: NodeId;
@@ -100,16 +97,14 @@ export interface StrategyResult {
   bestId: ActionId;
   confidence: Confidence;
   facts: SpotFacts;
-  /** Machine-readable reasons; explanations are rendered from these plus facts. */
-  reasons: Reason[];
-  source: 'model-v1' | 'chart' | 'solver';
+  source: 'chart' | 'solver';
   contentVersion: string;
   /** Data for the hidden-by-default range grids. */
   display?: { hero?: RangeDisplay; villain?: RangeDisplay };
-  /** Node-level aggregates, e.g. { 'bet:small': 0.62, check: 0.38 } for the hero's whole range here,
-   * and the villain's response shares quoted in explanations ("BB folds 48% to this size"). */
-  aggregates?: { heroRange?: Record<ActionId, number>; villainResponse?: Record<string, Record<string, number>> };
 }
+
+/** The acting player's options alone, best first. */
+export type SpotActions = Pick<StrategyResult, 'actions' | 'bestId'>;
 
 /** Per hand class view of a range for a 13x13 grid. */
 export interface RangeDisplay {
@@ -123,15 +118,6 @@ export interface RangeCell {
   actions?: Record<ActionId, number>;
   /** How the board hits the class: shares of hand groups (sum 1) for postflop spots. */
   hit?: Partial<Record<HandGroup, number>>;
-}
-
-export interface Reason {
-  /** Template key in content/explanations, e.g. "range_advantage_hero". */
-  key: string;
-  /** Values substituted into the template. */
-  vars?: Record<string, string | number>;
-  /** Short = shown in the first view; detail = only after "more detail". */
-  level: 'short' | 'detail';
 }
 
 export interface GradeResult {

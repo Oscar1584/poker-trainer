@@ -4,7 +4,7 @@ import { fsrs, generatorParameters, createEmptyCard, Rating } from 'ts-fsrs';
 import { DAY_MS, newRating, rateDecision, updateRating, type GlickoRating } from '../src/learn/glicko2';
 import { newConceptState, scheduleConcept } from '../src/learn/fsrs';
 import { bucketDecisions, bucketStart, deriveState, rollingBbPer100, type DecisionRecord } from '../src/learn/derive';
-import { createEvent, mergeEventLists, weightFor, type DecisionEvent, type DecisionMode, type DecisionVariant } from '../src/data/events';
+import { createEvent, weightFor, type DecisionEvent, type DecisionMode, type DecisionVariant } from '../src/data/events';
 import { allEvents, appendEvents, closeDb, unsyncedIds } from '../src/data/db';
 import { mulberry32 } from '../src/core/rng';
 import type { Grade } from '../src/strategy/types';
@@ -301,8 +301,6 @@ describe('review regressions', () => {
     expect(s1.evLoss.total.evLoss).toBe(s2.evLoss.total.evLoss);
     expect(s1.decisions).toEqual(s2.decisions);
     expect(s1.decisions[0].t).toBe(1000);
-    expect(mergeEventLists([a], [b])).toEqual(mergeEventLists([b], [a]));
-    expect(mergeEventLists([b, a]).map((e) => e.t)).toEqual([1000]);
   });
 
   it('rolling bb/100 never dips below zero from float drift', () => {

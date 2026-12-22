@@ -2,7 +2,7 @@
  * Concept difficulty ratings.
  *
  * Each concept (e.g. "c-bet small with medium hands on dry A-high boards") is treated as an
- * opponent the player plays against. Its starting rating is seeded from the strategy model
+ * opponent the player plays against. Its starting rating is seeded from the answer
  * (harder spots seed higher). With only one player there is not enough data to rate concepts
  * freely, so difficulty moves slowly (Elo with a small K) and never leaves +-150 of its seed.
  */

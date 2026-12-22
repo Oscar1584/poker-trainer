@@ -1,11 +1,11 @@
 import { createRequire } from 'node:module';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseCards, type Card } from '../src/core/cards';
 import { evalHole, evaluate, evaluate5, evaluate7, fillBoardTable, handCategory, newBoardTable } from '../src/core/eval';
 import { COMBO_CARDS, NUM_COMBOS, comboIndex } from '../src/core/hands';
 import { emptyRange, rangeFromClasses, type Range } from '../src/core/range';
 import { mulberry32, type Rng } from '../src/core/rng';
-import { equityRangeVsRange, handVsRange } from '../src/equity/sweep';
+import { equityRangeVsRange, handVsRange } from './helpers/reference-equity';
 
 // Extra adversarial checks of the evaluator and the exact equity sweep.
 const phe = createRequire(import.meta.url)('phe') as { evaluateCardCodes(codes: number[]): number };
@@ -297,71 +297,3 @@ describe('exact equity: adversarial cases', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// The real client/worker round trip, with an in-memory Worker that structured-clones messages and
-// honours transfer lists (a transferred buffer is detached on the sending side).
-
-type Listener = ((e: { data: unknown }) => void) | null;
-
-class FakeWorker {
-  static created = 0;
-  static messages = 0;
-  onmessage: Listener = null;
-  onerror: ((e: { message: string }) => void) | null = null;
-  private scope: { onmessage: Listener; postMessage: (m: unknown, t?: Transferable[]) => void };
-  private ready: Promise<void>;
-  constructor(_url: URL, _opts: unknown) {
-    this.scope = {
-      onmessage: null,
-      postMessage: (m, t = []) => {
-        const data = structuredClone(m, { transfer: t });
-        queueMicrotask(() => this.onmessage?.({ data }));
-      },
-    };
-    FakeWorker.created++;
-    vi.stubGlobal('self', this.scope);
-    this.ready = import('../src/equity/worker').then(() => undefined);
-  }
-  postMessage(m: unknown, t: Transferable[] = []): void {
-    FakeWorker.messages++;
-    const data = structuredClone(m, { transfer: t });
-    void this.ready.then(() => this.scope.onmessage?.({ data }));
-  }
-  terminate(): void {}
-}
-
-describe('equity client through a worker', () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('round-trips both calls, leaves inputs intact and matches the sweep', async () => {
-    vi.resetModules();
-    vi.stubGlobal('Worker', FakeWorker);
-    const client = await import('../src/equity/client');
-    const rng = mulberry32(17);
-    const board = parseCards('Kh8s5c');
-    const hero = randomRange(rng, 150);
-    const villain = randomRange(rng, 250);
-    const heroCopy = hero.slice();
-    const [a, h, bad] = await Promise.allSettled([
-      client.equityRangeVsRange(board, hero, villain),
-      client.handVsRange(board, hole('AhKd'), villain),
-      client.equityRangeVsRange(parseCards('Kh8s'), hero, villain),
-    ]);
-    expect(hero.length).toBe(NUM_COMBOS); // not detached
-    for (let i = 0; i < NUM_COMBOS; i++) expect(Object.is(hero[i], heroCopy[i])).toBe(true);
-    const direct = equityRangeVsRange(board, hero, villain);
-    expect(a.status).toBe('fulfilled');
-    const ra = (a as PromiseFulfilledResult<Awaited<ReturnType<typeof client.equityRangeVsRange>>>).value;
-    expect(ra.heroEquity).toBe(direct.heroEquity);
-    expect(ra.heroCombo).toBeInstanceOf(Float64Array);
-    expect(ra.heroCombo.length).toBe(NUM_COMBOS);
-    for (let i = 0; i < NUM_COMBOS; i++) expect(Object.is(ra.heroCombo[i], direct.heroCombo[i])).toBe(true);
-    expect(h.status).toBe('fulfilled');
-    expect((h as PromiseFulfilledResult<{ equity: number }>).value.equity).toBe(
-      handVsRange(board, hole('AhKd'), villain).equity,
-    );
-    expect(bad.status).toBe('rejected');
-    expect(FakeWorker.created).toBe(1); // one shared worker, really used
-    expect(FakeWorker.messages).toBe(3);
-    client.terminateEquityWorker();
-  });
-});

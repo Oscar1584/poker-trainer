@@ -1,11 +1,10 @@
 import { render } from 'preact';
-import { App } from './ui/App';
-import { invalidateData } from './ui/data';
-import { applyAppearance, flushPendingSettings, settingsStore, toast } from './ui/store';
-import './ui/styles.css';
-
 import { fetchLoader } from './data/solver-loader';
 import { setSolverLoader } from './strategy/solver/store';
+import { App } from './ui/App';
+import { invalidateData, startAutoRegrade } from './ui/data';
+import { applyAppearance, flushPendingSettings, settingsStore, toast } from './ui/store';
+import './ui/styles.css';
 
 setSolverLoader(fetchLoader);
 
@@ -26,6 +25,10 @@ idle(() => {
     sync.startAutoSync();
   }).catch(err => console.warn('Auto sync could not start', err));
 
+  // Past answers graded under older content are graded again in the background. Sync pulls,
+  // imports and finished sessions bump the data version, which starts another pass.
+  startAutoRegrade();
+
   // Offline support and the "update available" prompt.
   if (import.meta.env.PROD) {
     import('virtual:pwa-register')
@@ -33,9 +36,6 @@ idle(() => {
         const update = registerSW({
           onNeedRefresh() {
             toast('Update available', { timeout: 0, action: { label: 'Reload', run: () => void update(true) } });
-          },
-          onOfflineReady() {
-            toast('Ready to work offline');
           },
         });
       })

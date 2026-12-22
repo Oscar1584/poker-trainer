@@ -1,14 +1,15 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseCards, type Card } from '../src/core/cards';
-import { allEvents, appendEvents, cacheGet, closeDb } from '../src/data/db';
+import { allEvents, appendEvents, closeDb, openDb } from '../src/data/db';
 import { createEvent, type DecisionEvent } from '../src/data/events';
-import { CURRENT_CONTENT_VERSION, loadRegrader, regradeAll, regradeCacheKey } from '../src/data/regrade';
+import { buildExport, CSV_COLUMNS, exportData } from '../src/data/export';
+import { CURRENT_CONTENT_VERSION, regradeAll, regradeCacheKey, storedRegrades } from '../src/data/regrade';
 import { deriveState } from '../src/learn/derive';
-import { legalActions } from '../src/strategy/actions';
 import { configFor, replay, spotId, srpPreflopHistory } from '../src/strategy/game';
-import { confidenceFromGap, freqsFromEvs } from '../src/strategy/grade';
+import { UnsolvedSpotError } from '../src/strategy/errors';
 import type { ActionId, Grade, Spot, StrategyResult } from '../src/strategy/types';
+import { answerWith } from './helpers/fake-solver';
 
 let seq = 0;
 const opened: string[] = [];
@@ -22,6 +23,7 @@ afterEach(async () => {
 });
 
 const cfg = configFor(30);
+const csvColumn = (name: (typeof CSV_COLUMNS)[number]): number => CSV_COLUMNS.indexOf(name);
 
 function spotFor(hole: string, board = 'Ah7c2d'): Spot {
   const history = [...srpPreflopHistory(cfg, 'BTN'), { street: 'flop' as const, seat: 'BB' as const, action: { kind: 'check' as const } }];
@@ -67,6 +69,9 @@ function decision(spot: Spot, chosen: ActionId, grade: Grade, evLoss: number, be
   ) as DecisionEvent;
 }
 
+/** The stored re-grade of one event. */
+const cached = async (id: string, db: string): Promise<unknown> => (await (await openDb(db)).get('cache', regradeCacheKey(id, CURRENT_CONTENT_VERSION)))?.value;
+
 /** A stand-in strategy: EVs per spot id, counted calls. */
 function fakeStrategy(evsBySpot: Map<string, Record<ActionId, number>>) {
   const calls: string[] = [];
@@ -74,26 +79,8 @@ function fakeStrategy(evsBySpot: Map<string, Record<ActionId, number>>) {
     calls.push(spot.id);
     const evs = evsBySpot.get(spot.id);
     if (!evs) throw new Error('no strategy for spot');
-    const list = legalActions(spot)
-      .filter((l) => l.id in evs)
-      .map((l) => ({ id: l.id, action: l.action, label: l.label, ev: evs[l.id], freq: 0 }));
-    const f = freqsFromEvs(
-      list.map((a) => a.ev),
-      spot.pot,
-    );
-    list.forEach((a, i) => (a.freq = f[i]));
-    list.sort((a, b) => b.ev - a.ev);
-    return {
-      spotId: spot.id,
-      node: spot.node,
-      actions: list,
-      bestId: list[0].id,
-      confidence: confidenceFromGap(list, spot.pot),
-      facts: {},
-      reasons: [],
-      source: 'model-v1',
-      contentVersion: CURRENT_CONTENT_VERSION,
-    };
+    const answer = answerWith(spot, evs);
+    return { ...answer, actions: answer.actions.filter((a) => a.id in evs), contentVersion: CURRENT_CONTENT_VERSION };
   };
   return { getStrategy, calls };
 }
@@ -103,7 +90,7 @@ describe('regradeAll', () => {
   const qq = spotFor('QsQd');
   const t9 = spotFor('Td9d');
   const evs = new Map<string, Record<ActionId, number>>([
-    // AK: the model now prefers checking by a wide margin; a stored "bet small = best" becomes a mistake.
+    // AK: the answer now prefers checking by a wide margin; a stored "bet small = best" becomes a mistake.
     [ak.id, { check: 4.0, 'bet:small': 3.0, 'bet:medium': 2.9, 'bet:large': 2.5 }],
     // QQ: unchanged answer.
     [qq.id, { check: 2.0, 'bet:small': 2.6, 'bet:medium': 2.4, 'bet:large': 2.0 }],
@@ -131,7 +118,9 @@ describe('regradeAll', () => {
       { id: 'e0', spotId: ak.id, before: { grade: 'best', evLoss: 0, bestId: 'bet:small' }, after: { grade: 'mistake', evLoss: 1, bestId: 'check' } },
       { id: 'e4', spotId: ak.id, before: { grade: 'best', evLoss: 0, bestId: 'bet:small' }, after: { grade: 'mistake', evLoss: 1, bestId: 'check' } },
     ]);
-    expect(r.failed.map((f) => f.id)).toEqual(['e2']);
+    // The chosen size no longer exists: final, the original grade stands.
+    expect(r.kept).toBe(1);
+    expect(r.failed).toEqual([]);
     expect(r.results.has('e1')).toBe(true);
     expect(r.results.has('e3')).toBe(false);
     // The repeated spot was computed once.
@@ -154,13 +143,13 @@ describe('regradeAll', () => {
     const r1 = await regradeAll({ dbName: db, getStrategy });
     expect(r1.changed.length).toBe(2);
     expect(JSON.stringify(await allEvents(db))).toBe(before);
-    expect(await cacheGet(regradeCacheKey('e0', CURRENT_CONTENT_VERSION), db)).toEqual({ g: { grade: 'mistake', evLoss: 1, bestId: 'check' } });
+    expect(await cached('e0', db)).toEqual({ g: { grade: 'mistake', evLoss: 1, bestId: 'check' } });
     const n = calls.length;
 
     const r2 = await regradeAll({ dbName: db, getStrategy });
     expect(calls.length).toBe(n); // all from the cache, the "option no longer exists" failure included
     expect(r2.changed).toEqual(r1.changed);
-    expect(r2.failed).toEqual(r1.failed);
+    expect(r2.kept).toBe(r1.kept);
 
     // A new content version is graded afresh.
     await regradeAll({ dbName: db, getStrategy, contentVersion: 'next' });
@@ -172,7 +161,8 @@ describe('regradeAll', () => {
     const evts = events();
     await appendEvents(evts, { dbName: db });
     const { getStrategy } = fakeStrategy(evs);
-    const { regrade, report } = await loadRegrader({ dbName: db, getStrategy });
+    const report = await regradeAll({ dbName: db, getStrategy });
+    const { regrade } = await storedRegrades(evts, db);
     const plain = deriveState(evts);
     const derived = deriveState(evts, { regrade });
     expect(derived.regraded.map((r) => r.id).sort()).toEqual(report.changed.map((c) => c.id).sort());
@@ -196,23 +186,98 @@ describe('regradeAll', () => {
     };
     const r1 = await regradeAll({ dbName: db, getStrategy: flaky });
     expect(r1.failed.length).toBe(1);
-    expect(await cacheGet(regradeCacheKey(ev.id, CURRENT_CONTENT_VERSION), db)).toBeUndefined();
+    expect(await cached(ev.id, db)).toBeUndefined();
     broken = false;
     const r2 = await regradeAll({ dbName: db, getStrategy: flaky });
     expect(r2.failed.length).toBe(0);
     expect(r2.changed.map((c) => c.id)).toEqual([ev.id]);
   });
 
-  it('keeps a solver grade when only an estimate is available and retries later', async () => {
-    const dbName = freshDb();
-    const ev = { ...decision(ak, 'bet:small', 'best', 0, 'bet:small'), source: 'solver' as const };
+  it('stores an unsolved spot as final and keeps the original grade', async () => {
+    const db = freshDb();
+    idSeq = 0;
+    const ev = decision(ak, 'bet:small', 'best', 0, 'bet:small');
+    await appendEvents([ev], { dbName: db });
+    const calls: string[] = [];
+    const unsolved = async (spot: Spot): Promise<StrategyResult> => {
+      calls.push(spot.id);
+      throw new UnsolvedSpotError();
+    };
+    const r1 = await regradeAll({ dbName: db, getStrategy: unsolved });
+    expect(r1.kept).toBe(1);
+    expect(r1.failed).toEqual([]);
+    expect(r1.results.size).toBe(0);
+    const stored = await storedRegrades([ev], db);
+    expect(stored.outstanding).toBe(0);
+    expect(stored.kept).toBe(1);
+    expect(stored.regrade(ev)).toBeNull();
+    expect(deriveState([ev], { regrade: stored.regrade }).decisions[0].grade).toBe('best');
+    await regradeAll({ dbName: db, getStrategy: unsolved });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('retries a network error on the next run', async () => {
+    const db = freshDb();
+    idSeq = 0;
+    const ev = decision(ak, 'bet:small', 'best', 0, 'bet:small');
+    await appendEvents([ev], { dbName: db });
     const { getStrategy } = fakeStrategy(evs);
-    const opts = { dbName, events: [ev], getStrategy };
-    const offline = await regradeAll(opts);
-    expect(offline.results.has(ev.id)).toBe(false);
-    expect(offline.failed).toHaveLength(1);
-    const online = await regradeAll({ ...opts, getStrategy: async spot => ({ ...await getStrategy(spot), source: 'solver' }) });
-    expect(online.results.get(ev.id)?.grade).toBe('mistake');
+    const r1 = await regradeAll({
+      dbName: db,
+      getStrategy: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    expect(r1.failed).toHaveLength(1);
+    expect(r1.kept).toBe(0);
+    expect((await storedRegrades([ev], db)).outstanding).toBe(1);
+    const r2 = await regradeAll({ dbName: db, getStrategy });
+    expect(r2.failed).toHaveLength(0);
+    expect((await storedRegrades([ev], db)).outstanding).toBe(0);
+  });
+
+  it('keeps results across a reload without running the strategy', async () => {
+    const db = freshDb();
+    const evts = events();
+    await appendEvents(evts, { dbName: db });
+    const { getStrategy, calls } = fakeStrategy(evs);
+    await regradeAll({ dbName: db, getStrategy });
+    const n = calls.length;
+    await closeDb(db); // a new page load opens the db again
+    const stored = await storedRegrades(await allEvents(db), db);
+    expect(calls.length).toBe(n);
+    expect(stored.outstanding).toBe(0);
+    expect(stored.decisions).toBe(5);
+    expect(stored.changed.map((c) => c.id)).toEqual(['e0', 'e4']);
+    expect(stored.kept).toBe(1);
+    expect(stored.results.get('e0')).toEqual({ grade: 'mistake', evLoss: 1, bestId: 'check' });
+    // Nothing is left to do, so a second run never asks the strategy.
+    await regradeAll({ dbName: db, getStrategy });
+    expect(calls.length).toBe(n);
+  });
+
+  it('counts decisions with no stored result as outstanding', async () => {
+    const db = freshDb();
+    const evts = events();
+    await appendEvents(evts, { dbName: db });
+    const stored = await storedRegrades(evts, db);
+    expect(stored.outstanding).toBe(4);
+    expect(stored.results.size).toBe(0);
+  });
+
+  it('gives exports the re-graded values by default', async () => {
+    const db = freshDb();
+    idSeq = 0;
+    const ev = decision(ak, 'bet:small', 'best', 0, 'bet:small');
+    await appendEvents([ev], { dbName: db });
+    const { getStrategy } = fakeStrategy(evs);
+    await regradeAll({ dbName: db, getStrategy });
+    const csv = await exportData({ scope: 'all' }, 'csv', { dbName: db });
+    const plain = buildExport([ev], { scope: 'all' }, 'csv');
+    const row = (text: string) => text.split('\r\n')[1].split(',');
+    const gradeCol = csvColumn('grade');
+    expect(row(plain.text)[gradeCol]).toBe('best');
+    expect(row(csv.text)[gradeCol]).toBe('mistake');
   });
 
   it('reports progress', async () => {

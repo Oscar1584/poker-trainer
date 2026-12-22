@@ -52,19 +52,19 @@ export const GRADE_LABEL: Record<Grade, string> = { best: 'Best', acceptable: 'A
 export const CONFIDENCE: Record<Confidence, { label: string; help: string }> = {
   clear: {
     label: 'Clear-cut',
-    help: 'Clear-cut: the decision (check or bet, fold, call or raise) is well decided here. Learn this one as a rule. The bet size can still be close.',
+    help: 'Clear-cut: well inside the chart. Learn this one as a rule.',
   },
   standard: {
     label: 'Standard',
-    help: 'Standard: a well-established answer. The best kind of action is ahead by a meaningful margin, but not by a lot.',
+    help: 'Standard: the usual answer for this kind of hand, by a fair margin.',
   },
   close: {
     label: 'Close',
-    help: 'Close: even the choice between checking and betting (or folding, calling and raising) is within a small margin. Either is fine; focus on the reasoning.',
+    help: 'Close: near the edge of the chart, where small details can change the answer. Focus on the reasoning.',
   },
   uncertain: {
-    label: 'Uncertain',
-    help: 'Uncertain: the model is extrapolating here (an unusual board or very low SPR). Treat the answer as a rough guide.',
+    label: 'Rare spot',
+    help: "Rare spot: with good play on both sides, this line hardly ever happens. Learn the idea and don't rely on the exact numbers.",
   },
 };
 
@@ -88,16 +88,10 @@ export function confidenceInfo(conf: Confidence, source: string, mistake = false
   return { label: base.label, help: (mistake ? SOLVER_MISTAKE_HELP : SOLVER_CONFIDENCE_HELP)[conf] };
 }
 
-/** Honest label for where an answer comes from. Estimates are never presented as solver output. */
-export function sourceLabel(result: Pick<StrategyResult, 'source' | 'node'>): string {
-  switch (result.source) {
-    case 'chart':
-      return result.node === 'pf_bb_vs_open' ? 'Chart answer (BB ranges unverified); bb loss is a rough estimate' : 'Chart answer; bb loss is a rough estimate';
-    case 'solver':
-      return 'Solver output';
-    default:
-      return 'Estimate (model v1)';
-  }
+/** Where an answer comes from. */
+export function sourceLabel({ source, node }: Pick<StrategyResult, 'source' | 'node'>): string {
+  if (source === 'solver') return 'Solver output';
+  return `Chart answer${node === 'pf_bb_vs_open' ? ' (BB ranges unverified)' : ''}; bb loss is a rough estimate`;
 }
 
 /** Colour for an action id, used by the action table and the "by action" range grid. */

@@ -1,5 +1,5 @@
 import config30 from '../../content/config/30bb.json';
-import { cardsToString } from '../core/cards';
+import { type Card, cardsToString } from '../core/cards';
 import { hashString } from '../core/rng';
 import type { Action, HistoryItem, Seat, Spot, Street } from './types';
 
@@ -135,25 +135,8 @@ export function spotId(s: Omit<Spot, 'id'>): string {
   return `${s.node}-${hashString(key).toString(36)}-${hashString(key + '#').toString(36)}`;
 }
 
-/** Effective stack between the two remaining players (behind). */
-export function effectiveStack(st: ChipState, a: Seat, b: Seat): number {
-  return Math.min(st.stacks[a], st.stacks[b]);
-}
+/** An amount of bb without trailing zeros: 2, 5.9, 26.8. */
+export const amount = (x: number): string => String(Math.round(x * 10) / 10);
 
-export function actionLabel(a: Action, pot?: number): string {
-  switch (a.kind) {
-    case 'fold':
-      return 'Fold';
-    case 'check':
-      return 'Check';
-    case 'call':
-      return 'Call';
-    case 'allin':
-      return 'All-in';
-    case 'bet':
-      return pot && a.to ? `Bet ${Math.round((a.to / pot) * 100)}% (${fmt(a.to)}bb)` : `Bet ${fmt(a.to ?? 0)}bb`;
-    case 'raise':
-      return `Raise to ${fmt(a.to ?? 0)}bb`;
-  }
-}
-const fmt = (x: number) => (Math.round(x * 10) / 10).toString();
+export const streetOfBoard = (board: readonly Card[]): Street =>
+  board.length === 0 ? 'preflop' : board.length === 3 ? 'flop' : board.length === 4 ? 'turn' : 'river';

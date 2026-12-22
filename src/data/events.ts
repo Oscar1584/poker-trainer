@@ -20,7 +20,7 @@ export interface EventBase {
   device: string;
   sessionId: string;
   schemaVersion: number;
-  /** Content version (strategy model + ranges) in force when the event was written. */
+  /** Content version (ranges, solver data and rules) in force when the event was written. */
   contentVersion: string;
 }
 
@@ -60,7 +60,8 @@ export interface DecisionEvent extends EventBase {
   grade: Grade;
   /** bb lost vs the best action (>= 0). */
   evLoss: number;
-  source?: StrategyResult['source'];
+  /** Early versions also graded with an estimate, 'model-v1'. */
+  source?: StrategyResult['source'] | 'model-v1';
   bestId: ActionId;
   confidence: Confidence;
   answerMs: number;
@@ -218,21 +219,6 @@ export function compareEvents(a: { t: number; id: string }, b: { t: number; id: 
 /** Sorted copy (by t, then id). Deterministic for any input order. */
 export function sortEvents<E extends { t: number; id: string }>(events: readonly E[]): E[] {
   return events.slice().sort(compareEvents);
-}
-
-/**
- * Union by id of any number of logs, sorted. If two different copies ever share an id, the earlier
- * one (by t) is kept, whatever the order of the lists.
- */
-export function mergeEventLists<E extends { t: number; id: string }>(...lists: readonly (readonly E[])[]): E[] {
-  const seen = new Set<string>();
-  const out: E[] = [];
-  for (const e of sortEvents(lists.flat())) {
-    if (seen.has(e.id)) continue;
-    seen.add(e.id);
-    out.push(e);
-  }
-  return out;
 }
 
 /** Current value of every setting: last writer wins by (t, id). */

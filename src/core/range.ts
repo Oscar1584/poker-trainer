@@ -37,26 +37,4 @@ export function rangeSize(range: Range): number {
   return s;
 }
 
-/** Per-class average weight (for 13x13 grids). Dead combos count as absent. */
-export function classWeights(range: Range): Map<string, { weight: number; combos: number; live: number }> {
-  const m = new Map<string, { weight: number; combos: number; live: number }>();
-  for (const [cls, combos] of CLASS_COMBOS) {
-    let w = 0;
-    let live = 0;
-    for (const ci of combos) {
-      w += range[ci];
-      if (range[ci] > 0) live++;
-    }
-    m.set(cls, { weight: combos.length ? w / combos.length : 0, combos: w, live });
-  }
-  return m;
-}
-
-/** Multiply two ranges elementwise (e.g. range x action frequency). */
-export function scaleRange(range: Range, freq: ArrayLike<number>): Range {
-  const r = emptyRange();
-  for (let i = 0; i < NUM_COMBOS; i++) r[i] = range[i] * freq[i];
-  return r;
-}
-
 export { COMBO_CLASS };

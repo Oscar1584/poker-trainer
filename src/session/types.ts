@@ -2,7 +2,7 @@ import type { Explanation } from '../strategy/explanation';
 import type { Card } from '../core/cards';
 import type { LegalAction } from '../strategy/actions';
 import type { ActionId, Grade, GradeResult, Module, NodeId, Seat, Spot, StrategyResult } from '../strategy/types';
-import type { TableView } from '../ui/components/Table';
+import type { TableView } from './tableView';
 
 export type Mode = 'practice' | 'rated';
 export type Style = 'guided' | 'quick';
@@ -49,7 +49,7 @@ export interface PresentedSpot {
   variant: Variant;
   context: SpotContext;
   table: TableView;
-  /** Lines describing the action so far, e.g. ["Folds to BTN, opens 2.2", "BB calls", "Flop: BB checks"]. */
+  /** Lines describing the action so far, e.g. ["Preflop: folds to BTN, ...", "Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks"]. */
   historyText: string[];
   guided: GuidedQuestion[]; // empty in quick mode
   /** Full-hand mode: id of the hand and which decision of it this is (1-based); `number` = hand number in the session. */
@@ -141,8 +141,8 @@ export interface SessionController {
   readonly options: SessionOptions;
   /** Next spot, or null when the session is over (limit reached or nothing to show). */
   next(): Promise<PresentedSpot | null>;
-  /** Strategy for the current spot (computed in the background as soon as the spot is shown). */
-  strategy(): Promise<StrategyResult>;
+  /** The answer to the spot being shown. */
+  strategy(): StrategyResult;
   answer(actionId: ActionId, answerMs: number, guidedAnswers?: Record<string, string>): Promise<Feedback>;
   flag(note: string): Promise<void>;
   summary(): SessionSummary;

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { parseCards, type Card } from '../src/core/cards';
-import { detectPlatform, historyLines, openClaudeUrl, PROMPT_MAX_CHARS, spotReviewPrompt } from '../src/data/aiprompt';
+import { detectPlatform, openClaudeUrl, PROMPT_MAX_CHARS, spotReviewPrompt } from '../src/data/aiprompt';
 import { buildReport, spotDetails } from '../src/data/report';
+import { historyText } from '../src/session/historyText';
 import type { Feedback } from '../src/session/types';
 import { legalActions } from '../src/strategy/actions';
 import { configFor, replay, spotId, srpPreflopHistory } from '../src/strategy/game';
-import { confidenceFromGap, freqsFromEvs, gradeAction } from '../src/strategy/grade';
+import { gradeAction } from '../src/strategy/grade';
 import type { ActionId, HistoryItem, NodeId, Seat, Spot, StrategyResult } from '../src/strategy/types';
+import { answerWith } from './helpers/fake-solver';
 
 const cfg = configFor(30);
 
@@ -31,29 +33,12 @@ function makeSpot(node: NodeId, opener: Seat, hero: Seat, hole: string, board: s
   return { ...base, id: spotId(base) };
 }
 
-function fakeResult(spot: Spot, evs: Record<ActionId, number>, source: StrategyResult['source'] = 'model-v1'): StrategyResult {
-  const legal = legalActions(spot);
-  const list = legal.map((l) => ({ id: l.id, action: l.action, label: l.label, ev: evs[l.id] ?? -1, freq: 0 }));
-  const freqs = freqsFromEvs(
-    list.map((a) => a.ev),
-    spot.pot,
-  );
-  list.forEach((a, i) => (a.freq = freqs[i]));
-  list.sort((a, b) => b.ev - a.ev);
-  return {
-    spotId: spot.id,
-    node: spot.node,
-    actions: list,
-    bestId: list[0].id,
-    confidence: confidenceFromGap(list, spot.pot),
-    facts: { heroEquity: 0.81, rangeEquity: { hero: 0.58, villain: 0.42 }, heroHandClass: 'top pair, top kicker' },
-    reasons: [],
-    source,
-    contentVersion: 'test',
-  };
-}
+const answer = (spot: Spot, evs: Record<ActionId, number>, source?: StrategyResult['source']): StrategyResult => ({
+  ...answerWith(spot, evs, source),
+  facts: { heroEquity: 0.81, rangeEquity: { hero: 0.58, villain: 0.42 }, heroHandClass: 'top pair, top kicker' },
+});
 
-function feedbackFor(spot: Spot, result: StrategyResult, chosen: ActionId, short: string[]): Feedback {
+function feedbackFor(spot: Spot, result: StrategyResult, chosen: ActionId, why: string): Feedback {
   return {
     presented: {
       spot,
@@ -75,7 +60,14 @@ function feedbackFor(spot: Spot, result: StrategyResult, chosen: ActionId, short
     },
     grade: gradeAction(result, chosen, spot.pot),
     result,
-    explanation: { headline: 'h', short, detail: ['detail line that is not needed'], yourChoice: 'y', caveats: [] },
+    explanation: {
+      headline: 'h',
+      why: { title: 'Why bet?', text: why },
+      other: { title: 'Why not check?', text: 'Checking gives worse hands a free card.' },
+      takeaway: 'Bet when worse hands will call.',
+      detail: ['detail line that is not needed'],
+      caveats: [],
+    },
   };
 }
 
@@ -83,7 +75,7 @@ const cbet = makeSpot('flop_cbet', 'BTN', 'BTN', 'AsKd', 'Ah7c2d', [{ street: 'f
 
 describe('history in words', () => {
   it('describes a c-bet spot', () => {
-    expect(historyLines(cbet)).toEqual(['Preflop: folds to BTN, BTN opens to 2.2bb, SB folds, BB calls 1.2bb', 'Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks']);
+    expect(historyText(cbet)).toEqual(['Preflop: folds to BTN, BTN opens to 2.2bb, SB folds, BB calls 1.2bb', 'Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks']);
   });
 
   it('describes a BB facing a c-bet, a UTG open and a first-in spot', () => {
@@ -92,16 +84,16 @@ describe('history in words', () => {
       { street: 'flop', seat: 'BB', action: { kind: 'check' } },
       { street: 'flop', seat: 'UTG', action: bet },
     ]);
-    const lines = historyLines(vs);
+    const lines = historyText(vs);
     expect(lines[0]).toBe('Preflop: UTG opens to 2.2bb, folds to BB, BB calls 1.2bb');
     expect(lines[1]).toMatch(/^Flop A♥ 7♣ 2♦ \(pot 5\.9bb\): BB checks, UTG bets 2bb \(33% pot\)$/);
 
     const rfi = makeSpot('pf_rfi', 'UTG', 'UTG', 'AhKh', '', [], 'none');
     rfi.history = [];
-    expect(historyLines(rfi)).toEqual(['Preflop: UTG is first to act']);
+    expect(historyText(rfi)).toEqual(['Preflop: UTG is first to act']);
 
     const bbVsOpen = makeSpot('pf_bb_vs_open', 'HJ', 'BB', 'QsJs', '', [], 'none');
-    expect(historyLines(bbVsOpen)).toEqual(['Preflop: folds to HJ, HJ opens to 2.2bb, folds to BB']);
+    expect(historyText(bbVsOpen)).toEqual(['Preflop: folds to HJ, HJ opens to 2.2bb, folds to BB']);
   });
 
   it('adds a line for the street the hero is on when nobody has acted yet', () => {
@@ -109,15 +101,15 @@ describe('history in words', () => {
       { street: 'flop', seat: 'BB', action: { kind: 'check' } },
       { street: 'flop', seat: 'BTN', action: { kind: 'check' } },
     ]);
-    const lines = historyLines(probe);
+    const lines = historyText(probe);
     expect(lines[1]).toBe('Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks, BTN checks');
-    expect(lines[2]).toBe('Turn 5♠ (pot 5.9bb): BB to act first');
+    expect(lines[2]).toBe('Turn 5♠ (pot 5.9bb): BB is first to act');
   });
 });
 
 describe('spotReviewPrompt', () => {
-  const result = fakeResult(cbet, { check: 3.05, 'bet:small': 3.31, 'bet:medium': 3.2, 'bet:large': 2.4 });
-  const fb = feedbackFor(cbet, result, 'check', ['The raiser has far more strong aces here (58% vs 42% range equity).', 'A small bet gets called by worse aces and folds out overcards.']);
+  const result = answer(cbet, { check: 3.05, 'bet:small': 3.31, 'bet:medium': 3.2, 'bet:large': 2.4 });
+  const fb = feedbackFor(cbet, result, 'check', 'Worse aces call a small bet.');
   const text = spotReviewPrompt(fb);
 
   it('contains every key fact', () => {
@@ -135,13 +127,16 @@ describe('spotReviewPrompt', () => {
       'pot 5.9bb, nothing to call',
       'Stacks behind: BTN 27.8bb, BB 26.8bb',
       'SPR 4.5',
-      "estimates from the trainer's model, not solver output",
+      'from solver output',
+      '- Why bet? Worse aces call a small bet.',
+      '- Why not check? Checking gives worse hands a free card.',
+      '- Takeaway: Bet when worse hands will call.',
       'Check: EV +3.05',
       '(best)',
       "Trainer's best answer: Bet 33% (2bb)",
       'Confidence:',
       'My choice: Check, graded',
-      '58% vs 42% range equity',
+      'range equity me 58% / villain 42%',
       "my equity vs villain's range 81%",
       'Explain why the best play is right, whether you agree with the trainer, and what concept I should learn; be concrete.',
     ]) {
@@ -158,17 +153,17 @@ describe('spotReviewPrompt', () => {
   });
 
   it('stays under the cap with a huge explanation', () => {
-    const long = feedbackFor(cbet, result, 'bet:large', Array.from({ length: 12 }, (_, i) => `Bullet ${i} `.padEnd(900, 'x')));
+    const long = feedbackFor(cbet, result, 'bet:large', 'Long text. '.repeat(1000));
     const t = spotReviewPrompt(long);
     expect(t.length).toBeLessThanOrEqual(PROMPT_MAX_CHARS);
     expect(t).toContain('be concrete.');
-    expect(t).toContain('Bullet 0');
+    expect(t).toContain('- Why bet? Long text.');
   });
 
   it('labels chart answers for preflop spots', () => {
     const spot = makeSpot('pf_bb_vs_open', 'BTN', 'BB', 'Kc9c', '', [], 'none');
-    const r = fakeResult(spot, { fold: 0, call: 0.4, 'raise:3bet': 0.1, allin: -2 }, 'chart');
-    const t = spotReviewPrompt(feedbackFor(spot, r, 'fold', ['K9s defends against a button open.']));
+    const r = answer(spot, { fold: 0, call: 0.4, 'raise:3bet': 0.1, allin: -2 }, 'chart');
+    const t = spotReviewPrompt(feedbackFor(spot, r, 'fold', 'K9s defends against a button open.'));
     expect(t).toContain("preflop chart");
     expect(t).toContain('1.2bb to call');
     expect(t).not.toContain('Board:');
@@ -213,8 +208,8 @@ describe('openClaudeUrl', () => {
 });
 
 describe('report spot details', () => {
-  const result = fakeResult(cbet, { check: 3.05, 'bet:small': 3.31, 'bet:medium': 3.2, 'bet:large': 2.4 });
-  const fb = feedbackFor(cbet, result, 'check', ['short']);
+  const result = answer(cbet, { check: 3.05, 'bet:small': 3.31, 'bet:medium': 3.2, 'bet:large': 2.4 });
+  const fb = feedbackFor(cbet, result, 'check', 'short');
   it('describes the spot and carries the exact data to replay it', () => {
     const text = spotDetails(fb);
     expect(text).toContain('BTN vs BB');

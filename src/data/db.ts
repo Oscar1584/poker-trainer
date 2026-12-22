@@ -6,7 +6,8 @@
  * - outbox: ids of local events not yet pushed to sync, keyPath 'id' ({ id } records only).
  *   An event and its outbox entry are written in the same transaction. Events that arrive from
  *   sync are stored with `fromRemote: true` and never enter the outbox (and leave it, if a local
- *   copy was still waiting to be pushed). A separate store keeps
+ *   copy was still waiting to be pushed). Changing to another account queues every event again.
+ *   A separate store keeps
  *   the event records exactly as written (no sync flag mixed into them) and makes "what is left
  *   to push" a cheap key scan.
  * - meta: small key-value records ({ key, value }): deviceId, sync cursors, etc.
@@ -128,12 +129,6 @@ export async function allEvents(dbName?: string): Promise<StoredEvent[]> {
   return sortEvents(await db.getAll('events'));
 }
 
-/** Events with t >= `t` (inclusive, so equal timestamps are never missed), sorted by (t, id). */
-export async function eventsSince(t: number, dbName?: string): Promise<StoredEvent[]> {
-  const db = await openDb(dbName);
-  return sortEvents(await db.getAllFromIndex('events', 't', IDBKeyRange.lowerBound(t)));
-}
-
 export async function eventCount(dbName?: string): Promise<number> {
   const db = await openDb(dbName);
   return db.count('events');
@@ -157,6 +152,14 @@ export async function unsyncedEvents(dbName?: string): Promise<StoredEvent[]> {
   return sortEvents(events.filter((e): e is StoredEvent => e !== undefined));
 }
 
+/** Puts every stored event back in the outbox, for an account that has none of them yet. */
+export async function queueAllEvents(dbName?: string): Promise<void> {
+  const db = await openDb(dbName);
+  const tx = db.transaction(['events', 'outbox'], 'readwrite');
+  const ids = await tx.objectStore('events').getAllKeys();
+  await Promise.all([...ids.map((id) => tx.objectStore('outbox').put({ id })), tx.done]);
+}
+
 /** Removes pushed events from the outbox. */
 export async function markSynced(ids: readonly string[], dbName?: string): Promise<void> {
   if (ids.length === 0) return;
@@ -175,21 +178,6 @@ export async function getMeta<T = unknown>(key: string, dbName?: string): Promis
 export async function setMeta(key: string, value: unknown, dbName?: string): Promise<void> {
   const db = await openDb(dbName);
   await db.put('meta', { key, value });
-}
-
-export async function cacheGet<T = unknown>(key: string, dbName?: string): Promise<T | undefined> {
-  const db = await openDb(dbName);
-  return (await db.get('cache', key))?.value as T | undefined;
-}
-
-export async function cachePut(key: string, value: unknown, dbName?: string): Promise<void> {
-  const db = await openDb(dbName);
-  await db.put('cache', { key, value });
-}
-
-export async function cacheDelete(key: string, dbName?: string): Promise<void> {
-  const db = await openDb(dbName);
-  await db.delete('cache', key);
 }
 
 /** This device's id: created once (random UUID) and persisted. Read and create share one transaction. */

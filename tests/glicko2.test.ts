@@ -7,7 +7,6 @@ import {
   idlePeriods,
   newRating,
   rateDecision,
-  ratingAt,
   updateRating,
 } from '../src/learn/glicko2';
 import {
@@ -72,7 +71,6 @@ describe('Glicko-2', () => {
     expect(a3.rd).toBeCloseTo(173.7178 * Math.sqrt(phi * phi + 3 * 0.06 * 0.06), 9);
     expect(a3.r).toBe(1700);
     expect(ageRating(p, 1e6).rd).toBeCloseTo(350, 9);
-    expect(ratingAt(p, 0, 3 * DAY_MS).rd).toBeCloseTo(a3.rd, 9);
   });
 
   it('a long break makes the next result move the rating more', () => {

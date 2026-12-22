@@ -1,5 +1,5 @@
 import { type Card, makeCard, rankOf, suitOf } from './cards';
-import { type Rng, pickWeighted, randInt } from './rng';
+import { type Rng, randInt } from './rng';
 
 /*
  * Board texture: flop features, canonical flops, flop board types and turn tags.
@@ -26,8 +26,6 @@ const POPCOUNT = (() => {
   for (let m = 1; m < t.length; m++) t[m] = t[m >> 1] + (m & 1);
   return t;
 })();
-export const popcount13 = (mask: number): number => POPCOUNT[mask & 0x1fff];
-
 /** Highest straight (top rank) contained in a rank mask, or -1. Lookup table over all 8192 masks. */
 const STRAIGHT_HIGH = (() => {
   const t = new Int8Array(1 << 13).fill(-1);
@@ -103,34 +101,6 @@ export function straightDrawPairs(boardMask: number): number {
 // ---------------------------------------------------------------------------
 
 export type SuitPattern = 'rainbow' | 'twotone' | 'monotone';
-export type Texture = 'static' | 'dynamic';
-
-export interface FlopFeatures {
-  /** Ranks sorted high to low (with duplicates on paired boards). */
-  ranks: [number, number, number];
-  highCard: number;
-  suitPattern: SuitPattern;
-  /** Exactly two cards share a rank. */
-  paired: boolean;
-  /** All three cards share a rank. */
-  trips: boolean;
-  /** Number of distinct straights two hole cards can make (0..3). */
-  straightsPossible: number;
-  /** Rank gaps between neighbouring distinct ranks, high to low (e.g. K72 -> [5, 4]). */
-  gaps: number[];
-  /** Unpaired hole-rank pairs that hold an open-ender or double gutshot. */
-  straightDrawPairs: number;
-  /** Cards ten or higher. */
-  broadwayCount: number;
-  /** Cards that make wheel straights: A, 2, 3, 4, 5. */
-  wheelCount: number;
-  /**
-   * Dynamic = the turn often changes who has the best hand (flush draws possible, a straight
-   * already possible or many open-enders). Static = most turns are blanks.
-   */
-  texture: Texture;
-}
-
 function suitPatternOf(cards: readonly Card[]): SuitPattern {
   const a = suitOf(cards[0]);
   const b = suitOf(cards[1]);
@@ -138,31 +108,6 @@ function suitPatternOf(cards: readonly Card[]): SuitPattern {
   if (a === b && b === c) return 'monotone';
   if (a === b || b === c || a === c) return 'twotone';
   return 'rainbow';
-}
-
-export function flopFeatures(cards: readonly Card[]): FlopFeatures {
-  if (cards.length !== 3) throw new Error('flopFeatures needs exactly 3 cards');
-  const ranks = cards.map(rankOf).sort((x, y) => y - x) as [number, number, number];
-  const mask = rankMaskOf(cards);
-  const distinct = [...new Set(ranks)];
-  const gaps: number[] = [];
-  for (let i = 1; i < distinct.length; i++) gaps.push(distinct[i - 1] - distinct[i]);
-  const suitPattern = suitPatternOf(cards);
-  const sp = straightsPossible(mask);
-  const sdp = straightDrawPairs(mask);
-  return {
-    ranks,
-    highCard: ranks[0],
-    suitPattern,
-    paired: distinct.length === 2,
-    trips: distinct.length === 1,
-    straightsPossible: sp,
-    gaps,
-    straightDrawPairs: sdp,
-    broadwayCount: ranks.filter((r) => r >= TEN).length,
-    wheelCount: ranks.filter((r) => r === ACE || r <= 3).length,
-    texture: suitPattern !== 'rainbow' || sp > 0 || sdp >= 6 ? 'dynamic' : 'static',
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -347,23 +292,6 @@ export function allCanonicalFlops(): readonly CanonicalFlop[] {
   return out;
 }
 
-/**
- * All 1755 canonical flops (built at import, about 1 ms). Sorted by key, highest first
- * (AAA first, 432 last).
- */
-export const ALL_CANONICAL_FLOPS: readonly CanonicalFlop[] = allCanonicalFlops();
-
-let byTypeCache: Map<BoardTypeId, CanonicalFlop[]> | null = null;
-
-/** Canonical flops of one board type. */
-export function canonicalFlopsOfType(type: BoardTypeId): readonly CanonicalFlop[] {
-  if (!byTypeCache) {
-    byTypeCache = new Map(BOARD_TYPE_IDS.map((t) => [t, [] as CanonicalFlop[]]));
-    for (const f of allCanonicalFlops()) byTypeCache.get(f.type)!.push(f);
-  }
-  return byTypeCache.get(type)!;
-}
-
 /** Raw-flop frequency of each board type (sums to 1). */
 export function boardTypeFrequencies(): Record<BoardTypeId, number> {
   const out = Object.fromEntries(BOARD_TYPE_IDS.map((t) => [t, 0])) as Record<BoardTypeId, number>;
@@ -381,42 +309,8 @@ export function randomRawFlopOfCanonical(
   rng: Rng,
   dead: readonly Card[] = [],
 ): [Card, Card, Card] | null {
-  return samplePermutation(canon, rng, dead, false);
-}
-
-function samplePermutation(canon: readonly Card[], rng: Rng, dead: readonly Card[], weightByLive: boolean): [Card, Card, Card] | null {
-  if (dead.length === 0) {
-    const p = SUIT_PERMS[randInt(rng, 24)];
-    return [applyPerm(canon[0], p), applyPerm(canon[1], p), applyPerm(canon[2], p)];
-  }
-  const ok: [Card, Card, Card][] = [];
-  for (const p of SUIT_PERMS) {
-    const f: [Card, Card, Card] = [applyPerm(canon[0], p), applyPerm(canon[1], p), applyPerm(canon[2], p)];
-    if (!f.some((c) => dead.includes(c))) ok.push(f);
-  }
-  if (!ok.length) return null;
-  const selected = ok[randInt(rng, ok.length)];
-  // Rejection sampling keeps raw flops uniform when choosing across canonical classes.
-  return weightByLive && rng() * SUIT_PERMS.length >= ok.length ? null : selected;
-}
-
-/** A canonical flop picked with its natural frequency (weight / 22100). */
-export function randomCanonicalFlop(rng: Rng, type?: BoardTypeId): CanonicalFlop {
-  const list = type ? canonicalFlopsOfType(type) : allCanonicalFlops();
-  return list[pickWeighted(rng, list.map((f) => f.weight))];
-}
-
-/**
- * Deal a raw flop with its natural probability, optionally restricted to one board type and
- * avoiding dead cards. Without a type this is the same as dealing 3 random cards.
- */
-export function randomFlop(rng: Rng, type?: BoardTypeId, dead: readonly Card[] = []): [Card, Card, Card] {
-  for (let tries = 0; tries < 1000; tries++) {
-    const canon = randomCanonicalFlop(rng, type);
-    const f = samplePermutation(canon.cards, rng, dead, true);
-    if (f) return f;
-  }
-  throw new Error('randomFlop: could not deal a flop around the dead cards');
+  const versions = SUIT_PERMS.map((p) => canon.map((c) => applyPerm(c, p)) as [Card, Card, Card]).filter((f) => !f.some((c) => dead.includes(c)));
+  return versions.length ? versions[randInt(rng, versions.length)] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -441,52 +335,6 @@ export interface TurnInfo {
   tags: TurnTag[];
   /** Which flop card the turn paired, by rank position on the flop. */
   pairs?: 'top' | 'middle' | 'bottom';
-}
-
-export interface TurnBoardFeatures {
-  highCard: number;
-  /** Largest number of cards of one suit (1..4). */
-  maxSuitCount: number;
-  flushPossible: boolean; // three of a suit: two-card flushes
-  fourFlush: boolean; // four of a suit: one-card flushes
-  /** Number of suits with exactly two cards (live flush draws for the river). */
-  flushDraws: number;
-  paired: boolean;
-  twoPair: boolean;
-  trips: boolean;
-  straightsPossible: number;
-  fourStraight: boolean; // one hole card can make a straight
-  straightDrawPairs: number;
-  broadwayCount: number;
-}
-
-export function turnBoardFeatures(board: readonly Card[]): TurnBoardFeatures {
-  if (board.length !== 4) throw new Error('turnBoardFeatures needs 4 cards');
-  const suitCount = [0, 0, 0, 0];
-  const rankCount = new Array<number>(13).fill(0);
-  let high = 0;
-  for (const c of board) {
-    suitCount[suitOf(c)]++;
-    rankCount[rankOf(c)]++;
-    if (rankOf(c) > high) high = rankOf(c);
-  }
-  const maxSuit = Math.max(...suitCount);
-  const pairs = rankCount.filter((n) => n === 2).length;
-  const mask = rankMaskOf(board);
-  return {
-    highCard: high,
-    maxSuitCount: maxSuit,
-    flushPossible: maxSuit >= 3,
-    fourFlush: maxSuit >= 4,
-    flushDraws: suitCount.filter((n) => n === 2).length,
-    paired: pairs > 0 || rankCount.some((n) => n >= 3),
-    twoPair: pairs === 2,
-    trips: rankCount.some((n) => n >= 3),
-    straightsPossible: straightsPossible(mask),
-    fourStraight: oneCardStraightPossible(mask),
-    straightDrawPairs: straightDrawPairs(mask),
-    broadwayCount: board.filter((c) => rankOf(c) >= TEN).length,
-  };
 }
 
 /** Rough threshold for "many open-enders now": see straightDrawPairs. */
@@ -535,19 +383,3 @@ export function classifyTurn(flop: readonly Card[], turn: Card): TurnInfo {
   if (!tags.some((t) => changes.includes(t))) tags.unshift('blank');
   return pairs ? { tags, pairs } : { tags };
 }
-
-/** Short names for UI and explanations. */
-export const TURN_TAG_NAMES: Record<TurnTag, string> = {
-  blank: 'blank',
-  overcard: 'overcard',
-  ace: 'ace',
-  broadway: 'broadway card',
-  board_pair: 'board pairs',
-  flush_completes: 'flush completes',
-  four_flush: 'four to a flush',
-  flush_draw_appears: 'flush draw appears',
-  straight_completes: 'straight completes',
-  four_straight: 'four to a straight',
-  straight_draw_heavy: 'many straight draws',
-  low_card: 'low card',
-};

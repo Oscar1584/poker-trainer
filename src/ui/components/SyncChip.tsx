@@ -28,8 +28,7 @@ export function useSyncStatus() {
   return { mod, status, available: !!mod?.syncAvailable() };
 }
 
-const LABEL: Record<SyncStatus['state'], string> = {
-  off: 'Sync off',
+const LABEL: Record<Exclude<SyncStatus['state'], 'off'>, string> = {
   idle: 'Synced',
   syncing: 'Syncing…',
   error: 'Sync error',
@@ -48,8 +47,8 @@ export function SyncChip() {
   const cls = s.state === 'idle' ? 'clear' : s.state === 'error' ? 'uncertain' : s.state === 'offline' ? 'close' : '';
   const title = s.error ? s.error : s.lastSync ? `Last sync ${fmtAgo(s.lastSync, Date.now())}` : undefined;
   return (
-    <a class={`chip ${cls}`} href="#/settings" title={title}>
-      {LABEL[s.state]}
+    <a class={`chip ${cls}`} href={s.state === 'off' ? '#/settings?s=sync' : '#/settings'} title={title}>
+      {s.state === 'off' ? 'Set up sync' : LABEL[s.state]}
       {s.state === 'idle' && s.lastSync ? ` · ${fmtAgo(s.lastSync, Date.now())}` : ''}
     </a>
   );

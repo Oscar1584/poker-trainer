@@ -1,25 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALL_CANONICAL_FLOPS,
+  allCanonicalFlops,
   BOARD_TYPE_IDS,
   type BoardTypeId,
   boardTypeFrequencies,
   canonicalFlop,
   canonicalFlopKey,
-  canonicalFlopsOfType,
   classifyFlop,
   classifyTurn,
-  flopFeatures,
-  randomFlop,
   randomRawFlopOfCanonical,
   SUIT_PERMS,
-  straightDrawPairs,
-  turnBoardFeatures,
 } from '../src/core/board';
 import { type Card, cardsToString, makeCard, parseCard, parseCards, rankOf, suitOf } from '../src/core/cards';
-import { mulberry32 } from '../src/core/rng';
+import { mulberry32, shuffle } from '../src/core/rng';
 import boardTypes from '../content/boards/board-types.json';
-import { SLOW } from './timing';
+import { SLOW } from './helpers/timing';
+
+const FLOPS = allCanonicalFlops();
 
 /** "A72r" style shorthand: r = rainbow, t = two-tone (first two cards suited), m = monotone. */
 function flop(s: string): Card[] {
@@ -38,13 +35,13 @@ function allRawFlops(): Card[][] {
 
 describe('canonical flops', () => {
   it('has exactly 1755 canonical flops with weights summing to 22100', () => {
-    expect(ALL_CANONICAL_FLOPS.length).toBe(1755);
-    expect(ALL_CANONICAL_FLOPS.reduce((s, f) => s + f.weight, 0)).toBe(22100);
-    expect(new Set(ALL_CANONICAL_FLOPS.map((f) => f.key)).size).toBe(1755);
+    expect(FLOPS.length).toBe(1755);
+    expect(FLOPS.reduce((s, f) => s + f.weight, 0)).toBe(22100);
+    expect(new Set(FLOPS.map((f) => f.key)).size).toBe(1755);
   });
 
   it('weights match suit-pattern counts', () => {
-    const w = (s: string): number => ALL_CANONICAL_FLOPS.find((f) => f.key === canonicalFlopKey(flop(s)))!.weight;
+    const w = (s: string): number => FLOPS.find((f) => f.key === canonicalFlopKey(flop(s)))!.weight;
     expect(w('A72r')).toBe(24);
     expect(w('A72m')).toBe(4);
     expect(w('AhKs8h')).toBe(12);
@@ -56,7 +53,7 @@ describe('canonical flops', () => {
   it('canonical form is invariant to suit relabelling and card order', () => {
     const rng = mulberry32(7);
     for (let i = 0; i < 2000; i++) {
-      const cards = randomFlop(rng);
+      const cards = shuffle(rng, Array.from({ length: 52 }, (_, c) => c)).slice(0, 3);
       const p = SUIT_PERMS[i % 24];
       const moved = [cards[2], cards[0], cards[1]].map((c) => makeCard(rankOf(c), p[suitOf(c)]));
       expect(canonicalFlopKey(moved)).toBe(canonicalFlopKey(cards));
@@ -86,66 +83,6 @@ describe('canonical flops', () => {
       expect(f.some((c) => dead.includes(c))).toBe(false);
     }
     expect(randomRawFlopOfCanonical(canonicalFlop(parseCards('AsAhAd')), rng, parseCards('AcAs'))).toBeNull();
-  });
-
-  it('randomFlop deals flops with natural frequencies, by type and around dead cards', () => {
-    const rng = mulberry32(1);
-    const freq = boardTypeFrequencies();
-    const counts = Object.fromEntries(BOARD_TYPE_IDS.map((t) => [t, 0])) as Record<BoardTypeId, number>;
-    const N = 40000;
-    for (let i = 0; i < N; i++) counts[classifyFlop(randomFlop(rng))]++;
-    for (const t of BOARD_TYPE_IDS) expect(Math.abs(counts[t] / N - freq[t])).toBeLessThan(0.006);
-
-    for (const t of BOARD_TYPE_IDS) {
-      for (let i = 0; i < 20; i++) {
-        const dead = parseCards('AsKd');
-        const f = randomFlop(rng, t, dead);
-        expect(classifyFlop(f)).toBe(t);
-        expect(f.some((c) => dead.includes(c))).toBe(false);
-        expect(new Set(f).size).toBe(3);
-      }
-    }
-  });
-});
-
-describe('flop features', () => {
-  it('reads suit pattern, pairing and ranks', () => {
-    const f = flopFeatures(flop('AhKs8h'));
-    expect(f.ranks).toEqual([12, 11, 6]);
-    expect(f.highCard).toBe(12);
-    expect(f.suitPattern).toBe('twotone');
-    expect(f.broadwayCount).toBe(2);
-    expect(f.wheelCount).toBe(1);
-    expect(flopFeatures(flop('A72r')).suitPattern).toBe('rainbow');
-    expect(flopFeatures(flop('A72m')).suitPattern).toBe('monotone');
-    expect(flopFeatures(flop('7s7h2d')).paired).toBe(true);
-    expect(flopFeatures(flop('2s2h2d')).trips).toBe(true);
-    expect(flopFeatures(flop('K72r')).gaps).toEqual([6, 5]);
-  });
-
-  it('counts straights possible with two hole cards', () => {
-    expect(flopFeatures(flop('987r')).straightsPossible).toBe(3);
-    expect(flopFeatures(flop('865r')).straightsPossible).toBe(2);
-    expect(flopFeatures(flop('K72r')).straightsPossible).toBe(0);
-    expect(flopFeatures(flop('A54r')).straightsPossible).toBe(1);
-    expect(flopFeatures(flop('AKQr')).straightsPossible).toBe(1);
-    expect(flopFeatures(flop('7s7h6d')).straightsPossible).toBe(0);
-  });
-
-  it('measures straight-draw density', () => {
-    expect(flopFeatures(flop('K72r')).straightDrawPairs).toBe(0);
-    expect(flopFeatures(flop('987r')).straightDrawPairs).toBeGreaterThan(10);
-    // 9-8-x: T7/76/JT give open-enders, 6x/Jx gutshot combos do not count
-    expect(straightDrawPairs((1 << 7) | (1 << 6) | (1 << 0))).toBeGreaterThanOrEqual(3);
-  });
-
-  it('separates static from dynamic boards', () => {
-    expect(flopFeatures(flop('K72r')).texture).toBe('static');
-    expect(flopFeatures(flop('A72r')).texture).toBe('static');
-    expect(flopFeatures(flop('7s7h2d')).texture).toBe('static');
-    expect(flopFeatures(flop('K72t')).texture).toBe('dynamic');
-    expect(flopFeatures(flop('987r')).texture).toBe('dynamic');
-    expect(flopFeatures(flop('A54r')).texture).toBe('dynamic');
   });
 });
 
@@ -219,7 +156,7 @@ describe('board types', () => {
       seen.add(t);
       expect(classifyFlop([f[1], f[2], f[0]])).toBe(t);
     }
-    for (const c of ALL_CANONICAL_FLOPS) expect(c.type).toBe(classifyFlop(c.cards));
+    for (const c of FLOPS) expect(c.type).toBe(classifyFlop(c.cards));
     expect(seen.size).toBe(BOARD_TYPE_IDS.length);
     // equal canonical key => equal type
     const typeByKey = new Map<number, BoardTypeId>();
@@ -235,7 +172,7 @@ describe('board types', () => {
     const freq = boardTypeFrequencies();
     const lines = BOARD_TYPE_IDS.map(
       (t) =>
-        `${t.padEnd(26)} ${(freq[t] * 100).toFixed(2).padStart(5)}%  ${String(Math.round(freq[t] * 22100)).padStart(5)} raw  ${String(canonicalFlopsOfType(t).length).padStart(4)} canonical`,
+        `${t.padEnd(26)} ${(freq[t] * 100).toFixed(2).padStart(5)}%  ${String(Math.round(freq[t] * 22100)).padStart(5)} raw  ${String(FLOPS.filter((f) => f.type === t).length).padStart(4)} canonical`,
     );
     console.log('Board type distribution (raw-flop frequency):\n' + lines.join('\n'));
     expect(Object.values(freq).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
@@ -244,7 +181,7 @@ describe('board types', () => {
       else expect(freq[t]).toBeGreaterThanOrEqual(0.015);
       expect(freq[t]).toBeLessThan(0.1);
     }
-    expect(canonicalFlopsOfType('trips').length).toBe(13);
+    expect(FLOPS.filter((f) => f.type === 'trips').length).toBe(13);
   });
 
   it('classifyFlop is fast', () => {
@@ -313,17 +250,5 @@ describe('turn classification', () => {
     expect(tags('9s8h7d', '6c').tags).toContain('four_straight');
     expect(tags('Ks7h2d', 'Qc').tags).not.toContain('straight_completes');
     expect(tags('Ks7h2d', '8c').tags).toContain('blank');
-  });
-  it('turn board features', () => {
-    const f = turnBoardFeatures(parseCards('Kh7h2h9h'));
-    expect(f.fourFlush).toBe(true);
-    expect(f.flushPossible).toBe(true);
-    const g = turnBoardFeatures(parseCards('9s8h7d6c'));
-    expect(g.fourStraight).toBe(true);
-    expect(g.straightsPossible).toBeGreaterThan(2);
-    const h = turnBoardFeatures(parseCards('KsKh7s7c'));
-    expect(h.twoPair).toBe(true);
-    expect(h.flushDraws).toBe(1);
-    expect(turnBoardFeatures(parseCards('Ks7h2d3c')).paired).toBe(false);
   });
 });

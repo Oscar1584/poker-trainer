@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Mode, SessionOptions, Style } from '../../session/types';
 import type { Module, Seat } from '../../strategy/types';
 import { ChipSelect, Seg, shortcutsBlocked } from '../components/Controls';
+import { OfflineNote } from '../components/OfflineBoards';
 import { SyncChip } from '../components/SyncChip';
 import { dataVersion, type TodayStats, todayStats } from '../data';
 import { fmtBB, lossTrendDirection } from '../format';
 import { MODULES, TRAINED_SEATS, loadBoardTypes } from '../names';
 import { navigate } from '../router';
-import { availableModules, createSessionController, preloadSessionEngine } from '../session-adapter';
+import { preloadSession, startSession } from '../session-adapter';
 import { sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
 
 const POSTFLOP: Module[] = ['flop', 'turn', 'hand'];
@@ -26,7 +27,6 @@ export function Home() {
   const [style, setStyle] = useState<Style>(settings.defaultStyle);
   // Guided questions can give the answer away, so Rated always plays the Default ('quick') style.
   const effectiveStyle: Style = mode === 'rated' ? 'quick' : style;
-  const [available, setAvailable] = useState<Module[]>([]);
   const [boardTypes, setBoardTypes] = useState<{ id: string; name: string }[]>([]);
   const [stats, setStats] = useState<TodayStats | null | 'error'>(null);
   const [starting, setStarting] = useState(false);
@@ -40,13 +40,8 @@ export function Home() {
       sessionStore.set(null);
     }
     mounted.current = true;
-    preloadSessionEngine();
+    preloadSession();
     void import('./Session').catch(() => undefined);
-    void availableModules().then(m => mounted.current && setAvailable(m), () => {
-      if (mounted.current) toast('Could not load training options. Check your connection.', {
-        timeout: 0, action: { label: 'Reload', run: () => location.reload() },
-      });
-    });
     void loadBoardTypes().then(bt => mounted.current && setBoardTypes(bt), () => undefined);
     return () => { mounted.current = false; };
   }, []);
@@ -60,12 +55,12 @@ export function Home() {
     return () => { active = false; };
   }, [version]);
 
-  const modules = settings.modules.filter((m): m is Module => available.includes(m as Module));
-  const effectiveModules: Module[] = modules.length ? modules : available.includes('flop') ? ['flop'] : available.slice(0, 1);
+  const modules = settings.modules.filter((m): m is Module => MODULES.some((x) => x.id === m));
+  const effectiveModules: Module[] = modules.length ? modules : ['flop'];
   const showBoards = effectiveModules.some((m) => POSTFLOP.includes(m));
 
   const start = async () => {
-    if (starting || !available.length) return;
+    if (starting) return;
     setStarting(true);
     const options: SessionOptions = {
       mode,
@@ -75,12 +70,12 @@ export function Home() {
       boardTypes: showBoards && settings.boardTypes.length ? settings.boardTypes : undefined,
     };
     try {
-      const { controller, demo } = await createSessionController(options);
+      const controller = await startSession(options);
       if (!mounted.current) {
         await controller.end();
         return;
       }
-      sessionStore.set({ controller, demo, options, startedAt: Date.now() });
+      sessionStore.set({ controller, options, startedAt: Date.now() });
       navigate('session');
     } catch (err) {
       console.error(err);
@@ -113,8 +108,8 @@ export function Home() {
       </div>
 
       <section class="panel start-panel">
-        <button class="btn primary start-btn" onClick={() => void start()} disabled={starting || !available.length}>
-          {starting || !available.length ? <span class="spinner light" aria-label="Starting" /> : 'Start'}
+        <button class="btn primary start-btn" onClick={() => void start()} disabled={starting}>
+          {starting ? <span class="spinner light" aria-label="Starting" /> : 'Start'}
         </button>
 
         <div class="setup">
@@ -173,12 +168,7 @@ export function Home() {
                 label="Module"
                 selected={modules}
                 onChange={(v) => updateSettings({ modules: exclusiveHand(modules, v) })}
-                options={MODULES.map((m) => ({
-                  id: m.id,
-                  label: m.label,
-                  disabled: !available.includes(m.id),
-                  note: !available.length || available.includes(m.id) ? undefined : 'coming soon',
-                }))}
+                options={MODULES}
               />
             </div>
             {effectiveModules.includes('hand') && <p class="note">Full hand plays whole hands from your seat: preflop, flop and turn, with every decision graded.</p>}
@@ -200,6 +190,7 @@ export function Home() {
             )}
           </div>
         </details>
+        <OfflineNote />
       </section>
 
       <TodayPanel stats={stats} />

@@ -9,11 +9,13 @@ import type { Seat } from '../strategy/types';
 import { turnConceptTag } from './concepts';
 
 /*
- * Dealing from the solved flops: when solver data is installed, postflop spots and full hands are
- * dealt only on flops (and turn cards) that have solver answers. Board types keep their natural
- * frequency; within a type the solved flops (sampled by raw-flop share) are dealt evenly, each as
- * a random suit version.
+ * Postflop spots and full hands are dealt only on flops and turn cards with solver answers. Board
+ * types keep their natural frequency; within a type the solved flops are dealt evenly, each as a
+ * random suit version.
  */
+
+/** Id of a solved board: the same flop is solved separately for each opener. */
+export const boardId = (opener: string, canon: string): string => `${opener}/${canon}`;
 
 export interface SolvedDeck {
   /** Board types with at least one solved flop. */
@@ -26,27 +28,21 @@ export interface SolvedDeck {
   randomTurn(flop: readonly Card[], rng: Rng, dead?: readonly Card[]): Card | null;
 }
 
-const decks = new Map<string, Promise<SolvedDeck | null>>();
+const decks = new Map<string, SolvedDeck>();
 
-export function clearSolvedDecks(): void {
-  decks.clear();
-}
-
-/** The solved flops for an opener, or null when there is no solver data for it. */
-export function solvedDeck(depth: number, opener: Seat): Promise<SolvedDeck | null> {
-  const key = `${depth}|${opener}`;
-  let d = decks.get(key);
-  if (!d) {
-    d = solverIndex().then((idx) => {
-      const flops = idx && idx.depth === depth ? idx.flops[opener] : undefined;
-      return flops && Object.keys(flops).length ? makeDeck(flops) : null;
-    }).catch(() => null);
-    decks.set(key, d);
-    void d.then(deck => {
-      if (!deck && decks.get(key) === d) decks.delete(key);
-    });
-  }
-  return d;
+/**
+ * The solved flops for an opener, or only the ones in `saved` (board ids) when that is given. Null
+ * when there are none. The full deck is kept per data set.
+ */
+export async function solvedDeck(depth: number, opener: Seat, saved?: ReadonlySet<string> | null): Promise<SolvedDeck | null> {
+  const idx = await solverIndex();
+  const flops = Object.entries((idx.depth === depth && idx.flops[opener]) || {}).filter(([canon]) => !saved || saved.has(boardId(opener, canon)));
+  if (!flops.length) return null;
+  if (saved) return makeDeck(Object.fromEntries(flops));
+  const key = `${idx.dataVersion}|${opener}`;
+  const deck = decks.get(key) ?? makeDeck(Object.fromEntries(flops));
+  decks.set(key, deck);
+  return deck;
 }
 
 export function makeDeck(flops: Record<string, string[]>): SolvedDeck {

@@ -18,6 +18,7 @@ import {
   RELEARN_MIN_GAP,
 } from '../src/spots/select';
 import type { Grade, StrategyResult } from '../src/strategy/types';
+import { preflopStrategy } from '../src/strategy/preflop';
 
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
 const ctx = { device: 'test', sessionId: 's1', contentVersion: 'test' };
@@ -108,13 +109,14 @@ describe('practice plan', () => {
 
 describe('practice queue', () => {
   const gen: GeneratedSpot = { spot, conceptKey: 'pf_rfi|BTN|offsuit_broadway' };
+  const result = preflopStrategy(spot);
 
   it('puts the exact spot back 5-10 spots later with weight 0', () => {
     for (let seed = 0; seed < 50; seed++) {
       const keys = Array.from({ length: 20 }, (_, i) => ({ conceptKey: `k${i}`, variant: 'new' as const }));
       const q = new PracticeQueue(keys, mulberry32(seed));
       q.next(); // shown and answered wrong
-      const gap = q.requeueExact(gen.conceptKey, gen);
+      const gap = q.requeueExact(gen.conceptKey, gen, result);
       expect(gap).toBeGreaterThanOrEqual(RELEARN_MIN_GAP);
       expect(gap).toBeLessThanOrEqual(RELEARN_MAX_GAP);
       let pos = 0;
@@ -125,7 +127,7 @@ describe('practice queue', () => {
       }
       expect(item).not.toBeNull();
       expect(pos + 1).toBe(gap); // the repeat is the gap-th spot after the mistake
-      expect(item!.repeat!.generated).toBe(gen); // exactly the same spot object
+      expect(item!.repeat).toMatchObject({ generated: gen, result }); // exactly the same spot and answer
       expect(weightFor('practice', item!.variant)).toBe(0);
     }
   });
@@ -133,13 +135,13 @@ describe('practice queue', () => {
   it('goes to the end when fewer spots are left, and stops after repeated misses', () => {
     const q = new PracticeQueue([{ conceptKey: 'a', variant: 'new' }], rngFromString('x'));
     q.next();
-    q.requeueExact('a', gen);
+    q.requeueExact('a', gen, result);
     expect(q.length).toBe(1);
     const it = q.next()!;
     expect(it.variant).toBe('relearn_exact');
-    expect(q.requeueExact('a', gen, undefined, it.repeat!.repeats)).toBeGreaterThan(0);
+    expect(q.requeueExact('a', gen, result, it.repeat!.repeats)).toBeGreaterThan(0);
     const again = q.next()!;
-    expect(q.requeueExact('a', gen, undefined, again.repeat!.repeats)).toBe(-1);
+    expect(q.requeueExact('a', gen, result, again.repeat!.repeats)).toBe(-1);
   });
 
   it('can append more new concepts (continue past the daily limit)', () => {
@@ -185,14 +187,13 @@ describe('rated mode', () => {
 });
 
 describe('instructiveness', () => {
-  const res = (evs: number[], source: StrategyResult['source'] = 'model-v1'): StrategyResult => ({
+  const res = (evs: number[], source: StrategyResult['source'] = 'solver'): StrategyResult => ({
     spotId: 'x',
     node: 'flop_cbet',
     actions: evs.map((ev, i) => ({ id: `a${i}`, action: { kind: 'check' }, label: '', ev, freq: 0 })),
     bestId: 'a0',
     confidence: 'standard',
     facts: {},
-    reasons: [],
     source,
     contentVersion: 'test',
   });

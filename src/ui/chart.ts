@@ -92,11 +92,6 @@ export function spreadIndices(n: number, max: number): number[] {
   return out;
 }
 
-/** Downsample a long series to at most `max` points, keeping the first and last. */
-export function downsample<T>(xs: readonly T[], max: number): T[] {
-  return spreadIndices(xs.length, max).map((i) => xs[i]);
-}
-
 /** Tick label: drops pointless decimals ("1500", "2.5", "0.25"). */
 export function tickLabel(v: number, step: number): string {
   let digits = 0;

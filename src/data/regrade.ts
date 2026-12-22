@@ -1,14 +1,20 @@
 /**
- * Re-grading: when the content changes (a range correction, a model update, solver EVs later),
- * past decisions are graded again with the current strategy. Stored events are never modified
- * (the log is append-only); this module returns the new values, and deriveState uses them through
- * its `regrade` option. Results are cached in the db 'cache' store per event and content version,
- * so the strategy runs once per decision per content version.
+ * Re-grading: when the content changes (a range correction, new solver data), past decisions are
+ * graded again with the current strategy. Stored events are never modified (the log is
+ * append-only); the new values live in the db 'cache' store, one row per event and content version,
+ * and deriveState reads them through its `regrade` option.
+ *
+ * - `regradeAll` does the work (the strategy runs once per decision per content version).
+ * - `storedRegrades` is the cheap read path every screen, export and session uses: it never runs
+ *   the strategy.
+ *
+ * A spot the solver has no answer for (UnsolvedSpotError) is final for this content version: it is
+ * stored, and the original grade stands. Any other strategy error (offline, download failed) is
+ * not stored, so the next run tries again.
  */
 import version from '../../content/version.json';
 import type { GradedValues } from '../learn/derive';
-import { getStrategy as currentStrategy } from '../strategy';
-import { gradeAction as currentGrade } from '../strategy/grade';
+import { UnsolvedSpotError } from '../strategy/errors';
 import type { ActionId, GradeResult, Spot, StrategyResult } from '../strategy/types';
 import { allEvents, openDb } from './db';
 import { isEvent, type DecisionEvent } from './events';
@@ -43,13 +49,16 @@ export interface RegradeReport {
   checked: number;
   /** Decisions whose grade, EV loss or best action changed. */
   changed: RegradeChangeEntry[];
-  /** Decisions that could not be re-graded (e.g. the chosen option no longer exists); stored values stand. */
+  /** Decisions with no new grade for good (unsolved spot, chosen option gone): the original grade stands. */
+  kept: number;
+  /** Decisions the strategy could not answer this time (offline, download failed); a later run retries them. */
   failed: { id: string; error: string }[];
   /** New values per event id, for every decision checked (changed or not). */
   results: Map<string, GradedValues>;
 }
 
-type CachedRegrade = { g: GradedValues } | { fail: string };
+/** What is stored for one decision. `kept` rows (and the older `fail` rows) mean: no new grade, final. */
+type CachedRegrade = { g: GradedValues } | { kept: string };
 
 export const regradeCacheKey = (eventId: string, contentVersion: string): string => `regrade:${contentVersion}:${eventId}`;
 
@@ -69,26 +78,42 @@ function yieldToUi(): Promise<void> {
 
 const storedValues = (e: DecisionEvent): GradedValues => ({ grade: e.grade, evLoss: Math.max(0, e.evLoss), bestId: e.bestId });
 
+const isUnsolved = (err: unknown): boolean => err instanceof UnsolvedSpotError;
+
+/** Distinct decisions: those to re-grade (written under another version, or all when forced) and the total. */
+function decisionsToGrade(events: readonly unknown[], cv: string, force = false): { todo: DecisionEvent[]; total: number } {
+  const seen = new Set<string>();
+  const todo: DecisionEvent[] = [];
+  for (const e of events) {
+    if (!isEvent(e) || e.kind !== 'decision' || seen.has(e.id)) continue;
+    seen.add(e.id);
+    if (force || e.contentVersion !== cv) todo.push(e);
+  }
+  return { todo, total: seen.size };
+}
+
+/** Records one stored outcome: the new values (and whether they differ) or "kept". */
+function tally(e: DecisionEvent, entry: CachedRegrade, into: Pick<RegradeReport, 'results' | 'changed'>): boolean {
+  if (!('g' in entry)) return false;
+  into.results.set(e.id, entry.g);
+  const before = storedValues(e);
+  if (!sameGraded(before, entry.g)) into.changed.push({ id: e.id, spotId: e.spot.id, before, after: entry.g });
+  return true;
+}
+
 /**
  * Grades every stored decision written under another content version (all of them when forced)
  * with the current strategy, and lists what changed.
  */
 export async function regradeAll(deps: RegradeDeps = {}): Promise<RegradeReport> {
   const cv = deps.contentVersion ?? CURRENT_CONTENT_VERSION;
-  const getStrategy = deps.getStrategy ?? currentStrategy;
-  const grade = deps.gradeAction ?? currentGrade;
+  const getStrategy = deps.getStrategy ?? (await import('../strategy')).getStrategy;
+  const grade = deps.gradeAction ?? (await import('../strategy/grade')).gradeAction;
   const useCache = deps.useCache ?? true;
   const events = deps.events ?? (await allEvents(deps.dbName));
+  const { todo } = decisionsToGrade(events, cv, deps.force);
 
-  const seen = new Set<string>();
-  const todo: DecisionEvent[] = [];
-  for (const e of events) {
-    if (!isEvent(e) || e.kind !== 'decision' || seen.has(e.id)) continue;
-    seen.add(e.id);
-    if (deps.force || e.contentVersion !== cv) todo.push(e);
-  }
-
-  const report: RegradeReport = { contentVersion: cv, checked: 0, changed: [], failed: [], results: new Map() };
+  const report: RegradeReport = { contentVersion: cv, checked: 0, changed: [], kept: 0, failed: [], results: new Map() };
   // Exact repeats share a spot: compute its strategy once per run.
   const strategies = new Map<string, Promise<StrategyResult>>();
   const cached = useCache && !deps.force ? await readCache(todo.map((e) => regradeCacheKey(e.id, cv)), deps.dbName) : [];
@@ -97,7 +122,6 @@ export async function regradeAll(deps: RegradeDeps = {}): Promise<RegradeReport>
 
   for (let i = 0; i < todo.length; i++) {
     const e = todo[i];
-    const key = regradeCacheKey(e.id, cv);
     let entry: CachedRegrade | undefined = cached[i];
     if (!entry) {
       let result: StrategyResult | null = null;
@@ -110,32 +134,24 @@ export async function regradeAll(deps: RegradeDeps = {}): Promise<RegradeReport>
         result = await p;
       } catch (err) {
         strategies.delete(e.spot.id);
-        // The strategy could not run (module not built yet, offline chunk load, worker timeout):
-        // not cached, so the next run tries again.
-        entry = { fail: err instanceof Error ? err.message : String(err) };
+        const message = err instanceof Error ? err.message : String(err);
+        if (isUnsolved(err)) entry = { kept: message };
+        else report.failed.push({ id: e.id, error: message });
       }
-      if (e.source === 'solver' && result?.source === 'model-v1') {
-        // Offline fallback is useful for new drills, but must not replace a recorded solver grade.
-        entry = { fail: 'Solver data unavailable. Try again when connected.' };
-      } else if (result) {
+      if (result) {
         try {
           const g = grade(result, e.chosen, e.spot.pot);
           entry = { g: { grade: g.grade, evLoss: Math.max(0, g.evLoss), bestId: g.bestId } };
         } catch (err) {
-          // Deterministic for this content version (e.g. the chosen option no longer exists).
-          entry = { fail: err instanceof Error ? err.message : String(err) };
+          // Final for this content version (e.g. the chosen option no longer exists).
+          entry = { kept: err instanceof Error ? err.message : String(err) };
         }
-        if (useCache) pending.push({ key, value: entry });
       }
+      if (entry && useCache) pending.push({ key: regradeCacheKey(e.id, cv), value: entry });
     }
-    entry ??= { fail: 'no strategy result' };
-    if ('g' in entry) {
-      report.checked++;
-      report.results.set(e.id, entry.g);
-      const before = storedValues(e);
-      if (!sameGraded(before, entry.g)) report.changed.push({ id: e.id, spotId: e.spot.id, before, after: entry.g });
-    } else {
-      report.failed.push({ id: e.id, error: entry.fail });
+    if (entry) {
+      if (tally(e, entry, report)) report.checked++;
+      else report.kept++;
     }
     deps.onProgress?.(i + 1, todo.length);
     // Save progress now and then (an interrupted run resumes from the cache) and give the UI a
@@ -177,18 +193,32 @@ async function writeCache(entries: readonly { key: string; value: CachedRegrade 
   await Promise.all([...entries.map((e) => tx.store.put(e)), tx.done]);
 }
 
-/** A synchronous re-grade lookup for deriveState's `regrade` option, from a finished report. */
-export function regraderFrom(report: Pick<RegradeReport, 'results'>): (event: DecisionEvent) => GradedValues | null {
-  return (event) => report.results.get(event.id) ?? null;
+export interface StoredRegrades {
+  contentVersion: string;
+  /** Distinct decisions in the log. */
+  decisions: number;
+  /** Stored new values per event id (changed or not). */
+  results: Map<string, GradedValues>;
+  changed: RegradeChangeEntry[];
+  /** Decisions whose original grade stands for good. */
+  kept: number;
+  /** Decisions written under another version with no stored result yet. */
+  outstanding: number;
+  /** For deriveState's `regrade` option. */
+  regrade: (event: DecisionEvent) => GradedValues | null;
 }
 
-/**
- * Runs regradeAll (cached) and returns the function to pass as deriveState's `regrade` option,
- * together with the report (the "what changed" list).
- */
-export async function loadRegrader(
-  deps: RegradeDeps = {},
-): Promise<{ regrade: (event: DecisionEvent) => GradedValues | null; report: RegradeReport }> {
-  const report = await regradeAll(deps);
-  return { regrade: regraderFrom(report), report };
+/** The re-grades stored for the current content version. Reads the db only; never runs the strategy. */
+export async function storedRegrades(events: readonly unknown[], dbName?: string, contentVersion = CURRENT_CONTENT_VERSION): Promise<StoredRegrades> {
+  const { todo, total } = decisionsToGrade(events, contentVersion);
+  const rows = await readCache(todo.map((e) => regradeCacheKey(e.id, contentVersion)), dbName);
+  const out = { results: new Map<string, GradedValues>(), changed: [] as RegradeChangeEntry[] };
+  let kept = 0;
+  let outstanding = 0;
+  todo.forEach((e, i) => {
+    const row = rows[i];
+    if (!row) outstanding++;
+    else if (!tally(e, row, out)) kept++;
+  });
+  return { contentVersion, decisions: total, ...out, kept, outstanding, regrade: (event) => out.results.get(event.id) ?? null };
 }

@@ -192,9 +192,6 @@ export function evalLayers(a: number, p2: number, p3: number, p4: number): numbe
   return PAIR_BASE + hi * 220 + KICK3[squeeze(a ^ (1 << hi), hi)];
 }
 
-/** Strength of a flush suit's rank mask if it holds 5+ ranks (else 0). */
-export const flushStrength = (suitMask: number): number => (POP[suitMask] >= 5 ? FLUSH[suitMask] : 0);
-
 /** Rank mask of the cards of one suit. */
 function suitMask(cards: ArrayLike<Card>, n: number, suit: number): number {
   let m = 0;

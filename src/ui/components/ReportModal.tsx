@@ -6,7 +6,7 @@ import { Modal } from './Controls';
 
 /**
  * Report a problem: the player writes it, checks exactly what will be sent, then sends it. A sent
- * report becomes a public GitHub issue within about an hour. "Open on GitHub instead" fills in a new
+ * report becomes a public GitHub issue. "Open on GitHub instead" fills in a new
  * issue in the browser, for players with a GitHub account or when sending isn't possible.
  */
 export default function ReportModal({ feedback, onClose }: { feedback?: Feedback | null; onClose: () => void }) {
@@ -42,7 +42,7 @@ export default function ReportModal({ feedback, onClose }: { feedback?: Feedback
   if (step === 'sent')
     return (
       <Modal key="sent" title="Thanks for the report" onClose={onClose}>
-        <p>It will appear as a public issue on the project's GitHub page within about an hour, where anyone can help with it.</p>
+        <p>It will appear as a public issue on the project's GitHub page, where anyone can help with it.</p>
         <div class="row modal-actions">
           <a class="btn ghost" href={ISSUES_URL} target="_blank" rel="noopener noreferrer">
             See the issues

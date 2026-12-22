@@ -73,14 +73,20 @@ export function bucketOf(hole: readonly [Card, Card], board: readonly Card[]): s
   return 'hands with nothing';
 }
 
+const nameCache = new WeakMap<PreparedBoard, string[]>();
+/** bucketOf for a combo index, cached per board. */
+export function bucketName(prep: PreparedBoard, board: readonly Card[], combo: number): string {
+  let names = nameCache.get(prep);
+  if (!names) nameCache.set(prep, (names = []));
+  return (names[combo] ??= bucketOf(COMBO_CARDS[combo], board));
+}
+
 /**
  * Groups of a range (1326 weights, same suits as `board`), largest first. Combos holding a hero
  * card are left out. The hero's equity is computed for the first `withEq` groups.
  */
 export function describeRange(prep: PreparedBoard, weights: Float64Array, board: readonly Card[], heroCombo: number, withEq = 4): Bucket[] {
   const [ha, hb] = COMBO_CARDS[heroCombo];
-  let names = bucketCache.get(prep);
-  if (!names) bucketCache.set(prep, (names = []));
   const vs = withEq ? heroVsEach(prep, heroCombo) : undefined;
   const equitySum = new Map<string, number>();
   const share = new Map<string, number>();
@@ -91,7 +97,7 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
     const [x, y] = COMBO_CARDS[c];
     if (x === ha || x === hb || y === ha || y === hb) continue;
     if (vs && !Number.isFinite(vs[c])) continue;
-    const name = names[c] ??= bucketOf([x, y], board);
+    const name = bucketName(prep, board, c);
     if (vs) equitySum.set(name, (equitySum.get(name) ?? 0) + w * vs[c]);
     share.set(name, (share.get(name) ?? 0) + w);
     total += w;
@@ -106,7 +112,6 @@ export function describeRange(prep: PreparedBoard, weights: Float64Array, board:
 }
 
 // One sweep per board and hero hand: the hero's equity against every single combo.
-const bucketCache = new WeakMap<PreparedBoard, string[]>();
 const vsCache = new WeakMap<PreparedBoard, Map<number, Float64Array>>();
 export function heroVsEach(prep: PreparedBoard, heroCombo: number): Float64Array {
   let m = vsCache.get(prep);

@@ -17,9 +17,9 @@
  * only when sync is configured and someone is signed in or signing in.
  */
 import type { FirebaseOptions } from 'firebase/app';
-import type { Auth } from 'firebase/auth';
+import type { Auth, UserCredential } from 'firebase/auth';
 import type { Firestore, QueryConstraint } from 'firebase/firestore/lite';
-import { appendEvents, getDeviceId, getMeta, markSynced, setMeta, unsyncedEvents, unsyncedIds, type StoredEvent } from './db';
+import { appendEvents, getDeviceId, getMeta, markSynced, queueAllEvents, setMeta, unsyncedEvents, unsyncedIds, type StoredEvent } from './db';
 import { firebaseConfig } from './firebase-config';
 
 // --- Engine ------------------------------------------------------------------------------------
@@ -112,6 +112,8 @@ export function compareCursor(a: SyncCursor, b: SyncCursor): number {
 
 export const cursorKey = (uid: string): string => `sync.cursor:${uid}`;
 const fillKey = (uid: string): string => `sync.docs:${uid}`;
+/** The account the outbox belongs to: an event that left it is stored in that account only. */
+const OUTBOX_ACCOUNT = 'sync.account';
 
 /** Fill of the part a device is currently writing for one day. */
 interface DayFill {
@@ -237,8 +239,18 @@ export async function pullRemote(env: SyncEnv): Promise<number> {
   return pulled;
 }
 
+/** Queues the whole history when this device moves to another account, which has none of it yet. */
+async function claimOutbox({ uid, dbName }: SyncEnv): Promise<void> {
+  const account = await getMeta<string>(OUTBOX_ACCOUNT, dbName);
+  if (account === uid) return;
+  // Devices that synced before the account was recorded have a cursor for it.
+  if (account !== undefined || !(await getMeta(cursorKey(uid), dbName))) await queueAllEvents(dbName);
+  await setMeta(OUTBOX_ACCOUNT, uid, dbName);
+}
+
 /** One sync round: push the outbox, then pull what other devices wrote. */
 export async function syncOnce(env: SyncEnv): Promise<SyncResult> {
+  await claimOutbox(env);
   const pushed = await pushOutbox(env);
   const pulled = await pullRemote(env);
   return { pushed, pulled };
@@ -260,6 +272,11 @@ interface Fb {
   auth: Auth;
   db: Firestore;
   signInWithEmailAndPassword: typeof import('firebase/auth').signInWithEmailAndPassword;
+  createUserWithEmailAndPassword: typeof import('firebase/auth').createUserWithEmailAndPassword;
+  sendPasswordResetEmail: typeof import('firebase/auth').sendPasswordResetEmail;
+  reauthenticateWithCredential: typeof import('firebase/auth').reauthenticateWithCredential;
+  EmailAuthProvider: typeof import('firebase/auth').EmailAuthProvider;
+  deleteUser: typeof import('firebase/auth').deleteUser;
   signOut: typeof import('firebase/auth').signOut;
   doc: typeof import('firebase/firestore/lite').doc;
   setDoc: typeof import('firebase/firestore/lite').setDoc;
@@ -285,8 +302,14 @@ async function importApp() {
 }
 
 async function importAuth() {
-  const { initializeAuth, indexedDBLocalPersistence, signInWithEmailAndPassword, signOut } = await import('firebase/auth');
-  return { initializeAuth, indexedDBLocalPersistence, signInWithEmailAndPassword, signOut };
+  const {
+    initializeAuth, indexedDBLocalPersistence, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail,
+    reauthenticateWithCredential, EmailAuthProvider, deleteUser, signOut,
+  } = await import('firebase/auth');
+  return {
+    initializeAuth, indexedDBLocalPersistence, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail,
+    reauthenticateWithCredential, EmailAuthProvider, deleteUser, signOut,
+  };
 }
 
 async function importFirestore() {
@@ -300,9 +323,10 @@ async function importFirebase(config: FirebaseOptions): Promise<Fb> {
   const app = appMod.getApps().find(app => app.name === '[DEFAULT]') ?? appMod.initializeApp(config);
   // initializeAuth (not getAuth) with no popup/redirect resolver keeps the bundle small and works
   // in an installed iOS web app; the session is kept in IndexedDB.
-  const auth = authMod.initializeAuth(app, { persistence: authMod.indexedDBLocalPersistence });
+  const { initializeAuth, indexedDBLocalPersistence, ...authFns } = authMod;
+  const auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
   const { getFirestore, ...rest } = fs;
-  return { auth, db: getFirestore(app), signInWithEmailAndPassword: authMod.signInWithEmailAndPassword, signOut: authMod.signOut, ...rest };
+  return { auth, db: getFirestore(app), ...authFns, ...rest };
 }
 
 function loadFirebase(): Promise<Fb> {
@@ -364,8 +388,16 @@ export function syncErrorMessage(e: unknown): string {
     case 'auth/invalid-login-credentials':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-    case 'auth/invalid-email':
       return 'Wrong email or password.';
+    case 'auth/invalid-email':
+      return 'That email address does not look right.';
+    case 'auth/email-already-in-use':
+      return 'An account with that email already exists. Use Sign in instead.';
+    case 'auth/weak-password':
+      return 'That password is too weak. Use at least 8 characters.';
+    case 'auth/operation-not-allowed':
+    case 'auth/admin-restricted-operation':
+      return 'Creating accounts is turned off for this app.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Wait a few minutes and try again.';
     case 'auth/user-disabled':
@@ -375,8 +407,9 @@ export function syncErrorMessage(e: unknown): string {
     case 'deadline-exceeded':
       return 'Cannot reach the sync server. Check the connection.';
     case 'permission-denied':
-      return 'The sync server refused access. Check that the Firestore rules contain your account id (and, to reset synced data, that they allow deleting).';
+      return 'The sync server refused access. Sign out and sign in again. If it keeps happening, the Firestore rules of this app may be out of date.';
     case 'resource-exhausted':
+    case 'auth/quota-exceeded':
       return "Today's free sync quota is used up. Sync resumes tomorrow.";
     case 'unauthenticated':
       return 'Signed out. Sign in again to sync.';
@@ -484,15 +517,14 @@ export function onSyncStatus(cb: (s: SyncStatus) => void): () => void {
   };
 }
 
-export async function signIn(email: string, password: string): Promise<void> {
+/** Runs a sign-in or sign-up and makes its account the one sync uses, then starts a first sync. */
+async function startSession(authenticate: (fb: Fb) => Promise<UserCredential>, email: string): Promise<void> {
   if (!syncAvailable()) throw new Error('Sync is not set up in this build.');
   const epoch = ++authEpoch;
-  let fb: Fb;
   try {
-    fb = await loadFirebase();
-    const cred = await fb.signInWithEmailAndPassword(fb.auth, email.trim(), password);
+    const cred = await authenticate(await loadFirebase());
     if (epoch !== authEpoch) return;
-    setUser({ email: cred.user.email ?? email.trim(), uid: cred.user.uid });
+    setUser({ email: cred.user.email ?? email, uid: cred.user.uid });
   } catch (e) {
     throw new Error(syncErrorMessage(e));
   }
@@ -504,6 +536,28 @@ export async function signIn(email: string, password: string): Promise<void> {
   lastSync = previous;
   setStatus({ state: isOffline() ? 'offline' : 'idle', lastSync });
   void requestSync('manual');
+}
+
+export function signIn(email: string, password: string): Promise<void> {
+  const address = email.trim();
+  return startSession(fb => fb.signInWithEmailAndPassword(fb.auth, address, password), address);
+}
+
+/** Creates a new email and password account; the new account is signed in at once. */
+export function createAccount(email: string, password: string): Promise<void> {
+  const address = email.trim();
+  return startSession(fb => fb.createUserWithEmailAndPassword(fb.auth, address, password), address);
+}
+
+/** Emails a link to choose a new password. */
+export async function sendPasswordReset(email: string): Promise<void> {
+  if (!syncAvailable()) throw new Error('Sync is not set up in this build.');
+  try {
+    const fb = await loadFirebase();
+    await fb.sendPasswordResetEmail(fb.auth, email.trim());
+  } catch (e) {
+    throw new Error(syncErrorMessage(e));
+  }
 }
 
 export async function signOut(): Promise<void> {
@@ -624,6 +678,30 @@ export async function deleteRemoteLogs(expectedUid: string): Promise<number> {
     return await firestoreRemote(fb).deleteAllLogs(expectedUid);
   } catch (e) {
     throw new Error(syncErrorMessage(e));
+  }
+}
+
+/**
+ * Deletes the signed-in account and its synced logs from the server after checking the password.
+ * Progress stored on this device is kept. The logs go first, so a failure never leaves orphaned data.
+ */
+export async function deleteAccount(password: string): Promise<void> {
+  if (!syncAvailable() || !user) throw new Error('Sign in first.');
+  const { uid, email } = user;
+  await pauseSync();
+  try {
+    const fb = await loadFirebase();
+    await fb.auth.authStateReady();
+    const u = fb.auth.currentUser;
+    if (!u || u.uid !== uid) throw Object.assign(new Error('Signed out'), { code: 'unauthenticated' });
+    await fb.reauthenticateWithCredential(u, fb.EmailAuthProvider.credential(email, password));
+    await deleteRemoteLogs(uid);
+    await fb.deleteUser(u);
+    await signOut();
+  } catch (e) {
+    throw new Error(syncErrorMessage(e));
+  } finally {
+    resumeSync();
   }
 }
 

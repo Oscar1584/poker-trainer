@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { handClassOf } from '../../core/hands';
 import type { Feedback } from '../../session/types';
 import { RangesPanel } from '../components/RangesPanel';
+import type { Point } from '../../strategy/explanation';
 import { fmtBB, fmtLoss, fmtPct, fmtSigned } from '../format';
-import { checkBackUndervalued, confidenceForChoice } from '../../strategy/grade';
+import { confidenceForChoice } from '../../strategy/grade';
 import { GRADE_LABEL, actionColor, confidenceInfo, sourceLabel } from '../names';
 
 /** Grade, explanation, per-action table and the range grids for an answered spot. */
@@ -21,12 +22,11 @@ export function FeedbackPanel({
   setShowRanges: (v: boolean) => void;
 }) {
   const { grade, result, explanation: ex } = fb;
-  const confKey = confidenceForChoice(result, grade, fb.presented.spot.pot);
+  const confKey = confidenceForChoice(result, grade);
   const baseConf = confidenceInfo(confKey, result.source, grade.grade === 'mistake');
   // A borderline chart answer can still be graded a mistake: don't say "either is fine" then.
-  const conf = checkBackUndervalued(result, grade)
-    ? { label: baseConf.label, help: "Uncertain: the model doesn't count what a strong hand wins on later streets after checking back, so this check probably costs less than shown." }
-    : confKey === 'close' && grade.grade === 'mistake' && result.source !== 'solver'
+  const conf =
+    confKey === 'close' && grade.grade === 'mistake' && result.source === 'chart'
       ? { label: baseConf.label, help: 'Close: a borderline spot that small details can flip, but your choice is still outside the accepted answers.' }
       : baseConf;
   const [confOpen, setConfOpen] = useState(false);
@@ -72,6 +72,12 @@ export function FeedbackPanel({
 
       <p class="note">{sourceLabel(result)}{result.source === 'solver' && ' · You chose ' + result.actions.find(a => a.id === grade.chosen)?.label}</p>
       <p class="headline">{ex.headline}</p>
+      <Lesson point={ex.why} />
+      {ex.other && <Lesson point={ex.other} />}
+      <p class="takeaway">
+        <b>Remember: </b>
+        {ex.takeaway}
+      </p>
       <table class="data acts" aria-label="All options">
         <thead>
           <tr>
@@ -111,30 +117,10 @@ export function FeedbackPanel({
           })}
         </tbody>
       </table>
-      {ex.prose
-        ? ex.short.map((s, i) => (
-            <p key={i} class="coach">
-              {s}
-            </p>
-          ))
-        : ex.short.length > 0 && (
-            <ul class="bullets">
-              {ex.short.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ul>
-          )}
-      {ex.rule && (
-        <p class="rule">
-          <b>Next time · </b>
-          {ex.rule}
-        </p>
-      )}
-
       {ex.comparison && (
         <details key={result.spotId}>
           <summary>{ex.comparison.question}</summary>
-          <p class="coach">{ex.comparison.answer}</p>
+          <p>{ex.comparison.answer}</p>
         </details>
       )}
       <button type="button" class="linkish" aria-expanded={showDetail} onClick={() => setShowDetail(!showDetail)}>
@@ -142,19 +128,13 @@ export function FeedbackPanel({
       </button>
       {showDetail && (
         <div class="detail" ref={detailRef}>
-          <p class="note">EV compares each play with folding, in big blinds. Pot {fmtBB(fb.presented.spot.pot)}bb. {result.source === 'model-v1' ? 'Frequencies are estimates derived from EV.' : 'How often shows the share of times each option is used with this hand.'}</p>
+          <p class="note">EV compares each play with folding, in big blinds. Pot {fmtBB(fb.presented.spot.pot)}bb. How often shows the share of times each option is used with this hand.</p>
           {ex.detail.length > 0 && (
             <ul class="bullets">
               {ex.detail.map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ul>
-          )}
-          {ex.yourChoice && (
-            <p>
-              <b>Your choice: </b>
-              {ex.yourChoice}
-            </p>
           )}
           {ex.caveats.length > 0 && (
             <ul class="caveats">
@@ -175,6 +155,15 @@ export function FeedbackPanel({
         </div>
       )}
     </section>
+  );
+}
+
+function Lesson({ point }: { point: Point }) {
+  return (
+    <div class="lesson">
+      <h3>{point.title}</h3>
+      <p>{point.text}</p>
+    </div>
   );
 }
 

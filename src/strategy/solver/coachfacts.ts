@@ -2,38 +2,32 @@ import type { Card } from '../../core/cards';
 import type { ActionId } from '../types';
 import type { Bucket } from './buckets';
 
-/** What happens after one of the hero's bets or raises, by kind of hand (facts.coach.actions). */
+/** A typical opponent hand, in dealt suits. */
+export type Example = [Card, Card];
+
+/** What happens after one of the hero's bets or raises, against the hero's exact cards. */
 export interface CoachAction {
-  /** Share of the opponent's range that folds. */
+  /** Share of the opponent's hands that folds. */
   fold: number;
-  /** Hero equity against the hands that continue, and against the hands that fold. */
+  /** Hero equity against the hands that continue. */
   eqCont?: number;
-  eqFold?: number;
-  conts: Bucket[];
-  /** Largest group among hands that fold more often to this bet than to the smaller one. */
-  extraFolds?: Bucket;
-  /** Actual responses in dealt suits. Better/worse refers to strength right now. */
-  worseCall?: [Card, Card];
-  worseFold?: [Card, Card];
-  betterFold?: [Card, Card];
-  betterContinue?: [Card, Card];
+  /** Typical hands by response. Better and worse refer to strength right now. */
+  worseCall?: Example;
+  worseFold?: Example;
+  betterFold?: Example;
+  betterContinue?: Example;
 }
 
-/** Spot facts the explanations are written from (facts.coach). */
+/** Solver facts the explanations are written from (facts.coach). */
 export interface CoachFacts {
-  /** The opponent's range at this point, by kind of hand. */
+  /** The opponent's hands at this point, by kind. */
   villainRange: Bucket[];
-  /** Share of the opponent's range the hero's hand beats right now. */
+  /** Share of the opponent's hands that the hero beats right now. */
   beatNow: number;
-  actions: Record<string, CoachAction>;
-  /** A single card swap with a contrasting strategy at this exact node. */
-  comparison?: {
-    cards: [Card, Card]; action: ActionId; frequency: number; equity: number; hand: string;
-    /** A possible opponent holding ahead of exactly one of the two hands right now. */
-    opponent?: [Card, Card]; ahead?: boolean;
-  };
-  /** The other regular bet from the same decision, conditional on the same cards. */
-  otherBet?: { potFraction: number; range: Bucket[] };
+  /** Typical opponent hands that are behind and ahead of the hero right now. */
+  behind?: Example;
+  ahead?: Example;
+  actions: Record<ActionId, CoachAction>;
+  /** The same spot with one card changed, where the solver clearly plays differently. */
+  comparison?: { cards: Example; action: ActionId; equity: number; hand: string };
 }
-
-export type { Bucket };

@@ -1,27 +1,38 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { handClassOf } from '../../core/hands';
 import type { DecisionEvent, FlagEvent } from '../../data/events';
+import { historyText } from '../../session/historyText';
+import { tableView } from '../../session/tableView';
 import type { GradeResult, StrategyResult } from '../../strategy/types';
 import { Modal } from '../components/Controls';
 import { Table } from '../components/Table';
-import { dataVersion, decisionEventsById, type LoadedData, loadData, setRegradeResults } from '../data';
+import { dataVersion, decisionEventsById, type LoadedData, loadData, type RegradeRun, regradeRun, runPendingRegrades } from '../data';
 import { fmtDateTime, fmtLoss, fmtPct, fmtSigned, plural } from '../format';
-import type { RegradeChangeEntry } from '../../data/regrade';
+import type { StoredRegrades } from '../../data/regrade';
 import { CONFIDENCE, GRADE_LABEL, actionColor, actionIdLabel, confidenceInfo, conceptLabelFromDims, loadBoardTypes, sourceLabel } from '../names';
-import { historyLines, spotToTableView } from '../tableView';
-import { toast, useStore } from '../store';
+import { useStore } from '../store';
 
 interface FlagRow {
   flag: FlagEvent;
   decision?: DecisionEvent;
 }
 
+function regradeSummary(r: StoredRegrades, run: RegradeRun): string {
+  if (run.phase === 'running') return `Checking your past answers against the current solver data: ${run.done} of ${run.total}.`;
+  if (r.outstanding > 0) {
+    const left = plural(r.outstanding, 'past answer');
+    if (run.phase === 'stopped') return navigator.onLine ? `${left} could not be checked yet.` : `Waiting for a connection. ${left} still to check.`;
+    return `${left} waiting to be checked.`;
+  }
+  const changed = r.changed.length ? `${plural(r.changed.length, 'past answer')} got a new grade.` : 'No grades changed.';
+  const kept = r.kept ? ` ${plural(r.kept, 'answer')} ${r.kept === 1 ? 'keeps its' : 'keep their'} original grade, because the solver has no answer for ${r.kept === 1 ? 'that spot' : 'those spots'}.` : '';
+  return `Up to date. ${changed}${kept}`;
+}
+
 export default function FlagsScreen() {
   const [data, setData] = useState<LoadedData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<FlagRow | null>(null);
-  const [regrading, setRegrading] = useState(false);
-  const [regrade, setRegrade] = useState<{ changed: RegradeChangeEntry[]; checked?: number; failed?: number } | null>(null);
 
   const version = useStore(dataVersion);
   useEffect(() => {
@@ -50,19 +61,8 @@ export default function FlagsScreen() {
     });
   }, [data, decisionById]);
 
-  const runRegrade = async () => {
-    setRegrading(true);
-    try {
-      const { regradeAll } = await import('../../data/regrade');
-      const report = await regradeAll();
-      setRegrade({ changed: report.changed, checked: report.checked, failed: report.failed.length });
-      setRegradeResults(report.results);
-    } catch (err) {
-      toast(`Re-grading failed: ${(err as Error)?.message ?? err}`, { timeout: 6000 });
-    } finally {
-      setRegrading(false);
-    }
-  };
+  const run = useStore(regradeRun);
+  const regrades = data?.regrades ?? null;
 
   return (
     <main class="page flags">
@@ -70,25 +70,23 @@ export default function FlagsScreen() {
       <p class="muted">Spots you flagged as wrong or unclear. Open one to see it again with the current answer.</p>
       {data?.demo && <p class="demo-banner">Demo data (generated log, development only).</p>}
 
-      <section class="panel">
-        <div class="row">
-          <div class="col-text">
-            <h2>Re-grade history</h2>
-            <p class="note">When answers are corrected, past decisions are graded again with the current content. Your original grades stay in the log.</p>
-          </div>
-          <span class="spacer" />
-          <button class="btn" onClick={() => void runRegrade()} disabled={regrading}>
-            {regrading ? <span class="spinner tiny" /> : 'Re-grade history'}
-          </button>
-        </div>
-        {regrade && (
+      {regrades && (
+        <section class="panel">
+          <h2>Past answers</h2>
+          <p class="note">
+            When answers are corrected, your past decisions are graded again in the background. The original grades stay in your log.
+          </p>
           <div class="regrade">
-            <p>
-              {regrade.checked !== undefined ? `${plural(regrade.checked, 'decision')} checked. ` : ''}
-              {regrade.changed.length === 0 ? 'Nothing changed.' : `${plural(regrade.changed.length, 'decision')} changed:`}
-              {regrade.failed ? ` ${regrade.failed} could not be re-graded (kept as they were).` : ''}
+            <p class="row">
+              {run.phase === 'running' && <span class="spinner tiny" />}
+              <span>{regradeSummary(regrades, run)}</span>
             </p>
-            {regrade.changed.length > 0 && (
+            {regrades.outstanding > 0 && run.phase === 'stopped' && navigator.onLine && (
+              <button class="btn" onClick={runPendingRegrades}>
+                Try again
+              </button>
+            )}
+            {regrades.changed.length > 0 && (
               <div class="table-scroll">
                 <table class="data">
                   <thead>
@@ -99,7 +97,7 @@ export default function FlagsScreen() {
                     </tr>
                   </thead>
                   <tbody>
-                    {regrade.changed.slice(0, 200).map((c) => {
+                    {regrades.changed.slice(0, 200).map((c) => {
                       const d = decisionById.get(c.id);
                       return (
                         <tr key={c.id}>
@@ -121,8 +119,8 @@ export default function FlagsScreen() {
               </div>
             )}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {error && <p class="wrong">Could not load flags: {error}</p>}
       {!data && !error && (
@@ -161,7 +159,7 @@ function FlagDetail({ row, onClose }: { row: FlagRow; onClose: () => void }) {
   const [state, setState] = useState<{ result: StrategyResult; grade: GradeResult | null } | { error: string } | null>(null);
   const view = useMemo(() => {
     try {
-      return { table: spotToTableView(spot), lines: historyLines(spot) };
+      return { table: tableView(spot), lines: historyText(spot) };
     } catch {
       return null;
     }

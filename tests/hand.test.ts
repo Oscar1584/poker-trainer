@@ -1,55 +1,45 @@
-import { describe, expect, it, vi } from 'vitest';
-
-// Full hands and the Turn module need the model to answer the turn. The stand-in model answers it,
-// so these tests switch the capability on (the app reads src/strategy/capabilities.ts).
-vi.mock('../src/strategy/capabilities', () => {
-  const MODEL_STREETS = ['preflop', 'flop', 'turn'];
-  return { MODEL_STREETS, modelSupports: (s: string) => MODEL_STREETS.includes(s) };
-});
-
+import { describe, expect, it } from 'vitest';
 import { classifyFlop } from '../src/core/board';
 import { parseCards } from '../src/core/cards';
 import { COMBO_CARDS, comboIndex, handClassOf } from '../src/core/hands';
 import { bbDefendRange, openingRange, type RfiSeat } from '../src/core/rangedata';
 import type { DecisionEvent, PokerEvent, SessionStartEvent } from '../src/data/events';
 import { createSession, type SessionDeps, type TrainerSession } from '../src/session/controller';
-import { CLEAR_FOLD_WEIGHT, dealHand, FullHand, type HandSetup, heroHandWeights, openerContinues, ruleOfThumb, situation, spotFor } from '../src/session/fullHand';
+import { CLEAR_FOLD_WEIGHT, dealHand, FullHand, type HandSetup, heroHandWeights, openerContinues, situation } from '../src/session/fullHand';
 import type { Feedback, PresentedSpot, SessionOptions } from '../src/session/types';
 import { parseConceptKey, turnConceptTag } from '../src/spots/concepts';
-import { availableModules, curriculum, curriculumIndex, fullCurriculum, getModule } from '../src/spots/curriculum';
-import { createFakePostflopModel, fakeStrategyFor } from '../src/spots/fakeModel';
+import { curriculum, curriculumIndex, fullCurriculum } from '../src/spots/curriculum';
 import { legalActions } from '../src/strategy/actions';
 import { configFor, replay, srpPreflopHistory } from '../src/strategy/game';
 import { gradeAction } from '../src/strategy/grade';
+import { UnsolvedSpotError } from '../src/strategy/errors';
 import { evaluatePreflop } from '../src/strategy/preflop';
-import { preflopStrategy } from '../src/strategy/preflop';
 import type { ActionId, HistoryItem, NodeId, Seat, Spot, StrategyResult } from '../src/strategy/types';
+import { FAKE_DECK, fakeAnswer, fakeSolver, fakeStrategy } from './helpers/fake-solver';
 
 const T0 = Date.UTC(2026, 11, 16, 9, 0, 0);
-const isPreflop = (s: Spot) => s.node === 'pf_rfi' || s.node === 'pf_bb_vs_open';
 
-/** Preflop from the charts, everything else from the stand-in. */
-const standIn = async (spot: Spot): Promise<StrategyResult> => (isPreflop(spot) ? preflopStrategy(spot) : fakeStrategyFor(spot));
+const decks = { UTG: FAKE_DECK, HJ: FAKE_DECK, BTN: FAKE_DECK };
+const deal = (o: Omit<Parameters<typeof dealHand>[0], 'decks'>): HandSetup => dealHand({ ...o, decks });
 
 interface Harness {
   deps: SessionDeps;
   events: PokerEvent[];
   clock: { t: number };
 }
-function harness(o: { seed?: number; events?: PokerEvent[]; getStrategy?: SessionDeps['getStrategy']; untrained?: SessionDeps['untrainedStrategy'] } = {}): Harness {
+function harness(o: { seed?: number; events?: PokerEvent[]; getStrategy?: SessionDeps['getStrategy'] } = {}): Harness {
   const events = o.events ?? [];
   const clock = { t: T0 };
   return {
     events,
     clock,
     deps: {
-      getStrategy: o.getStrategy ?? standIn,
-      model: createFakePostflopModel(),
+      ...fakeSolver(),
+      ...(o.getStrategy && { getStrategy: o.getStrategy }),
       db: { append: async (e) => void events.push(e), all: async () => [...events] },
       now: () => clock.t,
       seed: o.seed ?? 11,
       device: 'test',
-      untrainedStrategy: o.untrained,
     },
   };
 }
@@ -71,7 +61,7 @@ describe('dealing a hand', () => {
   it('deals legal, distinct cards with the villain from its range, and the same hand for the same seed', () => {
     const seen = new Set<string>();
     for (let n = 1; n <= 300; n++) {
-      const h = dealHand({ seed: 5, number: n });
+      const h = deal({ seed: 5, number: n });
       const cards = cardsOf(h);
       expect(new Set(cards).size).toBe(8);
       for (const c of cards) expect(c >= 0 && c < 52).toBe(true);
@@ -80,21 +70,23 @@ describe('dealing a hand', () => {
       expect(h.villain).toBe(h.hero === 'BB' ? h.opener : 'BB');
       const vr = h.villain === 'BB' ? bbDefendRange(h.opener as RfiSeat) : openingRange(h.opener as RfiSeat);
       expect(vr[comboIndex(h.villainCards[0], h.villainCards[1])]).toBeGreaterThan(0);
-      expect(dealHand({ seed: 5, number: n })).toEqual(h);
+      expect(deal({ seed: 5, number: n })).toEqual(h);
       seen.add(`${h.hero}|${h.opener}`);
     }
     expect(seen.size).toBe(6); // 3 openers as hero + the BB vs each
-    expect(dealHand({ seed: 6, number: 1 })).not.toEqual(dealHand({ seed: 5, number: 1 }));
+    expect(deal({ seed: 6, number: 1 })).not.toEqual(deal({ seed: 5, number: 1 }));
   });
 
   it('follows the position and board-type filters', () => {
     for (let n = 1; n <= 60; n++) {
-      const h = dealHand({ seed: 9, number: n, positions: ['BB'], boardTypes: ['ace_high_rainbow', 'paired'] });
+      const h = deal({ seed: 9, number: n, positions: ['BB'], boardTypes: ['ace_high_rainbow', 'paired'] });
       expect(h.hero).toBe('BB');
       expect(['ace_high_rainbow', 'paired']).toContain(classifyFlop(h.flop));
-      expect(dealHand({ seed: 9, number: n, positions: ['HJ'] })).toMatchObject({ hero: 'HJ', opener: 'HJ' });
+      expect(deal({ seed: 9, number: n, positions: ['HJ'] })).toMatchObject({ hero: 'HJ', opener: 'HJ' });
     }
-    expect(() => dealHand({ seed: 1, number: 1, positions: ['CO'] })).toThrow();
+    expect(() => deal({ seed: 1, number: 1, positions: ['CO'] })).toThrow(UnsolvedSpotError);
+    // Openers without a solved board are not dealt.
+    for (let n = 1; n <= 20; n++) expect(dealHand({ seed: 1, number: n, decks: { HJ: FAKE_DECK } }).opener).toBe('HJ');
   });
 
   it('weights the hero hand towards instructive, mostly playable hands', () => {
@@ -142,8 +134,8 @@ describe('opener answers to a BB 3-bet or jam', () => {
   it('a hero jam or 3-bet from the BB gets an answer from the opener, then the hand ends', async () => {
     const ends = new Map<string, number>();
     for (let n = 1; n <= 400; n++) {
-      const setup = dealHand({ seed: 31, number: n, positions: ['BB'] });
-      const h = new FullHand(setup, { getStrategy: standIn }, 31);
+      const setup = deal({ seed: 31, number: n, positions: ['BB'] });
+      const h = new FullHand(setup, fakeStrategy, 31);
       await h.start();
       const legal = legalActions(h.pending!.spot).map((l) => l.id);
       const id = n % 2 ? 'allin' : 'raise:3bet';
@@ -215,7 +207,7 @@ describe('who acts next', () => {
 });
 
 /** A villain/auto strategy that plays fixed actions per node (freq 1), for scripted lines. */
-function scripted(plan: Partial<Record<NodeId, ActionId>>, fallback = standIn) {
+function scripted(plan: Partial<Record<NodeId, ActionId>>, fallback = fakeStrategy) {
   return async (spot: Spot): Promise<StrategyResult> => {
     const want = plan[spot.node];
     const r = await fallback(spot);
@@ -227,33 +219,24 @@ function scripted(plan: Partial<Record<NodeId, ActionId>>, fallback = standIn) {
 
 function findSetup(pred: (h: HandSetup) => boolean): HandSetup {
   for (let n = 1; n < 2000; n++) {
-    const h = dealHand({ seed: 77, number: n });
+    const h = deal({ seed: 77, number: n });
     if (pred(h)) return h;
   }
   throw new Error('no such hand');
 }
 
-describe('playing a hand (stand-in model)', () => {
-  it('auto-plays untrained hero decisions with the model answer, without grading them', async () => {
+describe('playing a hand', () => {
+  it('auto-plays untrained hero decisions with the best answer, without grading them', async () => {
     // Hero BB calls, check-raises the c-bet, the raiser jams: the BB's answer is not a trained node.
     const setup = findSetup((h) => h.hero === 'BB' && h.opener === 'BTN');
-    let untrainedCalls = 0;
-    const deps = {
-      getStrategy: scripted({ flop_cbet: 'bet:small', flop_ip_vs_xr: 'allin' }),
-      untrainedStrategy: async (spot: Spot) => {
-        untrainedCalls++;
-        expect(spot.hero).toBe('BB');
-        return scripted({ flop_bb_vs_cbet: 'call' })(spot);
-      },
-    };
-    const h = new FullHand(setup, deps, 77);
+    const actions = scripted({ flop_cbet: 'bet:small', flop_bb_vs_cbet: 'call', flop_ip_vs_xr: 'allin' });
+    const h = new FullHand(setup, actions, 77);
     await h.start();
     expect(h.pending?.spot.node).toBe('pf_bb_vs_open');
     await h.apply('call', 'call', 'yours');
     expect(h.board.length).toBe(3);
     expect(h.pending?.spot.node).toBe('flop_bb_vs_cbet');
     await h.apply('raise:3x', 'raise:3x', 'yours');
-    expect(untrainedCalls).toBe(1);
     expect(h.notes).toEqual([expect.stringMatching(/^Trainer plays for you: call/)]);
     expect(h.end).toBe('allin');
     expect(h.steps.map((s) => s.spot.node)).toEqual(['pf_bb_vs_open', 'flop_bb_vs_cbet']);
@@ -261,21 +244,9 @@ describe('playing a hand (stand-in model)', () => {
     expect(last).toMatchObject({ seat: 'BB', action: { kind: 'call' } });
   });
 
-  it('falls back to the pot-odds rule when no answer is available for an untrained spot', async () => {
-    const setup = findSetup((h) => h.hero === 'BB' && h.opener === 'UTG');
-    const h = new FullHand(setup, { getStrategy: scripted({ flop_cbet: 'bet:small', flop_ip_vs_xr: 'allin' }) }, 3);
-    await h.start();
-    await h.apply('call', 'call', 'yours');
-    await h.apply('raise:3x', 'raise:3x', 'yours');
-    expect(h.notes.length).toBe(1);
-    expect(['allin', 'hero_fold']).toContain(h.end);
-    const spot = spotFor(setup, 'BB', 'flop_bb_vs_cbet', setup.flop, h.history.slice(0, -1));
-    expect(['call', 'fold']).toContain(ruleOfThumb(spot));
-  });
-
-  it('ends the hand gracefully when a villain answer cannot be computed', async () => {
+  it('ends the hand when the solver has no answer for the villain', async () => {
     const setup = findSetup((h) => h.hero === 'BTN');
-    const h = new FullHand(setup, { getStrategy: async (s) => (isPreflop(s) ? preflopStrategy(s) : Promise.reject(new Error('no model'))) }, 1);
+    const h = new FullHand(setup, async (s) => (s.hero === 'BB' ? Promise.reject(new UnsolvedSpotError('no answer')) : fakeStrategy(s)), 1);
     await h.start();
     await h.apply('raise:open', 'raise:open', 'yours');
     if (h.end === null) {
@@ -291,8 +262,8 @@ describe('playing a hand (stand-in model)', () => {
     const nodes = new Map<string, number>();
     let decisions = 0;
     for (let n = 1; n <= 250; n++) {
-      const setup = dealHand({ seed: 21, number: n });
-      const h = new FullHand(setup, { getStrategy: standIn, untrainedStrategy: async (s) => fakeStrategyFor(s, 'u') }, 21);
+      const setup = deal({ seed: 21, number: n });
+      const h = new FullHand(setup, async (s) => fakeAnswer(s, 'u'), 21);
       await h.start();
       let guard = 0;
       while (h.pending && guard++ < 10) {
@@ -300,7 +271,7 @@ describe('playing a hand (stand-in model)', () => {
         expect(p.spot.hero).toBe(setup.hero);
         expect(p.spot.heroCards).toEqual(setup.heroCards);
         const legal = legalActions(p.spot);
-        const r = await standIn(p.spot);
+        const r = await fakeStrategy(p.spot);
         nodes.set(p.spot.node, (nodes.get(p.spot.node) ?? 0) + 1);
         decisions++;
         // Alternate: the hero's best, or a random legal action applied as is.
@@ -329,10 +300,6 @@ describe('playing a hand (stand-in model)', () => {
 });
 
 describe('full-hand session', () => {
-  it('is available exactly when the model answers the turn', () => {
-    expect(availableModules()).toEqual(expect.arrayContaining(['turn', 'hand']));
-  });
-
   it('presents each hero decision as a normal spot, logs it with its concept key and the hand id, and follows the continuation rule', async () => {
     const h = harness();
     const s = createSession(handOptions(), h.deps);
@@ -491,48 +458,40 @@ describe('full-hand session', () => {
     expect(sum.best + sum.acceptable + sum.mistakes).toBe(i);
   });
 
-  it('modules other than the full hand are ignored, and the hand mode is off without the turn', async () => {
+  it('modules other than the full hand are ignored', async () => {
     const h = harness();
     const s = createSession(handOptions({ modules: ['hand', 'preflop'] }), h.deps);
     const p = await s.next();
     expect(p!.fullHand?.step).toBe(1);
-    const off = harness();
-    const t = createSession(handOptions(), { ...off.deps, modelStreets: ['preflop', 'flop'] });
-    expect(await t.next()).toBeNull();
   });
 
-  it('a spot whose answer fails ends its hand when skipped, and the session goes on', async () => {
-    let fail = false;
+  it('a decision that fails to load comes back on the next try, in the same hand', async () => {
+    let fail = true;
     const h = harness({
       seed: 8,
       getStrategy: async (spot) => {
-        if (fail && !isPreflop(spot) && spot.hero !== spot.defender && spot.hero === spot.opener && spot.node === 'flop_cbet') throw new Error('no answer');
-        return standIn(spot);
+        if (fail && spot.node === 'flop_cbet') throw new Error('no connection');
+        return fakeStrategy(spot);
       },
     });
     const s = createSession(handOptions({ positions: ['BTN'] }), h.deps);
-    let p = await s.next();
-    let skipped = false;
-    for (let i = 0; i < 60 && p && !skipped; i++) {
-      fail = true;
-      if (p.spot.node === 'flop_cbet') {
-        await expect(s.strategy()).rejects.toThrow();
-        const nextP = await s.next();
-        expect(nextP!.fullHand!.number).toBe(p.fullHand!.number! + 1);
-        skipped = true;
-        p = nextP;
-        break;
-      }
-      await answer(s, p, false);
-      p = await s.next();
+    for (let i = 0; i < 60; i++) {
+      const p = (await s.next())!;
+      const fb = await answer(s, p, false);
+      if (fb.continuation === 'ended') continue;
+      await expect(s.next()).rejects.toThrow('no connection');
+      fail = false;
+      const flop = (await s.next())!;
+      expect(flop.spot.node).toBe('flop_cbet');
+      expect(flop.fullHand!.id).toBe(p.fullHand!.id);
+      return;
     }
-    expect(skipped).toBe(true);
+    throw new Error('no hand reached the flop');
   });
 });
 
-describe('turn module (stand-in model)', () => {
+describe('turn module', () => {
   it('turn concepts are in the curriculum after their flop parents, gated by coverage', () => {
-    expect(getModule('turn')!.available).toBe(true);
     const all = fullCurriculum();
     const turn = all.filter((k) => parseConceptKey(k).module === 'turn');
     expect(turn.length).toBeGreaterThan(300);
@@ -549,7 +508,7 @@ describe('turn module (stand-in model)', () => {
     for (const k of curriculum({ modules: ['turn'], positions: ['BB'] })) expect(parseConceptKey(k)).toMatchObject({ module: 'turn', hero: 'BB' });
   });
 
-  it('a practice session deals turn spots through the model', async () => {
+  it('a practice session deals turn spots', async () => {
     const h = harness({ seed: 12 });
     const s = createSession({ mode: 'practice', style: 'quick', modules: ['turn'], newPerDay: 12 }, h.deps);
     let p = await s.next();

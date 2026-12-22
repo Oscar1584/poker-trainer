@@ -1,27 +1,26 @@
 import equityTable from '../../content/ranges/30bb/preflop-equity.json';
-import { boardTypeFrequencies, type BoardTypeId, BOARD_TYPE_IDS, randomFlop } from '../core/board';
+import { boardTypeFrequencies, type BoardTypeId, BOARD_TYPE_IDS } from '../core/board';
 import type { Card } from '../core/cards';
 import type { SolvedDeck } from '../spots/solved';
-import { classifyHand } from '../core/handclass';
-import { CLASS_COMBOS, COMBO_CARDS, classComboCount, comboIndex, handClassOf, NUM_COMBOS } from '../core/hands';
+import { CLASS_COMBOS, COMBO_CARDS, classComboCount, handClassOf, NUM_COMBOS } from '../core/hands';
 import { bbDefence, bbDefendRange, openingRange, type RfiSeat } from '../core/rangedata';
 import { pickWeighted, rngFromString, type Rng } from '../core/rng';
-import { preflopGroupOf } from '../spots/concepts';
 import { trainedOpeners } from '../spots/curriculum';
-import { finishSpot, preflopHistory, streetOfBoard } from '../spots/generate';
+import { finishSpot, preflopHistory } from '../spots/generate';
 import { type LegalAction, legalActions } from '../strategy/actions';
-import { configFor, replay, round2, SEAT_ORDER } from '../strategy/game';
+import { configFor, replay, SEAT_ORDER, streetOfBoard } from '../strategy/game';
+import { UnsolvedSpotError } from '../strategy/errors';
 import { evaluatePreflop, preflopInstructiveWeight } from '../strategy/preflop';
-import type { ActionId, HistoryItem, NodeId, Seat, Spot, StrategyResult, Street } from '../strategy/types';
+import type { ActionId, HistoryItem, NodeId, Seat, Spot, SpotActions } from '../strategy/types';
 
 /*
  * Full-hand mode: one hand from the hero's seat, preflop -> flop -> turn.
  *
  * Everything is dealt when the hand starts, from its own RNG stream (seed, hand number): the
  * matchup, the hero's cards (weighted towards instructive hands), the villain's cards (from the
- * villain's range, with card removal), the flop (natural frequencies, or the chosen board types)
- * and the turn. Villain decisions draw from a second stream, so the deal of a hand never depends on
- * how earlier hands were played.
+ * villain's range, with card removal), a solved flop (natural frequencies, or the chosen board
+ * types) and one of its solved turns. Villain decisions draw from a second stream, so the deal of a
+ * hand never depends on how earlier hands were played.
  *
  * Who acts where (the BB always checks first on the flop, and on the turn after a flop bet-call):
  *   preflop   opener: pf_rfi;  BB: pf_bb_vs_open. After a BB 3-bet or jam the opener answers by the
@@ -34,8 +33,9 @@ import type { ActionId, HistoryItem, NodeId, Seat, Spot, StrategyResult, Street 
  *             BB checks -> raiser: turn_delay -> BB: turn_bb_vs_barrel -> raiser: turn_ip_vs_xr
  *             BB bets   -> raiser: turn_ip_vs_probe (the BB facing a raise of its probe is not trained)
  * The hand ends on a fold, a called all-in, a turn check-check or a turn call (the river is not
- * trained). Untrained hero decisions are played by the trainer (the model's best action) and not
- * graded; untrained villain decisions are sampled the same way as trained ones.
+ * trained). Untrained hero decisions are played by the trainer (the solver's best action) and not
+ * graded; the villain's decisions are drawn by the solver's frequencies for its hand. When the solver
+ * has no answer for a decision, the hand ends there.
  */
 
 export type HandEndReason = 'hero_fold' | 'villain_fold' | 'threebet' | 'preflop_allin' | 'allin' | 'xr_called' | 'turn_closed' | 'unsupported';
@@ -48,7 +48,7 @@ export const HAND_END_MESSAGES: Record<HandEndReason, string> = {
   allin: "All-in and called. The board isn't run out: judge the decisions, not the cards that come.",
   xr_called: "The flop check-raise is called. Check-raised pots aren't trained on the turn yet, so the hand ends after the flop.",
   turn_closed: "The turn betting is over. The river isn't trained yet, so the hand ends here.",
-  unsupported: "The trainer can't continue this line yet, so the hand ends here.",
+  unsupported: 'The solver has no answer for what comes next, so the hand ends here.',
 };
 
 export interface HandSetup {
@@ -72,8 +72,8 @@ export interface DealOptions {
   positions?: readonly Seat[];
   /** Board types the flop is dealt from (natural frequencies within them). */
   boardTypes?: readonly string[];
-  /** Solved flops per opener: when given, the flop and turn come from them (see spots/solved.ts). */
-  decks?: Partial<Record<Seat, SolvedDeck | null>>;
+  /** The boards to deal from, per opener (see spots/solved.ts). Openers without a deck are not dealt. */
+  decks: Partial<Record<Seat, SolvedDeck | null>>;
 }
 
 /** Hero/opener pairs allowed by a position filter. */
@@ -112,13 +112,16 @@ export function heroHandWeights(hero: Seat, opener: Seat): { hands: string[]; we
   return out;
 }
 
-/** Deals one hand. Same options = same hand. Throws if the position filter allows no matchup. */
+/** Deals one hand. Same options = same hand. Throws UnsolvedSpotError when no matchup of the filter has a board to deal. */
 export function dealHand(o: DealOptions): HandSetup {
   const depth = o.depth ?? 30;
   const rng = rngFromString(`${o.seed}|hand|${o.number}|deal`);
-  const matchups = handMatchups(o.positions, depth);
-  if (!matchups.length) throw new Error('No trained matchup fits the position filter');
+  const wanted = BOARD_TYPE_IDS.filter((t) => !o.boardTypes?.length || o.boardTypes.includes(t));
+  const typesFor = (opener: Seat): BoardTypeId[] => wanted.filter((t) => o.decks[opener]?.types.has(t));
+  const matchups = handMatchups(o.positions, depth).filter((x) => typesFor(x.opener).length);
+  if (!matchups.length) throw new UnsolvedSpotError('No board fits these filters');
   const m = matchups[Math.floor(rng() * matchups.length)];
+  const deck = o.decks[m.opener]!;
   const villain: Seat = m.hero === 'BB' ? m.opener : 'BB';
 
   const { hands, weights } = heroHandWeights(m.hero, m.opener);
@@ -138,24 +141,18 @@ export function dealHand(o: DealOptions): HandSetup {
   if (vi < 0) throw new Error('The villain range is empty');
   const [v1, v2] = COMBO_CARDS[vi];
 
+  // A flop with no suit version (or no turn) left around the dealt cards is rare: draw another one.
   const dead = [h1, h2, v1, v2];
-  let type: BoardTypeId | undefined;
-  const types = (o.boardTypes ?? []).filter((t): t is BoardTypeId => (BOARD_TYPE_IDS as readonly string[]).includes(t));
-  if (types.length) {
-    const f = boardTypeFrequencies();
-    type = types[pickWeighted(rng, types.map((t) => f[t]))];
+  const types = typesFor(m.opener);
+  const natural = boardTypeFrequencies();
+  let flop: [Card, Card, Card] | null = null;
+  let turn: Card | null = null;
+  for (let tries = 0; turn === null; tries++) {
+    if (tries === 100) throw new UnsolvedSpotError('No board fits around the dealt cards');
+    flop = deck.randomFlop(rng, types[pickWeighted(rng, types.map((t) => natural[t]))], dead);
+    turn = flop && deck.randomTurn(flop, rng, dead);
   }
-  const deck = o.decks?.[m.opener];
-  const solved = deck && (!type || deck.types.has(type)) ? deck.randomFlop(rng, type, dead) : null;
-  const flop = solved ?? randomFlop(rng, type, dead);
-  // A stored turn card when there is one (concept tags at their natural rate), otherwise any card.
-  let turn = solved ? deck!.randomTurn(flop, rng, dead) : null;
-  if (turn === null) {
-    const left: Card[] = [];
-    for (let c = 0; c < 52; c++) if (!dead.includes(c) && !flop.includes(c)) left.push(c);
-    turn = left[Math.floor(rng() * left.length)];
-  }
-  return { number: o.number, depth, opener: m.opener, hero: m.hero, villain, heroCards: [h1, h2], villainCards: [v1, v2], flop, turn };
+  return { number: o.number, depth, opener: m.opener, hero: m.hero, villain, heroCards: [h1, h2], villainCards: [v1, v2], flop: flop!, turn };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -225,22 +222,8 @@ export function situation(opener: Seat, hero: Seat, board: readonly Card[], hist
 // ---------------------------------------------------------------------------------------------
 // Running a hand
 
-/** The acting player's options at a spot: a full StrategyResult, or just its actions (cheaper). */
-export type SpotAnswer = Pick<StrategyResult, 'actions' | 'bestId'>;
-
-export interface HandDeps {
-  getStrategy: (spot: Spot) => Promise<StrategyResult>;
-  /**
-   * The villain's options at trained nodes, without facts or explanations (the strategy client's
-   * postflopActions in the app). getStrategy is used when absent.
-   */
-  villainActions?: (spot: Spot) => Promise<SpotAnswer>;
-  /**
-   * Answers for follow-up spots that are not trained nodes (e.g. the BB facing an all-in over its
-   * own check-raise). Without it, or when it fails, a simple pot-odds rule is used.
-   */
-  untrainedStrategy?: (spot: Spot) => Promise<SpotAnswer>;
-}
+/** The acting player's options at a postflop spot. Rejects with UnsolvedSpotError when there is no answer. */
+export type ActionsFn = (spot: Spot) => Promise<SpotActions>;
 
 export interface HandStep {
   /** 1-based decision number within the hand. */
@@ -270,20 +253,6 @@ export function spotFor(setup: HandSetup, seat: Seat, node: NodeId, board: reado
   });
 }
 
-/**
- * Pot-odds rule for untrained follow-ups when no model answer is available: call a bet with a
- * strong made hand, a draw or a medium hand when the price is low enough, otherwise fold; check
- * when not facing a bet.
- */
-export function ruleOfThumb(spot: Spot): ActionId {
-  const legal = legalActions(spot);
-  if (spot.toCall <= 0 || spot.board.length < 3) return legal.find((l) => l.id === 'check')?.id ?? legal[0].id;
-  const price = spot.toCall / (spot.pot + spot.toCall);
-  const group = classifyHand(spot.heroCards, spot.board).defaultGroup;
-  const call = group === 'value' || (group === 'draw' && price <= 0.35) || (group === 'medium' && price <= 0.3);
-  return call && legal.some((l) => l.id === 'call') ? 'call' : 'fold';
-}
-
 export class FullHand {
   readonly setup: HandSetup;
   history: HistoryItem[];
@@ -297,7 +266,7 @@ export class FullHand {
 
   constructor(
     setup: HandSetup,
-    private readonly deps: HandDeps,
+    private readonly actions: ActionsFn,
     seed: number | string,
   ) {
     this.setup = setup;
@@ -379,35 +348,34 @@ export class FullHand {
       }
       const spot = spotFor(S, sit.seat, sit.node, this.board, this.history);
       const legal = legalActions(spot);
-      if (sit.seat === S.hero) {
-        if (sit.trained) {
-          this.pending = { spot, step: this.steps.length + 1 };
-          return;
-        }
-        const id = await this.untrainedChoice(spot, false);
-        const l = legal.find((a) => a.id === id) ?? legal[0];
-        this.notes.push(`Trainer plays for you: ${l.label.toLowerCase()} (not a trained decision, so it isn't graded).`);
-        this.push(spot, l);
-        continue;
-      }
-      let id: ActionId | null;
-      if (sit.node === 'pf_rfi') id = 'raise:open'; // the villain opener was dealt from its opening range
-      else if (sit.node === 'pf_bb_vs_open') id = this.bbPreflop(spot);
-      else if (sit.trained) {
-        try {
-          id = sample(await (this.deps.villainActions ?? this.deps.getStrategy)(spot), this.rng);
-        } catch {
-          id = null;
-        }
-      } else id = await this.untrainedChoice(spot, true);
-      const l = id ? legal.find((a) => a.id === id) : undefined;
-      if (!l) {
+      const postflop = this.board.length > 0;
+      const options = postflop ? await this.optionsAt(spot) : null;
+      if (postflop && !options) {
         this.end = 'unsupported';
         return;
       }
+      if (sit.seat === S.hero && sit.trained) {
+        this.pending = { spot, step: this.steps.length + 1 };
+        return;
+      }
+      let id: ActionId;
+      if (!options) id = sit.node === 'pf_rfi' ? 'raise:open' : this.bbPreflop(spot); // the villain's hand comes from its preflop range
+      else id = sit.seat === S.hero ? options.bestId : sample(options, this.rng);
+      const l = legal.find((a) => a.id === id)!;
+      if (sit.seat === S.hero) this.notes.push(`Trainer plays for you: ${l.label.toLowerCase()} (not a trained decision, so it isn't graded).`);
       this.push(spot, l);
     }
     this.end = 'unsupported';
+  }
+
+  /** The solver's options at a postflop spot, or null when it has none for this hand. */
+  private async optionsAt(spot: Spot): Promise<SpotActions | null> {
+    try {
+      return await this.actions(spot);
+    } catch (err) {
+      if (err instanceof UnsolvedSpotError) return null;
+      throw err;
+    }
   }
 
   /** The BB's preflop answer, from the chart frequencies of its hand (it was dealt from its defending range). */
@@ -417,18 +385,6 @@ export class FullHand {
     const ids: ActionId[] = ['call', 'raise:3bet', 'allin'];
     const i = pickWeighted(this.rng, [e.freqs.call, e.freqs.raise, e.freqs.allin]);
     return i < 0 ? 'call' : ids[i];
-  }
-
-  private async untrainedChoice(spot: Spot, sampleIt: boolean): Promise<ActionId> {
-    if (this.deps.untrainedStrategy) {
-      try {
-        const r = await this.deps.untrainedStrategy(spot);
-        return sampleIt ? sample(r, this.rng) : r.bestId;
-      } catch {
-        // fall through to the rule
-      }
-    }
-    return ruleOfThumb(spot);
   }
 }
 
@@ -466,22 +422,10 @@ export function openerContinues(opener: RfiSeat, bbHand: string, openerHand: str
 }
 
 /** An action drawn by its frequency (the best action when no frequency is positive). */
-export function sample(r: SpotAnswer, rng: Rng): ActionId {
+export function sample(r: SpotActions, rng: Rng): ActionId {
   const i = pickWeighted(
     rng,
     r.actions.map((a) => Math.max(0, a.freq)),
   );
   return i < 0 ? r.bestId : r.actions[i].id;
 }
-
-/** Pot and street of a hand position (for messages). */
-export function potOf(history: readonly HistoryItem[], depth = 30): { pot: number; street: Street } {
-  const st = replay(configFor(depth), history);
-  return { pot: round2(st.pot), street: st.street };
-}
-
-/** Preflop group name of the hero's hand (for logs). */
-export const heroPreflopGroup = (s: HandSetup): string => preflopGroupOf(handClassOf(s.heroCards[0], s.heroCards[1]));
-
-/** Combo index of the hero's cards (for model lookups). */
-export const heroCombo = (s: HandSetup): number => comboIndex(s.heroCards[0], s.heroCards[1]);

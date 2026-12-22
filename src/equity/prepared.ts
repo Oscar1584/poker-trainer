@@ -2,7 +2,6 @@ import type { Card } from '../core/cards';
 import { evalHole, evaluate, fillBoardTable, newBoardTable } from '../core/eval';
 import { COMBO_CARDS, NUM_COMBOS } from '../core/hands';
 import type { Range } from '../core/range';
-import { checkCards, finishEquity, runouts, runoutsPerPair, type RangeEquity } from './sweep';
 
 /**
  * Prepared board: the per-runout work of the exact equity sweep done once, so that many weighted
@@ -14,8 +13,10 @@ import { checkCards, finishEquity, runouts, runoutsPerPair, type RangeEquity } f
  * leaves 47 unseen cards, so every row holds exactly C(47, 2) = 1081 combos and the rows are a
  * flat array with a fixed stride.
  *
- * sweepPrepared then runs the same sweep as equityRangeVsRange over the stored order, with the
- * tie arithmetic regrouped (half weights), so results agree to rounding (tested to 1e-12).
+ * sweepPrepared then gives every combo the opposing weight it beats and ties in one pass over the
+ * stored order, with card removal by inclusion-exclusion: opposing weight minus the combos holding
+ * either of its cards, plus the identical combo (which was subtracted twice). Each compatible pair of
+ * combos sees the same number of runouts, so the result is the exact equity.
  */
 
 /** Combos per runout row: two cards from the 47 unseen after a complete five-card board. */
@@ -25,6 +26,17 @@ const COMBO_MASK = 0x07ff;
 
 const COMBO_A = Uint8Array.from(COMBO_CARDS, (c) => c[0]);
 const COMBO_B = Uint8Array.from(COMBO_CARDS, (c) => c[1]);
+
+export interface RangeEquity {
+  /** Hero's share of the pot over all compatible combo pairs and runouts (ties count half). */
+  heroEquity: number;
+  /** 1 - heroEquity up to rounding; computed independently. */
+  villainEquity: number;
+  /** Equity of each hero combo vs the villain range. NaN if weight 0, board-dead or no compatible villain combo. */
+  heroCombo: Float64Array;
+  /** Equity of each villain combo vs the hero range (same conventions). */
+  villainCombo: Float64Array;
+}
 
 export interface PreparedBoard {
   /** The board, 3 to 5 cards. */
@@ -43,8 +55,46 @@ export interface PreparedBoard {
   readonly runoutsPerPair: number;
 }
 
-/** Bytes held by the typed arrays of a prepared board. */
-export const preparedBytes = (p: PreparedBoard): number => p.order.byteLength + p.strengthNow.byteLength;
+/** Validates a 3- to 5-card board plus extra cards. */
+export function checkCards(board: readonly Card[], extra: readonly Card[] = []): void {
+  if (board.length < 3 || board.length > 5) throw new Error(`Board needs 3 to 5 cards, got ${board.length}`);
+  const all = [...board, ...extra];
+  const seen = new Set<number>();
+  for (const c of all) {
+    if (!Number.isInteger(c) || c < 0 || c > 51) throw new Error(`Bad card ${c}`);
+    if (seen.has(c)) throw new Error(`Duplicate card ${c}`);
+    seen.add(c);
+  }
+}
+
+/**
+ * Unseen cards after the board, and every way to complete the board to five cards, in a fixed
+ * order. Unused slots hold -1.
+ */
+export function runouts(board: readonly Card[]): { first: Int32Array; second: Int32Array; count: number } {
+  const deck: number[] = [];
+  for (let c = 0; c < 52; c++) if (!board.includes(c)) deck.push(c);
+  const need = 5 - board.length;
+  if (need === 0) return { first: Int32Array.of(-1), second: Int32Array.of(-1), count: 1 };
+  if (need === 1) return { first: Int32Array.from(deck), second: new Int32Array(deck.length).fill(-1), count: deck.length };
+  const n = (deck.length * (deck.length - 1)) / 2;
+  const first = new Int32Array(n);
+  const second = new Int32Array(n);
+  let k = 0;
+  for (let i = 0; i < deck.length; i++)
+    for (let j = i + 1; j < deck.length; j++) {
+      first[k] = deck[i];
+      second[k] = deck[j];
+      k++;
+    }
+  return { first, second, count: n };
+}
+
+/** Runouts that avoid four given distinct cards: C(unseen - 4, cards to come). */
+export function runoutsPerPair(boardLen: number): number {
+  const unseen = 52 - boardLen - 4;
+  return boardLen === 3 ? (unseen * (unseen - 1)) / 2 : boardLen === 4 ? unseen : 1;
+}
 
 /** Precompute sort order and tie groups of every combo on every runout of a 3-, 4- or 5-card board. */
 export function prepareBoard(board: readonly Card[]): PreparedBoard {
@@ -229,37 +279,65 @@ export function sweepPrepared(prep: PreparedBoard, hero: Range, villain: Range):
   return finishEquity(n, idx, ca, cb, wH, wV, scoreH, scoreV, perPair);
 }
 
-/** Strength (1..7462, higher is better) of a combo's made hand on the known board; 0 if it uses a board card. */
-export const comboStrengthOnBoard = (prep: PreparedBoard, combo: number): number => prep.strengthNow[combo];
-
 /**
- * For every combo, the share of runouts on which its final hand is in the top `fraction` of all
- * live combos on that runout (every two-card holding from the unseen cards, unweighted).
- *
- * Tie rule: a combo is in the top fraction when the number of combos strictly stronger than it is
- * below fraction x 1081, so a tie group is in or out as a whole.
- * Example: fraction 0.05 means "fewer than 54 holdings beat it".
- * Board-dead combos are NaN. Weight the result by a range to get that range's nut share.
+ * Turns summed sweep scores into equities. Entries 0..n-1 are the live
+ * combos in ascending global index: idx maps them to global indices, ca/cb are their cards, wH/wV
+ * their weights and scoreH/scoreV the weight beaten plus half the weight tied, summed over runouts.
  */
-export function topShare(prep: PreparedBoard, fraction: number): Float64Array {
-  if (!(fraction >= 0 && fraction <= 1)) throw new Error(`fraction must be in [0, 1], got ${fraction}`);
-  const { order, strengthNow, runoutCount } = prep;
-  const hits = new Uint32Array(NUM_COMBOS);
-  const limit = fraction * ROW;
-  for (let r = 0; r < runoutCount; r++) {
-    const base = r * ROW;
-    // Walk from the strongest group down until the strictly-stronger count reaches the limit.
-    let k = ROW;
-    while (k > 0) {
-      const stronger = ROW - k; // combos above the group that ends at k
-      if (!(stronger < limit)) break;
-      let g = k - 1;
-      while ((order[base + g] & GROUP_START) === 0) g--;
-      for (let j = g; j < k; j++) hits[order[base + j] & COMBO_MASK]++;
-      k = g;
+export function finishEquity(
+  n: number,
+  idx: ArrayLike<number>,
+  ca: ArrayLike<number>,
+  cb: ArrayLike<number>,
+  wH: ArrayLike<number>,
+  wV: ArrayLike<number>,
+  scoreH: ArrayLike<number>,
+  scoreV: ArrayLike<number>,
+  perPair: number,
+): RangeEquity {
+  // Compatible weight, summed over runouts: each compatible pair sees the same number of runouts.
+  const cardH = new Float64Array(52);
+  const cardV = new Float64Array(52);
+  let allH = 0;
+  let allV = 0;
+  for (let i = 0; i < n; i++) {
+    cardH[ca[i]] += wH[i];
+    cardH[cb[i]] += wH[i];
+    cardV[ca[i]] += wV[i];
+    cardV[cb[i]] += wV[i];
+    allH += wH[i];
+    allV += wV[i];
+  }
+  const heroCombo = new Float64Array(NUM_COMBOS).fill(NaN);
+  const villainCombo = new Float64Array(NUM_COMBOS).fill(NaN);
+  let numH = 0;
+  let denH = 0;
+  let numV = 0;
+  let denV = 0;
+  for (let i = 0; i < n; i++) {
+    const a = ca[i];
+    const b = cb[i];
+    if (wH[i] > 0) {
+      const comp = (allV - cardV[a] - cardV[b] + wV[i]) * perPair;
+      if (comp > 1e-12) {
+        heroCombo[idx[i]] = scoreH[i] / comp;
+        numH += wH[i] * scoreH[i];
+        denH += wH[i] * comp;
+      }
+    }
+    if (wV[i] > 0) {
+      const comp = (allH - cardH[a] - cardH[b] + wH[i]) * perPair;
+      if (comp > 1e-12) {
+        villainCombo[idx[i]] = scoreV[i] / comp;
+        numV += wV[i] * scoreV[i];
+        denV += wV[i] * comp;
+      }
     }
   }
-  const out = new Float64Array(NUM_COMBOS).fill(NaN);
-  for (let i = 0; i < NUM_COMBOS; i++) if (strengthNow[i] !== 0) out[i] = hits[i] / prep.runoutsPerCombo;
-  return out;
+  return {
+    heroEquity: denH > 0 ? numH / denH : NaN,
+    villainEquity: denV > 0 ? numV / denV : NaN,
+    heroCombo,
+    villainCombo,
+  };
 }

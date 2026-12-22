@@ -1,14 +1,13 @@
 import contentVersionFile from '../../content/version.json';
 import { classifyFlop } from '../core/board';
 import type { Card } from '../core/cards';
-import { classifyHand } from '../core/handclass';
-import { comboIndex, handClassOf } from '../core/hands';
+import { handClassOf } from '../core/hands';
 import { rngFromString, shuffle, type Rng } from '../core/rng';
 import { createEvent, effectiveWeight, weightFor, type DecisionDims, type DecisionEvent, type EventContext, type PokerEvent } from '../data/events';
 import { DEFAULT_DIFFICULTY_SEED, newDifficulty, spotOpponent, updateDifficulty } from '../learn/difficulty';
 import { newConceptState, scheduleConcept } from '../learn/fsrs';
 import { DEFAULT_TAU, gradeScore, rateDecision } from '../learn/glicko2';
-import { DAY_MS, deriveState, type DerivedState, type UtcOffset } from '../learn/derive';
+import { DAY_MS, deriveState, type DerivedState, type DeriveOptions, type UtcOffset } from '../learn/derive';
 import {
   boardTypeName,
   type ConceptFilter,
@@ -23,21 +22,23 @@ import {
   turnConceptKey,
   turnConceptTag,
 } from '../spots/concepts';
-import { availableModules, trainedOpeners } from '../spots/curriculum';
-import { solvedDeck } from '../spots/solved';
-import { generateSpot, type GeneratedSpot, streetOfBoard } from '../spots/generate';
+import { trainedOpeners } from '../spots/curriculum';
+import type { SolvedDeck } from '../spots/solved';
+import { generateSpot, type GeneratedSpot, type PostflopSource } from '../spots/generate';
 import { dayStartOf, instructiveness, interleave, planPractice, PracticeQueue, type QueueItem, RatedPicker, ratedCandidates } from '../spots/select';
 import { legalActions } from '../strategy/actions';
+import { SolverUnavailableError, UnsolvedSpotError } from '../strategy/errors';
+import { streetOfBoard } from '../strategy/game';
 import { gradeAction } from '../strategy/grade';
-import type { PostflopModelApi } from '../strategy/postflop/context';
-import { explainPreflop } from '../strategy/preflop';
-import type { ActionId, GradeResult, HandGroup, HistoryItem, Module, Spot, StrategyResult, Street } from '../strategy/types';
-import { dealHand, FullHand, HAND_END_MESSAGES, type HandSetup, handMatchups, type PendingDecision, type SpotAnswer } from './fullHand';
+import type { NodeContextFn } from '../strategy/node-context';
+import { explainPreflop } from '../strategy/preflop-coach';
+import { explainPostflop } from '../strategy/solver/coach';
+import type { ActionId, GradeResult, HandGroup, HistoryItem, Module, Seat, Spot, StrategyResult } from '../strategy/types';
+import { type ActionsFn, dealHand, FullHand, HAND_END_MESSAGES, type HandSetup, handMatchups, type PendingDecision } from './fullHand';
 import { guidedQuestions } from './guided';
 import { historyText } from './historyText';
 import { tableView } from './tableView';
 import type {
-  Explanation,
   Feedback,
   HandDecisionRow,
   HandEnd,
@@ -56,12 +57,14 @@ import type {
  * Everything random is seeded: each queue item deals its cards from its own RNG stream derived
  * from (seed, item id), so background prefetching never changes which spots are dealt.
  *
- * Full-hand mode ('hand' module, see fullHand.ts): when 'hand' is among the chosen modules (and the
- * model answers the turn), the session plays whole hands instead of single spots, and the other
- * modules are ignored. Each hero decision is a normal graded decision with its normal concept key
- * (FSRS and rating as usual, weight 0.5 in practice and 1 in rated, no exact repeat); the event
- * carries the hand id. After a best or acceptable answer the hand goes on with the hero's action,
- * after a mistake with the best action. Limits are checked between hands, so a hand in progress
+ * Flop and turn spots only ever come from solved boards. Without a connection the session goes on
+ * with the boards saved on the device, and stops with a clear message when there are none.
+ *
+ * Full-hand mode ('hand' module, see fullHand.ts): when 'hand' is among the chosen modules, the
+ * session plays whole hands instead of single spots, and the other modules are ignored. Each hero
+ * decision is a normal graded decision with its normal concept key (FSRS and rating as usual, weight
+ * 0.5 in practice and 1 in rated), and its event carries the hand id. After a best or acceptable
+ * answer the hand goes on with the hero's action, after a mistake with the best action. Limits are checked between hands, so a hand in progress
  * always finishes.
  */
 
@@ -70,34 +73,25 @@ export interface SessionDb {
   all(): Promise<readonly unknown[]>;
 }
 
-export type ExplainFn = (result: StrategyResult, grade: GradeResult, spot: Spot) => Explanation;
-
 export interface SessionDeps {
   getStrategy: (spot: Spot) => Promise<StrategyResult>;
-  model: PostflopModelApi;
+  /** The options alone at a postflop spot: cheaper, for the villain's play in full hands. */
+  actions: ActionsFn;
+  nodeContext: NodeContextFn;
+  /** The boards to deal from: every solved one, or only the `saved` ones. */
+  deck: (depth: number, opener: Seat, saved: ReadonlySet<string> | null) => Promise<SolvedDeck | null>;
+  /** The boards saved on this device while there is no connection, otherwise null. `lost`: a download just failed. */
+  offlineBoards?: (lost: boolean) => Promise<ReadonlySet<string> | null>;
   db: SessionDb;
   now: () => number;
   seed: number;
   device?: string;
   contentVersion?: string;
-  /** Postflop explanations (src/strategy/postflop/explain.ts in the app). A plain fallback is used when absent. */
-  explainPostflop?: ExplainFn;
   /** Local time offset for "today" (new-per-day limit, due tomorrow). Default UTC. */
   utcOffsetMinutes?: UtcOffset;
   sessionId?: string;
-  /**
-   * Full-hand mode: answers for follow-up spots that are not trained nodes (e.g. the BB facing an
-   * all-in over its own check-raise), played by the trainer for the hero and sampled for the
-   * villain. Without it a simple pot-odds rule is used.
-   */
-  untrainedStrategy?: (spot: Spot) => Promise<SpotAnswer>;
-  /**
-   * Full-hand mode: the villain's options at trained postflop nodes without facts or explanations
-   * (cheaper than getStrategy, same numbers). getStrategy is used when absent.
-   */
-  actions?: (spot: Spot) => Promise<SpotAnswer>;
-  /** Streets the model answers (default: src/strategy/capabilities.ts). Full hands need the turn. For the demo session and tests. */
-  modelStreets?: readonly Street[];
+  /** Stored re-grades for past decisions (src/data/regrade.ts), so scheduling and ratings use current grades. */
+  regrade?: (events: readonly unknown[]) => Promise<DeriveOptions['regrade']>;
 }
 
 export type EndReason = 'time' | 'spots' | 'user';
@@ -112,6 +106,8 @@ export interface SessionStatus {
   nothingToRate: boolean;
   queued: number;
   answered: number;
+  /** Boards saved on this device, while the session deals only from those. */
+  offlineBoards?: number;
 }
 
 export interface TrainerSession extends SessionController {
@@ -130,7 +126,7 @@ export const MAX_INSTRUCTIVE_TRIES = 3;
 interface Prepared {
   item: QueueItem;
   gen: GeneratedSpot;
-  resultP: Promise<StrategyResult>;
+  result: StrategyResult;
 }
 
 interface Current extends Prepared {
@@ -139,8 +135,6 @@ interface Current extends Prepared {
   chosen?: ActionId;
   /** The answer being recorded (a second tap gets the same result instead of a second decision). */
   answerP?: Promise<Feedback>;
-  /** Set when the strategy for the spot failed (full-hand mode then ends the hand on the next deal). */
-  failed?: boolean;
 }
 
 interface SessionDecision {
@@ -166,13 +160,10 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   const sessionId = deps.sessionId ?? `s-${startedAt.toString(36)}-${(deps.seed >>> 0).toString(36)}`;
   const contentVersion = deps.contentVersion ?? contentVersionFile.contentVersion;
   const ctx: EventContext = { device: deps.device ?? 'local', sessionId, contentVersion };
-  const modules = options.modules.filter((m): m is Module => m !== 'hand' && availableModules().includes(m));
-  const handAvailable = deps.modelStreets ? deps.modelStreets.includes('turn') : availableModules().includes('hand');
-  const handMode = options.modules.includes('hand') && handAvailable;
+  const depth = options.depth ?? 30;
+  const handMode = options.modules.includes('hand');
+  const modules = options.modules.filter((m): m is Exclude<Module, 'hand'> => m !== 'hand');
   const filter: ConceptFilter = { modules, positions: options.positions, boardTypes: options.boardTypes };
-  // Only modules that can't be dealt yet were chosen (e.g. full hand): there is nothing to show.
-  // (An empty module list in a filter would mean "all modules".)
-  const noModules = modules.length === 0;
   const queueRng: Rng = rngFromString(`${deps.seed}|queue`);
   const pickRng: Rng = rngFromString(`${deps.seed}|rated`);
   const itemRng = (uid: string, attempt: number): Rng => rngFromString(`${deps.seed}|${uid}|${attempt}`);
@@ -195,6 +186,11 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   let flagged = 0;
   const decisions: SessionDecision[] = [];
   const prefetched = new Map<string, Promise<Prepared | null>>();
+  /** An item that could not be dealt because the solver data didn't load: next in line again. */
+  let retry: QueueItem | null = null;
+  const needsBoards = handMode || modules.some((m) => m !== 'preflop');
+  /** The saved boards in use while there is no connection. */
+  let offline: ReadonlySet<string> | null = null;
   // Full-hand mode
   let hand: FullHand | null = null;
   let handId = '';
@@ -205,13 +201,13 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
   const init = (async () => {
     events = [...(await deps.db.all())];
     const now = deps.now();
-    derived = deriveState(events, { now });
+    derived = deriveState(events, { now, regrade: await deps.regrade?.(events) });
     ratingStart = derived.ratings.overall.rating.r;
     if (handMode) {
-      const none = handMatchups(options.positions, options.depth).length === 0;
+      const none = handMatchups(options.positions, depth).length === 0;
       source = { take: () => null, peek: () => null, remaining: () => (none ? 0 : Infinity) };
     } else if (options.mode === 'practice') {
-      const plan = planPractice({ derived, now, newPerDay: options.newPerDay, filter, utcOffsetMinutes: deps.utcOffsetMinutes, curriculum: noModules ? [] : undefined });
+      const plan = planPractice({ derived, now, newPerDay: options.newPerDay, filter, utcOffsetMinutes: deps.utcOffsetMinutes });
       moreNew = plan.moreNew;
       // Random order, so every session starts somewhere different.
       const q = new PracticeQueue(interleave(shuffle(queueRng, [...plan.due]), shuffle(queueRng, [...plan.fresh])), queueRng);
@@ -234,7 +230,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         remaining: () => q.length,
       };
     } else {
-      const cands = noModules ? [] : ratedCandidates(derived, filter);
+      const cands = ratedCandidates(derived, filter);
       nothingToRate = cands.length === 0;
       const p = new RatedPicker(cands, derived.decisions, pickRng);
       picker = p;
@@ -264,45 +260,61 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     events.push(e);
   }
 
-  const safeStrategy = (spot: Spot): Promise<StrategyResult> => {
-    const p = deps.getStrategy(spot);
-    p.catch(() => undefined); // an unused background result must not become an unhandled rejection
-    return p;
+  const spotSource: PostflopSource = {
+    nodeContext: deps.nodeContext,
+    deck: async (d, opener) => {
+      if (offline && !offline.size)
+        throw new SolverUnavailableError('You are offline and no boards are saved on this device. You can still train Preflop. To train flops and turns offline, save boards in Settings while you are connected.');
+      return deps.deck(d, opener, offline);
+    },
   };
 
-  /** Deals the item's spot (with instructive re-draws for postflop) and starts its strategy. */
-  const undealable = new Set<string>();
-  async function prepare(item: QueueItem): Promise<Prepared | null> {
-    if (item.repeat) {
-      const r = item.repeat.result;
-      return { item, gen: item.repeat.generated, resultP: r ? Promise.resolve(r) : safeStrategy(item.repeat.generated.spot) };
+  /** Deals with the connection there is: when a download fails, deals again from the boards saved on this device. */
+  async function dealing<T>(deal: () => Promise<T>): Promise<T> {
+    if (needsBoards) offline = (await deps.offlineBoards?.(false)) ?? null;
+    try {
+      return await deal();
+    } catch (err) {
+      if (!(err instanceof SolverUnavailableError) || offline) throw err;
+      offline = (await deps.offlineBoards?.(true)) ?? null;
+      if (!offline) throw err;
+      return deal();
     }
+  }
+
+  /** Concepts that can't be dealt in this session: no answered spot was found for them. */
+  const undealable = new Set<string>();
+
+  /** Deals the item's spot (with instructive re-draws for postflop) and looks up its answer. */
+  async function prepare(item: QueueItem): Promise<Prepared | null> {
+    if (item.repeat) return { item, gen: item.repeat.generated, result: item.repeat.result };
     const isPreflop = parseConceptKey(item.conceptKey).module === 'preflop';
     let best: { gen: GeneratedSpot; result: StrategyResult; score: number } | null = null;
     for (let attempt = 0; attempt < MAX_INSTRUCTIVE_TRIES; attempt++) {
       const rng = itemRng(item.uid, attempt);
       let gen: GeneratedSpot;
       try {
-        gen = await generateSpot({ concept: item.conceptKey, rng, model: deps.model, depth: options.depth ?? 30 });
-      } catch {
-        // The model had no hand of this group on any dealt board: another attempt would only burn
-        // more solves, so give up on the concept for this session.
-        undealable.add(item.conceptKey);
+        gen = await generateSpot(item.conceptKey, rng, spotSource, depth);
+      } catch (err) {
+        if (!(err instanceof UnsolvedSpotError)) throw err;
+        // No hand of this group on any board: skip the concept, for the whole session unless more boards can load.
+        if (!offline) undealable.add(item.conceptKey);
         break;
       }
-      if (isPreflop) return { item, gen, resultP: safeStrategy(gen.spot) };
       let result: StrategyResult;
       try {
         result = await deps.getStrategy(gen.spot);
-      } catch {
-        continue; // the strategy could not be computed for this deal: try another one
+      } catch (err) {
+        if (!(err instanceof UnsolvedSpotError)) throw err;
+        continue; // no answer for this deal: try another one
       }
+      if (isPreflop) return { item, gen, result };
       const score = instructiveness(result, gen.spot.pot);
       if (!best || score > best.score) best = { gen, result, score };
       if (rng() < score) break;
     }
     if (!best) return null;
-    return { item, gen: best.gen, resultP: Promise.resolve(best.result) };
+    return { item, gen: best.gen, result: best.result };
   }
 
   function prepareCached(item: QueueItem): Promise<Prepared | null> {
@@ -320,7 +332,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     const it = source.peek(deps.now());
     if (!it || it.repeat || prefetched.has(it.uid)) return;
     const p = prepare(it);
-    p.catch(() => undefined);
+    p.catch(() => prefetched.delete(it.uid));
     prefetched.set(it.uid, p);
   }
 
@@ -371,7 +383,8 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     // tried; rated picks never run out, so only a few skips are allowed there.
     const maxSkips = options.mode === 'rated' ? 20 : Infinity;
     for (let skips = 0; skips < maxSkips; skips++) {
-      const item = source.take(deps.now());
+      const item = retry ?? source.take(deps.now());
+      retry = null;
       if (!item) {
         exhausted = options.mode === 'practice';
         current = null;
@@ -381,20 +394,14 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       if (!item.repeat && undealable.has(item.conceptKey)) continue;
       let prep: Prepared | null;
       try {
-        prep = await prepareCached(item);
-      } catch {
-        prep = null;
+        prep = await dealing(() => prepareCached(item));
+      } catch (err) {
+        retry = item;
+        throw err;
       }
       if (!prep) continue; // this concept can't be dealt right now: skip it
       if (picker) picker.record(item.conceptKey, deps.now());
       const spot = prep.gen.spot;
-      let guided: PresentedSpot['guided'];
-      try {
-        guided = options.style === 'guided' ? guidedQuestions(await prep.resultP, spot) : [];
-      } catch {
-        // The strategy failure is surfaced on the spot with a Skip action.
-        guided = [];
-      }
       const presented: PresentedSpot = {
         spot,
         legal: legalActions(spot),
@@ -402,7 +409,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
         context: contextFor(prep.gen, item.conceptKey),
         table: tableView(spot),
         historyText: historyText(spot),
-        guided,
+        guided: options.style === 'guided' ? guidedQuestions(prep.result, spot) : [],
         index: ++index,
       };
       current = { ...prep, presented, answered: false };
@@ -413,10 +420,9 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     return null;
   }
 
-  async function strategy(): Promise<StrategyResult> {
-    await init;
+  function strategy(): StrategyResult {
     if (!current) throw new Error('No spot is being shown');
-    return current.resultP;
+    return current.result;
   }
 
   function dimsFor(cur: Current): DecisionDims {
@@ -444,12 +450,9 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
 
   async function record(cur: Current, actionId: ActionId, answerMs: number, guidedAnswers?: Record<string, string>): Promise<Feedback> {
     const spot = cur.gen.spot;
-    const result = await cur.resultP;
+    const { result } = cur;
     const grade = gradeAction(result, actionId, spot.pot);
-    const explanation =
-      spot.node === 'pf_rfi' || spot.node === 'pf_bb_vs_open'
-        ? explainPreflop(result, grade, spot)
-        : (deps.explainPostflop ?? fallbackExplain)(result, grade, spot);
+    const explanation = (result.source === 'chart' ? explainPreflop : explainPostflop)(result, grade, spot);
     const mode = options.mode;
     const variant = cur.item.variant;
     const weight = weightFor(mode, variant);
@@ -554,29 +557,16 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
     };
   }
 
-  /** The model's hand group for the hero's combo at a postflop node (the classifier's when the model has none). */
-  async function heroGroup(spot: Spot): Promise<HandGroup> {
-    try {
-      const postflopHistory = spot.history.filter((x: HistoryItem) => x.street !== 'preflop');
-      const c = await deps.model.nodeContext({ depth: spot.depth, opener: spot.opener, board: spot.board, node: spot.node, postflopHistory });
-      const g = c.heroGroups[comboIndex(spot.heroCards[0], spot.heroCards[1])];
-      if (g) return g;
-    } catch {
-      // the model has no context for this node: use the classifier
-    }
-    return classifyHand(spot.heroCards, spot.board).defaultGroup;
-  }
-
   /** Concept key, variant and strategy for a hero decision of the hand. */
   async function prepareHandDecision(p: PendingDecision): Promise<Prepared> {
     const spot = p.spot;
-    const resultP = safeStrategy(spot);
+    const result = await deps.getStrategy(spot);
     const gen: GeneratedSpot = { spot, conceptKey: '' };
     if (spot.board.length === 0) {
       gen.conceptKey = preflopConceptKeyForSpot(spot);
       gen.hand = handClassOf(spot.heroCards[0], spot.heroCards[1]);
     } else {
-      const group = await heroGroup(spot);
+      const group = result.facts.heroHandGroup as HandGroup;
       gen.handGroup = group;
       if (spot.board.length === 3) {
         gen.boardType = classifyFlop(spot.board);
@@ -587,14 +577,20 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       }
     }
     const variant = options.mode === 'rated' ? 'rated' : derived.fsrs.has(gen.conceptKey) ? 'review' : 'new';
-    return { item: { uid: `h${handNo}.${p.step}`, conceptKey: gen.conceptKey, variant }, gen, resultP };
+    return { item: { uid: `h${handNo}.${p.step}`, conceptKey: gen.conceptKey, variant }, gen, result };
+  }
+
+  /** Deals a hand and plays it up to the hero's first decision. */
+  async function startHand(number: number): Promise<FullHand> {
+    const decks = Object.fromEntries(await Promise.all(trainedOpeners(depth).map(async (opener) => [opener, await spotSource.deck(depth, opener)] as const)));
+    const setup = dealHand({ seed: deps.seed, number, depth, positions: options.positions, boardTypes: options.boardTypes, decks });
+    const h = new FullHand(setup, deps.actions, deps.seed);
+    await h.start();
+    return h;
   }
 
   async function nextHandDecision(): Promise<PresentedSpot | null> {
-    if (current && !current.answered) {
-      if (!current.failed) return current.presented;
-      hand?.abort(); // the hero's spot could not be answered: this hand stops here
-    }
+    if (current && !current.answered) return current.presented;
     let prepP = handNext;
     handNext = null;
     if (!hand || hand.ended || !hand.pending) {
@@ -606,41 +602,31 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
           await finish(limit);
           return null;
         }
-        if (!handMatchups(options.positions, options.depth).length) {
+        if (!handMatchups(options.positions, depth).length) {
           exhausted = true;
           current = null;
           return null;
         }
         handNo++;
+        try {
+          hand = await dealing(() => startHand(handNo));
+        } catch (err) {
+          if (err instanceof UnsolvedSpotError) continue; // no board around the dealt cards
+          handNo--; // the same hand comes again on the next try
+          throw err;
+        }
         handId = `${sessionId}-h${handNo}`;
         handRows = [];
-        const decks = Object.fromEntries(
-          await Promise.all(trainedOpeners(options.depth ?? 30).map(async (op) => [op, await solvedDeck(options.depth ?? 30, op).catch(() => null)] as const)),
-        );
-        hand = new FullHand(
-          dealHand({ seed: deps.seed, number: handNo, depth: options.depth, positions: options.positions, boardTypes: options.boardTypes, decks }),
-          { getStrategy: deps.getStrategy, villainActions: deps.actions, untrainedStrategy: deps.untrainedStrategy },
-          deps.seed,
-        );
-        await hand.start();
         if (hand.pending) prepP = prepareHandDecision(hand.pending);
       }
+      exhausted = !prepP;
       if (!prepP) {
         current = null;
         return null;
       }
     }
-    if (!prepP) prepP = prepareHandDecision(hand!.pending!);
-    const prep = await prepP;
+    const prep = await (prepP ?? prepareHandDecision(hand!.pending!));
     const spot = prep.gen.spot;
-    let guided: PresentedSpot['guided'] = [];
-    if (options.style === 'guided') {
-      try {
-        guided = guidedQuestions(await prep.resultP, spot);
-      } catch {
-        guided = [];
-      }
-    }
     const presented: PresentedSpot = {
       spot,
       legal: legalActions(spot),
@@ -648,36 +634,29 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       context: contextFor(prep.gen, prep.item.conceptKey),
       table: tableView(spot),
       historyText: historyText(spot),
-      guided,
+      guided: options.style === 'guided' ? guidedQuestions(prep.result, spot) : [],
       fullHand: { id: handId, step: hand!.pending!.step, number: handNo },
       index: ++index,
     };
-    const cur: Current = { ...prep, presented, answered: false };
-    prep.resultP.catch(() => (cur.failed = true));
-    current = cur;
-    warmAhead(hand!.setup, spot, prep.resultP);
+    current = { ...prep, presented, answered: false };
+    warmAhead(hand!.setup, spot, prep.result);
     return presented;
   }
 
   /**
-   * While the hero thinks, starts the model's solve for the next street, so the villain's answer and
-   * the next decision don't wait for it: the flop after a preflop decision, and the turn after the
-   * flop lines the hero's answer can lead to (the BB's call of the bet it faces; the raiser's two
-   * best options). The solves are cached by the model; requests queue behind the current spot's.
+   * While the hero thinks, loads the next street's solver files, so the villain's answer and the next
+   * decision don't wait for them: the flop after a preflop decision, and the turn after the flop
+   * lines the hero's answer can lead to (the BB's call of the bet it faces; the raiser's two best
+   * options).
    */
-  function warmAhead(S: HandSetup, spot: Spot, resultP: Promise<StrategyResult>): void {
+  function warmAhead(S: HandSetup, spot: Spot, { bestId, actions }: StrategyResult): void {
     const warm = (board: Card[], node: Spot['node'], postflopHistory: HistoryItem[]) =>
-      deps.model.nodeContext({ depth: S.depth, opener: S.opener, board, node, postflopHistory }).catch(() => undefined);
+      deps.nodeContext({ depth: S.depth, opener: S.opener, board, node, postflopHistory }).catch(() => undefined);
     const bbCheck = (street: 'flop' | 'turn'): HistoryItem => ({ street, seat: 'BB', action: { kind: 'check' } });
     const call: HistoryItem = { street: 'flop', seat: 'BB', action: { kind: 'call' } };
     if (spot.board.length === 0) {
-      // Skip clear folds: the hand usually ends here, and a wasted flop solve would sit in the
-      // worker's queue ahead of the next hand's requests.
-      void resultP
-        .then((r) => {
-          if (r.bestId !== 'fold' || r.actions.some((a) => a.id !== 'fold' && a.freq >= 0.1)) void warm([...S.flop], 'flop_cbet', [bbCheck('flop')]);
-        })
-        .catch(() => undefined);
+      // Skip clear folds: the hand usually ends here.
+      if (bestId !== 'fold' || actions.some((a) => a.id !== 'fold' && a.freq >= 0.1)) void warm([...S.flop], 'flop_cbet', [bbCheck('flop')]);
       return;
     }
     if (spot.board.length !== 3) return;
@@ -688,15 +667,11 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       return;
     }
     if (spot.node !== 'flop_cbet') return;
-    void resultP
-      .then(async (r) => {
-        const top = [...r.actions].sort((a, b) => b.ev - a.ev).slice(0, 2);
-        for (const a of top) {
-          if (a.action.kind === 'check') await warm(turnBoard, 'turn_bb_probe', [...flopItems, { street: 'flop', seat: S.opener, action: a.action }]);
-          else if (a.action.kind === 'bet') await warm(turnBoard, 'turn_barrel', [...flopItems, { street: 'flop', seat: S.opener, action: a.action }, call, bbCheck('turn')]);
-        }
-      })
-      .catch(() => undefined);
+    for (const { action } of [...actions].sort((a, b) => b.ev - a.ev).slice(0, 2)) {
+      const line: HistoryItem[] = [...flopItems, { street: 'flop', seat: S.opener, action }];
+      if (action.kind === 'check') void warm(turnBoard, 'turn_bb_probe', line);
+      else if (action.kind === 'bet') void warm(turnBoard, 'turn_barrel', [...line, call, bbCheck('turn')]);
+    }
   }
 
   async function flag(note: string): Promise<void> {
@@ -791,6 +766,7 @@ export function createSession(options: SessionOptions, deps: SessionDeps): Train
       nothingToRate,
       queued: source ? source.remaining() : 0,
       answered: decisions.length,
+      ...(offline ? { offlineBoards: offline.size } : {}),
     }),
     moreNewAvailable: () => (options.mode === 'practice' ? moreNew.length : 0),
     continueWithNew: (count = options.newPerDay ?? Infinity) => {
@@ -852,53 +828,28 @@ export function applyDecision(derived: DerivedState, e: DecisionEvent): void {
   });
 }
 
-/** Plain explanation built from the StrategyResult when no postflop explainer is wired in. */
-export function fallbackExplain(result: StrategyResult, grade: GradeResult, _spot: Spot): Explanation {
-  const byId = new Map(result.actions.map((a) => [a.id, a]));
-  const best = byId.get(grade.bestId)!;
-  const chosen = byId.get(grade.chosen)!;
-  const bb = (x: number) => (Math.round(x * 100) / 100).toFixed(2);
-  const headline =
-    grade.grade === 'best'
-      ? `Best: ${best.label}. You chose it.`
-      : `Best: ${best.label}. You chose ${chosen.label}: ${grade.grade} (-${bb(grade.evLoss)}bb).`;
-  const short = result.actions.slice(0, 3).map((a) => `${a.label}: about ${bb(a.ev)}bb, played ${Math.round(a.freq * 100)}% of the time.`);
-  const f = result.facts;
-  const detail: string[] = [];
-  if (f.heroHandClass) detail.push(`Your hand: ${f.heroHandClass}.`);
-  if (typeof f.heroEquity === 'number') detail.push(`Equity against the opponent's range: ${Math.round(f.heroEquity * 100)}%.`);
-  return {
-    headline,
-    short,
-    detail,
-    yourChoice: grade.grade === 'best' ? 'You picked the best play.' : `${chosen.label} loses about ${bb(grade.evLoss)}bb compared with ${best.label}.`,
-    caveats: [result.source === 'solver' ? 'Solver output.' : 'Estimate (model v1).'],
-  };
-}
-
 // ---------------------------------------------------------------------------------------------
 // App wiring (used by src/ui/session-adapter.ts)
 
-/** Modules the engine can deal right now. */
-export { availableModules } from '../spots/curriculum';
-
-/** Real dependencies: IndexedDB event log, the strategy layer, the clock and a fresh seed. */
+/** Real dependencies: the event log, the strategy worker, the solved boards, the clock and a fresh seed. */
 export async function defaultDeps(): Promise<SessionDeps> {
-  const [db, strategy, postflop, client] = await Promise.all([
+  const [db, strategy, client, solved, boards, regrades] = await Promise.all([
     import('../data/db'),
     import('../strategy/index'),
-    import('../strategy/postflop/index'),
     import('../strategy/client'),
+    import('../spots/solved'),
+    import('../data/boards'),
+    import('../data/regrade'),
   ]);
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   return {
     getStrategy: strategy.getStrategy,
-    // Full hands: villain answers and the trainer-played follow-ups need only the actions.
     actions: client.postflopActions,
-    untrainedStrategy: client.postflopActions,
-    model: postflop.postflopModel,
-    explainPostflop: postflop.explainPostflop,
+    nodeContext: client.nodeContext,
+    deck: solved.solvedDeck,
+    offlineBoards: boards.offlineBoards(),
     db: { append: (e) => db.appendEvent(e), all: () => db.allEvents() },
+    regrade: async (events) => (await regrades.storedRegrades(events)).regrade,
     now: () => Date.now(),
     seed,
     device: await db.getDeviceId(),

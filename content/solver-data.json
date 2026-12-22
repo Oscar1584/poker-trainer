@@ -1,5 +1,5 @@
 {
-  "$comment": "GitHub release holding the solver answers (asset solver.tar, unpacked into public/solver at build time). null = no solver data, every postflop answer comes from the model.",
+  "$comment": "GitHub release holding the solver answers (asset solver.tar, unpacked into public/solver at build time). Rebuild src/spots/coverage.json after changing it.",
   "sha256": "8aae69fb8e8a21717e3d156846c49e065bcf843639f20cad013085e802916a1e",
   "release": "solver-data-2026-12-19"
 }

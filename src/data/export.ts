@@ -17,9 +17,13 @@ import { cardsToString } from '../core/cards';
 import { bbPer100, deriveState, type DecisionRecord, type DeriveOptions, type DerivedState, type RatingTrack } from '../learn/derive';
 import { newRating } from '../learn/glicko2';
 import type { HandGroup, NodeId } from '../strategy/types';
-import { actionLabelFor, bb, cardsText, CONFIDENCE_TEXT, historyLines, NODE_NAMES } from './aiprompt';
+import { cardsText } from '../core/cards';
+import { historyText } from '../session/historyText';
+import { amount } from '../strategy/game';
+import { actionLabelFor, CONFIDENCE_TEXT, NODE_NAMES } from './aiprompt';
 import { allEvents, appendEvents } from './db';
 import { isEvent, isEventLike, sortEvents, type DecisionEvent, type EventBase, type FlagEvent } from './events';
+import { storedRegrades } from './regrade';
 
 export type ExportScope = 'session' | 'all' | 'range';
 export type ExportFormat = 'json' | 'csv' | 'md' | 'backup';
@@ -45,7 +49,7 @@ export interface ExportDeps {
   dbName?: string;
   /** Export time (default: now). */
   now?: number;
-  /** Re-grade lookup (from src/data/regrade.ts) so reports use current grades. */
+  /** Re-grade lookup; default: the stored re-grades (src/data/regrade.ts), so reports use current grades. */
   regrade?: DeriveOptions['regrade'];
 }
 
@@ -340,8 +344,8 @@ function buildCsv(p: Prepared): ExportFile {
 const REVIEW_PROMPT =
   'You are a poker coach reviewing my 30bb MTT study session. The game: 8-max MTT, everyone starts with 30bb, ' +
   '1bb big-blind ante paid by the BB, 2.2bb opens, single-raised pots where the opener (UTG, HJ or BTN) is in position ' +
-  "against the big blind (pot 5.9bb on the flop, SPR about 4.5). Preflop answers come from charts. Postflop answers can be solver output " +
-  'or model estimates. Please check whether the trainer\'s answers look ' +
+  "against the big blind (pot 5.9bb on the flop, SPR about 4.5). Preflop answers come from charts and postflop answers from a solver. " +
+  'Please check whether the trainer\'s answers look ' +
   'right, explain the concepts behind my most expensive mistakes, and suggest what to study next.';
 
 function scopeText(p: Prepared): string {
@@ -361,6 +365,9 @@ function mdEscape(s: string): string {
   return s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
+/** Early versions also graded with an estimate, which is still in old logs. */
+const SOURCE_NAMES = { chart: 'preflop chart', solver: 'solver', 'model-v1': 'estimate (no longer used)' };
+
 function mistakeBlock(p: Prepared, d: DecisionRecord, n: number): string {
   const e = p.byId.get(d.id)!;
   const spot = e.spot;
@@ -368,15 +375,15 @@ function mistakeBlock(p: Prepared, d: DecisionRecord, n: number): string {
   const bt = d.dims.boardType ? `; ${boardTypeName(d.dims.boardType)}` : '';
   const hg = d.dims.handGroup ? `; hand: ${HAND_GROUP_NAMES[d.dims.handGroup as HandGroup] ?? d.dims.handGroup}` : '';
   const stacks = Object.entries(spot.stacks)
-    .map(([seat, v]) => `${seat} ${bb(v as number)}bb`)
+    .map(([seat, v]) => `${seat} ${amount(v as number)}bb`)
     .join(', ');
   const regraded = p.regrades.get(d.id);
   const lines = [
     `${n}. **−${r2(d.evLoss)}bb** · ${conceptLabel(d.dims)} · ${isoMinute(d.t)}${d.counted ? '' : ' · exact repeat'}`,
     `   - ${spot.hero} holds ${cardsText(spot.heroCards)}${board}${bt}${hg}`,
-    ...(e.source ? ['   - Original answer source: ' + (e.source === 'model-v1' ? 'model estimate' : e.source)] : []),
-    `   - Action: ${historyLines(spot).join(' | ')}`,
-    `   - Pot ${bb(spot.pot)}bb, ${spot.toCall > 0 ? `${bb(spot.toCall)}bb to call` : 'nothing to call'}; stacks ${stacks}`,
+    ...(e.source ? ['   - Original answer source: ' + SOURCE_NAMES[e.source]] : []),
+    `   - Action: ${historyText(spot).join(' | ')}`,
+    `   - Pot ${amount(spot.pot)}bb, ${spot.toCall > 0 ? `${amount(spot.toCall)}bb to call` : 'nothing to call'}; stacks ${stacks}`,
     `   - Chose **${actionLabelFor(spot, d.chosen)}**, best **${actionLabelFor(spot, d.bestId)}**; confidence ${CONFIDENCE_TEXT[e.confidence] ?? e.confidence}` +
       (regraded ? ` (re-graded: was ${regraded.before.grade}, −${r2(regraded.before.evLoss)}bb)` : ''),
   ];
@@ -540,7 +547,9 @@ export function buildExport(events: readonly unknown[], opts: ExportOptions, for
 /** Exports stored events. Backups always hold every event, whatever the scope. */
 export async function exportData(opts: ExportOptions, format: ExportFormat, deps: ExportDeps = {}): Promise<ExportFile> {
   const events = deps.events ?? (await allEvents(deps.dbName));
-  return buildExport(events, opts, format, deps);
+  // Reports use the current grades unless the caller brings its own lookup.
+  const regrade = deps.regrade ?? (format === 'backup' ? undefined : (await storedRegrades(events, deps.dbName)).regrade);
+  return buildExport(events, opts, format, { ...deps, regrade });
 }
 
 /**

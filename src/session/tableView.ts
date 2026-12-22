@@ -1,7 +1,29 @@
-import { configFor, replay, SEAT_ORDER, villainOf } from '../strategy/game';
+import type { Card } from '../core/cards';
+import { amount, configFor, replay, SEAT_ORDER, streetOfBoard, villainOf } from '../strategy/game';
 import type { HistoryItem, Seat, Spot } from '../strategy/types';
-import type { SeatView, TableView } from '../ui/components/Table';
-import { streetOfBoard } from '../spots/generate';
+
+export interface SeatView {
+  seat: Seat;
+  stack: number;
+  folded: boolean;
+  /** Chips in front this street. */
+  bet: number;
+  isHero: boolean;
+  isButton: boolean;
+  /** The last thing the seat did this street, e.g. "checks". */
+  label?: string;
+  cards?: readonly Card[] | 'back';
+}
+
+export interface TableView {
+  /** In table order, UTG to BB. */
+  seats: SeatView[];
+  board: readonly Card[];
+  /** 3 on the flop, 4 on the turn: empty places are drawn for missing cards. */
+  boardSlots: number;
+  pot: number;
+  spr?: number;
+}
 
 /** Table state for the UI at the moment the hero decides. */
 export function tableView(spot: Spot): TableView {
@@ -39,10 +61,6 @@ export function tableView(spot: Spot): TableView {
 
 function label(h: HistoryItem): string {
   const a = h.action;
-  const n = (x: number | undefined) => {
-    const r = Math.round((x ?? 0) * 10) / 10;
-    return Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1);
-  };
   switch (a.kind) {
     case 'fold':
       return 'folds';
@@ -51,9 +69,9 @@ function label(h: HistoryItem): string {
     case 'call':
       return 'calls';
     case 'bet':
-      return `bets ${n(a.to)}`;
+      return `bets ${amount(a.to ?? 0)}`;
     case 'raise':
-      return a.size === 'open' ? `opens ${n(a.to)}` : `raises to ${n(a.to)}`;
+      return a.size === 'open' ? `opens ${amount(a.to ?? 0)}` : `raises to ${amount(a.to ?? 0)}`;
     case 'allin':
       return 'all-in';
   }

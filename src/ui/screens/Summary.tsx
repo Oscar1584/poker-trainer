@@ -6,7 +6,7 @@ import type { ExportFormat } from '../../data/export';
 import { navigate } from '../router';
 import { toast } from '../store';
 
-export function SummaryView({ summary: s, demo, onHome }: { summary: SessionSummary; demo: boolean; onHome: () => void }) {
+export function SummaryView({ summary: s, onHome }: { summary: SessionSummary; onHome: () => void }) {
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const acc = accuracy(s.best, s.acceptable, s.decisions);
   const ratingDelta = s.ratingStart !== undefined && s.ratingEnd !== undefined ? s.ratingEnd - s.ratingStart : null;
@@ -28,7 +28,6 @@ export function SummaryView({ summary: s, demo, onHome }: { summary: SessionSumm
   return (
     <main class="page summary">
       <h1>Session complete</h1>
-      {demo && <p class="demo-banner">Demo data: nothing from this session was saved.</p>}
       <section class="panel">
         <div class="grid2">
           <div class="stat">
@@ -121,7 +120,7 @@ export function SummaryView({ summary: s, demo, onHome }: { summary: SessionSumm
         <h2>Export this session</h2>
         <div class="row">
           {(['md', 'csv', 'json'] as ExportFormat[]).map((f) => (
-            <button key={f} class="btn small" disabled={demo || busy !== null} onClick={() => void doExport(f)}>
+            <button key={f} class="btn small" disabled={busy !== null} onClick={() => void doExport(f)}>
               {busy === f ? <span class="spinner" /> : f === 'md' ? 'Markdown report' : f.toUpperCase()}
             </button>
           ))}

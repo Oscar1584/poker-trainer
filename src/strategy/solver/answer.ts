@@ -1,24 +1,20 @@
 import contentVersionFile from '../../../content/version.json';
-import boardTypes from '../../../content/boards/board-types.json';
-import { classifyFlop } from '../../core/board';
 import type { Card } from '../../core/cards';
 import { cardToString } from '../../core/cards';
 import { classifyHand } from '../../core/handclass';
 import { COMBO_CARDS, NUM_COMBOS, comboIndex } from '../../core/hands';
 import { type PreparedBoard, prepareBoard, sweepPrepared } from '../../equity/prepared';
-import { handPlanOf } from '../hand-plan';
 import { legalActions } from '../actions';
-import { configFor, replay, srpPreflopHistory as srpPreflop } from '../game';
-import { acceptableLoss, actionKind, decisionGap, finalizeActions, sizeGap, solverConfidence } from '../grade';
-import type { NodeContext, NodeContextRequest } from '../postflop/context';
-import { DEFAULT_PARAMS, turnParams } from '../postflop/params';
-import { GROUPS, groupOf, weightedPercentiles } from '../postflop/solve';
-import { rangeDisplay } from '../postflop/range-display';
-import type { ActionEval, ActionId, HandGroup, HistoryItem, Reason, Seat, Spot, SpotFacts, StrategyResult } from '../types';
+import { UnsolvedSpotError } from '../errors';
+import { configFor, replay, srpPreflopHistory } from '../game';
+import { finalizeActions, solverConfidence } from '../grade';
+import type { NodeContext, NodeContextRequest } from '../node-context';
+import type { ActionEval, ActionId, HandGroup, HistoryItem, Seat, Spot, SpotActions, SpotFacts, StrategyResult, Street } from '../types';
 import { type SolverFile, type SolverNode, pairKey } from './format';
-import { describeRange, heroVsEach, shareBeatenNow } from './buckets';
-import type { CoachAction, CoachFacts } from './coachfacts';
-import { solverReasoning } from './reasoning';
+import { bucketName, describeRange, heroVsEach, shareBeatenNow } from './buckets';
+import type { CoachAction, CoachFacts, Example } from './coachfacts';
+import { GROUPS, groupOf, weightedPercentiles } from './groups';
+import { rangeDisplay } from './range-display';
 import { canonicalPerms, inversePerm, permCard } from './suits';
 import { flopFile, solverIndex, turnFile } from './store';
 
@@ -35,7 +31,10 @@ const CONTENT_VERSION = contentVersionFile.contentVersion;
 const RARE_LINE = 0.02;
 /** EV differences up to this (bb) are within the solve's precision. */
 const EV_NOISE = 0.02;
-const NUT_FRACTION = DEFAULT_PARAMS.nutFraction;
+/** The strongest hands that count as the nuts: this share of both ranges together. */
+const NUT_FRACTION = 0.08;
+/** Opponent hands rarer than this at a decision are not used as examples. */
+const EXAMPLE_MIN_WEIGHT = 0.2;
 
 const r3 = (x: number): number => Math.round(x * 1000) / 1000;
 const r2 = (x: number): number => Math.round(x * 100) / 100;
@@ -44,8 +43,6 @@ const r2 = (x: number): number => Math.round(x * 100) / 100;
 // Locating a spot
 
 export interface Located {
-  /** The solver data set (index dataVersion), recorded with every answer. */
-  dataVersion: string;
   depth: number;
   opener: Seat;
   canon: string;
@@ -82,57 +79,40 @@ function token(h: HistoryItem): string {
   return '?';
 }
 
-function lineKey(depth: number, opener: Seat, line: string): string | null {
+/** The turn files that follow a flop line: 'x' checked through, 's' or 'l' that bet size called. */
+function turnKey(depth: number, opener: Seat, line: string): string | undefined {
   if (line === 'X X') return 'x';
   const cfg = configFor(depth);
-  const pot = replay(cfg, srpPreflop(cfg, opener)).pot;
-  const keys: Record<string, string> = { small: 's', medium: 'm', large: 'l' };
-  const size = cfg.postflop.betSizes.flop.find(s => line === 'X B' + Math.round(s.potFraction * pot * 100) + ' C');
-  return size ? keys[size.id] ?? null : null;
+  const { pot } = replay(cfg, srpPreflopHistory(cfg, opener));
+  const size = cfg.postflop.betSizes.flop.find((b) => line === `X B${Math.round(b.potFraction * pot * 100)} C`);
+  return size?.id[0];
 }
 
-/** Is this flop (and turn card) solved for the opener? */
-export async function solverHas(depth: number, opener: Seat, board: readonly Card[]): Promise<boolean> {
+/** Finds a spot's node in the solver files. Throws UnsolvedSpotError when the board or the line isn't stored. */
+export async function locate(depth: number, opener: Seat, board: readonly Card[], postflop: readonly HistoryItem[]): Promise<Located> {
   const idx = await solverIndex();
-  if (!idx || idx.depth !== depth) return false;
   const { canon, perms } = canonicalPerms(board.slice(0, 3));
-  const turns = idx.flops[opener]?.[canon];
-  if (!turns) return false;
-  if (board.length === 3) return true;
-  return perms.some((p) => turns.includes(cardToString(permCard(board[3], p))));
-}
-
-export async function locate(depth: number, opener: Seat, board: readonly Card[], postflop: readonly HistoryItem[]): Promise<Located | null> {
-  const idx = await solverIndex();
-  if (!idx || idx.depth !== depth || board.length < 3 || board.length > 4) return null;
-  const { canon, perms } = canonicalPerms(board.slice(0, 3));
-  const turns = idx.flops[opener]?.[canon];
-  if (!turns) return null;
-  const flopTok = postflop.filter((h) => h.street === 'flop').map(token);
-  const turnTok = postflop.filter((h) => h.street === 'turn').map(token);
+  const turns = idx.depth === depth ? idx.flops[opener]?.[canon] : undefined;
+  if (!turns || board.length > 4) throw new UnsolvedSpotError();
+  const tokens = (street: Street): string[] => postflop.filter((h) => h.street === street).map(token);
+  const flopLine = tokens('flop');
   let perm = perms[0];
-  let turnStr = '';
-  if (board.length === 4) {
-    const p = perms.find((q) => turns.includes(cardToString(permCard(board[3], q))));
-    if (p === undefined) return null;
-    perm = p;
-    turnStr = cardToString(permCard(board[3], p));
-  }
-  const flop = await flopFile(depth, opener, canon);
-  if (!flop) return null;
+  let line = flopLine;
   let turn: SolverFile | null = null;
-  let line: string[];
   if (board.length === 4) {
-    const key = lineKey(depth, opener, flopTok.join(' '));
-    if (!key) return null;
-    turn = await turnFile(depth, opener, canon, key, turnStr);
-    if (!turn) return null;
-    line = [...flopTok, turnStr, ...turnTok];
-  } else line = flopTok;
+    const stored = perms.find((p) => turns.includes(cardToString(permCard(board[3], p))));
+    const key = turnKey(depth, opener, flopLine.join(' '));
+    if (stored === undefined || !key) throw new UnsolvedSpotError();
+    perm = stored;
+    const card = cardToString(permCard(board[3], perm));
+    turn = await turnFile(opener, canon, key, card);
+    line = [...flopLine, card, ...tokens('turn')];
+  }
+  const flop = await flopFile(opener, canon);
   const file = turn ?? flop;
   const node = file.nodes.get(line.join(' '));
-  if (!node) return null;
-  return { dataVersion: idx.dataVersion ?? '', depth, opener, canon, perm, board: board.map((c) => permCard(c, perm)), flop, turn, file, line, node };
+  if (!node) throw new UnsolvedSpotError();
+  return { depth, opener, canon, perm, board: board.map((c) => permCard(c, perm)), flop, turn, file, line, node };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -201,7 +181,6 @@ function treeData(L: Located): TreeData {
   ranges[1 - root.player] = reachRange(L.flop, root, true);
   const eq = sweepPrepared(prep, ranges[1], ranges[0]); // hero = raiser (1), villain = BB (0)
   const eqs = [eq.villainCombo, eq.heroCombo];
-  const params = L.turn ? turnParams(DEFAULT_PARAMS) : DEFAULT_PARAMS;
   const sides = [0, 1].map((p) => {
     const list = L.flop.hands!.cards[p];
     const n = list.length / 2;
@@ -219,7 +198,7 @@ function treeData(L: Located): TreeData {
     const pct = weightedPercentiles(w, e);
     live.forEach((i, k) => {
       const [a, b] = COMBO_CARDS[combo[i]];
-      group[i] = groupOf(params, classifyHand([a, b], L.board), pct[k], e[k]);
+      group[i] = GROUPS.indexOf(groupOf(classifyHand([a, b], L.board), pct[k], e[k], L.turn !== null));
     });
     return { combo, loc, group } as Side;
   }) as [Side, Side];
@@ -268,124 +247,84 @@ function opponentLineShare(L: Located): number {
   return share;
 }
 
-const tokenId = (t: string): ActionId => (t === 'X' ? 'check' : t === 'F' ? 'fold' : t === 'C' ? 'call' : t[0] === 'A' ? 'allin' : t[0] === 'R' ? 'raise:3x' : t);
-
-function otherBet(L: Located, td: TreeData, hero: number, spot: Spot): CoachFacts['otherBet'] {
-  const last = L.line[L.line.length - 1];
-  if (!last?.startsWith('B') || spot.toCall <= 0) return;
-  const prefix = L.line.slice(0, -1);
-  const parent = L.file.nodes.get(prefix.join(' '));
-  if (!parent) return;
-  const other = parent.actions.find((a) => a.startsWith('B') && a !== last);
-  if (!other || rangeMix(parent)[parent.actions.indexOf(other)] < RARE_LINE) return;
-  const node = L.file.nodes.get([...prefix, other].join(' '));
-  if (!node || node.player !== L.node.player) return;
+/** Collects one kind of opponent hand and returns a typical one: the likeliest hand of the biggest group. */
+function typicalHand(L: Located, td: TreeData) {
+  const groups = new Map<string, { total: number; top: number; combo: number }>();
   return {
-    potFraction: Number(other.slice(1)) / 100 / (spot.pot - spot.toCall),
-    range: describeRange(td.prep, reachRange(L.flop, node, true), L.board, hero, 0),
+    add(combo: number, weight: number, importance = 1): void {
+      if (weight < EXAMPLE_MIN_WEIGHT) return;
+      const name = bucketName(td.prep, L.board, combo);
+      const g = groups.get(name) ?? { total: 0, top: 0, combo };
+      g.total += weight * importance;
+      if (weight >= g.top) Object.assign(g, { top: weight, combo });
+      groups.set(name, g);
+    },
+    get(): Example | undefined {
+      const best = [...groups.values()].sort((a, b) => b.total - a.total)[0];
+      const inverse = inversePerm(L.perm);
+      return best && (COMBO_CARDS[best.combo].map((c) => permCard(c, inverse)) as Example);
+    },
   };
 }
 
-/** The opponent's response mix to each of the hero's aggressive actions (from the child nodes). */
-function villainResponses(L: Located, heroIds: Map<string, ActionId>): Record<string, Record<string, number>> {
-  const out: Record<string, Record<string, number>> = {};
+/** What happens after each of the hero's bets and raises, against the hero's exact cards. */
+function responseSignals(L: Located, td: TreeData, heroCombo: number, ids: Map<string, ActionId>): Record<ActionId, CoachAction> {
+  const out: Record<ActionId, CoachAction> = {};
+  const vs = heroVsEach(td.prep, heroCombo);
+  const strength = td.prep.strengthNow;
   for (const t of L.node.actions) {
-    if (!/^[BRA]/.test(t)) continue;
-    const child = L.file.nodes.get([...L.line, t].join(' '));
+    const child = /^[BRA]/.test(t) && L.file.nodes.get([...L.line, t].join(' '));
     if (!child) continue;
-    const mix = rangeMix(child);
-    out[heroIds.get(t) ?? tokenId(t)] = Object.fromEntries(child.actions.map((x, a) => [tokenId(x), r3(mix[a])]));
+    const { combo } = td.sides[child.player];
+    const sum = { cont: 0, eqCont: 0, fold: 0 };
+    const iF = child.actions.indexOf('F');
+    const iC = child.actions.indexOf('C');
+    const share = (action: number, h: number) => (action < 0 ? 0 : (child.reach[h] * child.freq[action * child.n + h]) / 255 / 255);
+    const worseCall = typicalHand(L, td);
+    const worseFold = typicalHand(L, td);
+    const betterFold = typicalHand(L, td);
+    const betterContinue = typicalHand(L, td);
+    for (let h = 0; h < child.n; h++) {
+      const c = combo[h];
+      // Hands blocked by the board or the hero's cards have no equity.
+      if (!child.reach[h] || !Number.isFinite(vs[c]) || COMBO_CARDS[heroCombo].some((x) => COMBO_CARDS[c].includes(x))) continue;
+      const folds = share(iF, h);
+      const continues = child.reach[h] / 255 - folds;
+      if (strength[c] < strength[heroCombo]) {
+        // Among weaker hands that fold, the ones most likely to have caught up say the most.
+        worseFold.add(c, folds, 1 - vs[c]);
+        worseCall.add(c, share(iC, h));
+      } else if (strength[c] > strength[heroCombo]) {
+        betterFold.add(c, folds);
+        betterContinue.add(c, continues);
+      }
+      sum.cont += continues;
+      sum.fold += folds;
+      sum.eqCont += continues * vs[c];
+    }
+    out[ids.get(t)!] = {
+      fold: sum.fold ? r3(sum.fold / (sum.cont + sum.fold)) : 0,
+      eqCont: sum.cont ? r3(sum.eqCont / sum.cont) : undefined,
+      worseCall: worseCall.get(),
+      worseFold: worseFold.get(),
+      betterFold: betterFold.get(),
+      betterContinue: betterContinue.get(),
+    };
   }
   return out;
 }
 
-/**
- * What happens after each of the hero's bets and raises, against the hero's exact cards: the share
- * of the opponent's range that folds (with card removal), and the hero's equity against the hands
- * that continue and against the hands that fold.
- */
-function responseSignals(
-  L: Located,
-  td: TreeData,
-  heroCombo: number,
-  ids: Map<string, ActionId>,
-): Record<string, CoachAction> {
-  const out: Record<string, CoachAction> = {};
-  const vs = heroVsEach(td.prep, heroCombo);
-  const inverse = inversePerm(L.perm);
+/** Typical opponent hands that are behind and ahead of the hero right now. */
+function currentHands(L: Located, td: TreeData, range: Float64Array, heroCombo: number): Pick<CoachFacts, 'behind' | 'ahead'> {
   const strength = td.prep.strengthNow;
-  const sizes = L.node.actions.filter((t) => t.startsWith('B')).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
-  const foldRanges = new Map<string, Float64Array>();
-  for (const t of L.node.actions) {
-    if (!/^[BRA]/.test(t)) continue;
-    const child = L.file.nodes.get([...L.line, t].join(' '));
-    if (!child) continue;
-    const list = L.flop.hands!.cards[child.player];
-    const cont = new Float64Array(NUM_COMBOS);
-    const fold = new Float64Array(NUM_COMBOS);
-    let wCont = 0;
-    let eqCont = 0;
-    let eqFold = 0;
-    let wFold = 0;
-    const iF = child.actions.indexOf('F');
-    const iC = child.actions.indexOf('C');
-    // Pick high-weight examples from this exact response, excluding ties and blockers.
-    const weights = { worseCall: 0, worseFold: 0, betterFold: 0, betterContinue: 0 };
-    const examples: Pick<CoachAction, keyof typeof weights> = {};
-    function consider(key: keyof typeof weights, weight: number, x: Card, y: Card) {
-      if (weight <= weights[key]) return;
-      weights[key] = weight;
-      examples[key] = [permCard(x, inverse), permCard(y, inverse)];
-    }
-    for (let h = 0; h < child.n; h++) {
-      if (!child.reach[h]) continue;
-      const x = list[2 * h];
-      const y = list[2 * h + 1];
-      const r = child.reach[h] / 255;
-      const f = iF >= 0 ? child.freq[iF * child.n + h] / 255 : 0;
-      const c = comboIndex(x, y);
-      // Incompatible combos (blocked by the board or hero) have no equity.
-      if (!Number.isFinite(vs[c]) || COMBO_CARDS[heroCombo].includes(x) || COMBO_CARDS[heroCombo].includes(y)) continue;
-      cont[c] = r * (1 - f);
-      fold[c] = r * f;
-      if (strength[c] < strength[heroCombo]) {
-        consider('worseFold', fold[c] * vs[c], x, y);
-        if (iC >= 0) consider('worseCall', r * child.freq[iC * child.n + h] / 255, x, y);
-      } else if (strength[c] > strength[heroCombo]) {
-        consider('betterFold', fold[c], x, y);
-        consider('betterContinue', cont[c], x, y);
-      }
-      wCont += cont[c];
-      wFold += fold[c];
-      eqCont += cont[c] * vs[c];
-      eqFold += fold[c] * vs[c];
-    }
-    const signal: CoachAction = {
-      ...examples,
-      fold: wFold ? r3(wFold / (wCont + wFold)) : 0,
-      eqCont: wCont ? r3(eqCont / wCont) : undefined,
-      eqFold: wFold ? r3(eqFold / wFold) : undefined,
-      conts: describeRange(td.prep, cont, L.board, heroCombo, 0),
-    };
-    out[ids.get(t) ?? tokenId(t)] = signal;
-    if (sizes.length === 2 && sizes.includes(t)) foldRanges.set(t, fold);
+  const behind = typicalHand(L, td);
+  const ahead = typicalHand(L, td);
+  for (let c = 0; c < NUM_COMBOS; c++) {
+    if (!range[c] || COMBO_CARDS[heroCombo].some((x) => COMBO_CARDS[c].includes(x))) continue;
+    if (strength[c] < strength[heroCombo]) behind.add(c, range[c]);
+    else if (strength[c] > strength[heroCombo]) ahead.add(c, range[c]);
   }
-  // Compare the same opponent combos at both sizes, ignoring changes below 2% of the range.
-  const small = foldRanges.get(sizes[0]);
-  const big = foldRanges.get(sizes[1]);
-  if (small && big) {
-    const total = L.node.oppReach.reduce((sum, w) => sum + w, 0) / 255;
-    let extra = 0;
-    for (let i = 0; i < big.length; i++) {
-      big[i] = Math.max(0, big[i] - small[i]);
-      extra += big[i];
-    }
-    if (extra > 0.02 * total) {
-      const [group] = describeRange(td.prep, big, L.board, heroCombo, 1);
-      if (group && extra * group.share > 0.02 * total) out[ids.get(sizes[1])!].extraFolds = group;
-    }
-  }
-  return out;
+  return { behind: behind.get(), ahead: ahead.get() };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -404,29 +343,23 @@ function solverValues(node: SolverNode, action: number, hand: number) {
   return { ev: r2(node.ev[index] / 100), freq: r3(node.freq[index] / 255) };
 }
 
-async function evaluate(spot: Spot): Promise<Evaluated | null> {
-  if (spot.board.length < 3) return null;
-  const post = spot.history.filter((h) => h.street !== 'preflop');
-  const L = await locate(spot.depth, spot.opener, spot.board, post);
-  if (!L) return null;
-  const heroP = spot.hero === 'BB' ? 0 : 1;
-  if (L.node.player !== heroP) return null;
+async function evaluate(spot: Spot): Promise<Evaluated> {
+  const L = await locate(spot.depth, spot.opener, spot.board, spot.history.filter((h) => h.street !== 'preflop'));
+  const { node } = L;
+  const player = spot.hero === 'BB' ? 0 : 1;
   const [a, b] = spot.heroCards.map((c) => permCard(c, L.perm));
-  const heroIdx = handMaps(L.flop)[heroP].get(pairKey(a, b));
-  if (heroIdx === undefined) return null;
-  // A hand that never reaches this node has no solver values (its EVs are all zero): no answer.
-  if (L.node.reach[heroIdx] === 0 && L.node.actions.every((_, k) => L.node.ev[k * L.node.n + heroIdx] === 0)) return null;
-  const legal = legalActions(spot);
+  const heroIdx = handMaps(L.flop)[player].get(pairKey(a, b));
+  // A hand that never reaches this node has no solver values: its EVs are all zero.
+  if (node.player !== player || heroIdx === undefined || (node.reach[heroIdx] === 0 && node.actions.every((_, k) => node.ev[k * node.n + heroIdx] === 0)))
+    throw new UnsolvedSpotError();
   const tokens = new Map<string, ActionId>();
-  const actions: ActionEval[] = [];
-  for (const l of legal) {
+  const actions = legalActions(spot).map((l): ActionEval => {
     const t = token({ street: 'flop', seat: spot.hero, action: l.action });
-    const k = L.node.actions.indexOf(t);
-    if (k < 0) return null; // the trees differ: never answer from a mismatched node
     tokens.set(t, l.id);
-    actions.push({ id: l.id, action: l.action, label: l.label, ...solverValues(L.node, k, heroIdx) });
-  }
-  if (actions.length !== L.node.actions.length) return null;
+    return { id: l.id, action: l.action, label: l.label, ...solverValues(node, node.actions.indexOf(t), heroIdx) };
+  });
+  // Never answer from a node whose options differ from the ones on the table.
+  if (tokens.size !== node.actions.length || !node.actions.every((t) => tokens.has(t))) throw new UnsolvedSpotError();
   const { actions: sorted, bestId } = pickBest(actions);
   return { L, heroIdx, actions: sorted, bestId, tokens };
 }
@@ -453,7 +386,7 @@ function comparisonHand(e: Evaluated, td: TreeData, equity: Float64Array): Coach
   const [a, b] = COMBO_CARDS[hero];
   const inv = inversePerm(L.perm);
   let distance = Infinity;
-  let chosen: { combo: number; action: ActionId; frequency: number } | undefined;
+  let chosen: { combo: number; action: ActionId } | undefined;
   for (const fixed of [a, b]) for (let card = 0; card < 52; card++) {
     if (card === a || card === b || L.board.includes(card)) continue;
     const combo = comboIndex(fixed, card);
@@ -470,55 +403,28 @@ function comparisonHand(e: Evaluated, td: TreeData, equity: Float64Array): Coach
       ...solverValues(node, j, i),
     }));
     if (pickBest(sample).bestId !== action) continue;
-    chosen = { combo, action, frequency: sample[k].freq };
+    chosen = { combo, action };
     distance = gap;
   }
   if (!chosen) return;
-  const { combo, action, frequency } = chosen;
-  const [x, y] = COMBO_CARDS[combo];
-  const result: CoachFacts['comparison'] = {
-    cards: [permCard(x, inv), permCard(y, inv)], action, frequency,
-    equity: equity[combo], hand: classifyHand([x, y], L.board).label,
+  const cards = COMBO_CARDS[chosen.combo];
+  return {
+    cards: cards.map((c) => permCard(c, inv)) as Example,
+    action: chosen.action,
+    equity: equity[chosen.combo],
+    hand: classifyHand(cards, L.board).label,
   };
-  // Use a common hand from the opponent's actual range that is legal in both deals.
-  const strength = td.prep.strengthNow;
-  const opponent = td.sides[1 - node.player];
-  let weight = 0;
-  for (let i = 0; i < node.oppReach.length; i++) {
-    if (node.oppReach[i] <= weight) continue;
-    const other = opponent.combo[i];
-    if ((strength[combo] - strength[other]) * (strength[hero] - strength[other]) >= 0) continue;
-    const [u, v] = COMBO_CARDS[other];
-    if ([a, b, x, y].some((card) => card === u || card === v)) continue;
-    result.opponent = [permCard(u, inv), permCard(v, inv)];
-    result.ahead = strength[combo] > strength[other];
-    weight = node.oppReach[i];
-  }
-  return result;
 }
 
-/** The hero's options with the solver's EVs and frequencies, or null when the spot is not solved. */
-export async function solverActions(spot: Spot): Promise<{ actions: ActionEval[]; bestId: ActionId } | null> {
-  const e = await evaluate(spot);
-  return e ? { actions: e.actions, bestId: e.bestId } : null;
+/** Only the acting player's options, best first: enough to play a hand on, and cheaper than the full answer. */
+export async function solverActions(spot: Spot): Promise<SpotActions> {
+  const { actions, bestId } = await evaluate(spot);
+  return { actions, bestId };
 }
 
-const BOARD_TYPE_NAMES = new Map((boardTypes as { types: { id: string; name: string }[] }).types.map((t) => [t.id, t.name]));
-
-/** "Bet 33% (1.9bb)" -> "33%". */
-const sizeLabel = (label: string): string => label.match(/(\d+)%/)?.[1].concat('%') ?? label.toLowerCase();
-
-const mixText = (pairs: [string, number][]): string =>
-  pairs
-    .filter(([, f]) => f >= 0.05)
-    .sort((x, y) => y[1] - x[1])
-    .map(([l, f]) => `${l} ${Math.round(f * 100)}%`)
-    .join(', ');
-
-/** The solver's full answer for a spot, or null when the spot is not solved. */
-export async function solverStrategy(spot: Spot): Promise<StrategyResult | null> {
+/** The solver's full answer for a spot. */
+export async function solverStrategy(spot: Spot): Promise<StrategyResult> {
   const e = await evaluate(spot);
-  if (!e) return null;
   const { L, heroIdx, actions, bestId } = e;
   const node = L.node;
   const heroP = node.player;
@@ -539,7 +445,7 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
   const tot = (r: Float64Array) => r.reduce((x, y) => x + y, 0);
   const th = tot(heroRange);
   const tv = tot(villRange);
-  if (!(th > 0 && tv > 0)) return null;
+  if (!(th > 0 && tv > 0)) throw new UnsolvedSpotError();
   const items: { s: number; x: number }[] = [];
   for (let c = 0; c < NUM_COMBOS; c++) {
     if (heroRange[c] > 0) items.push({ s: s[c], x: heroRange[c] / th / 2 });
@@ -559,127 +465,22 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     return t > 0 ? x / t : 0;
   };
 
-  const mix = rangeMix(node);
-  const nodeAggregate: Record<ActionId, number> = {};
-  node.actions.forEach((t, a) => (nodeAggregate[e.tokens.get(t)!] = r3(mix[a])));
-  const villainResponse = villainResponses(L, e.tokens);
-  const lineShare = opponentLineShare(L);
-  let confidence = solverConfidence(actions, bestId);
-  const uncertainWhy = lineShare < RARE_LINE ? 'solver_rare_line' : null;
-  if (uncertainWhy) confidence = 'uncertain';
-
-  const cfg = configFor(spot.depth);
-  const st = replay(cfg, spot.history);
-  const behind = Math.min(st.stacks[spot.opener], st.stacks.BB);
-  const boardType = classifyFlop(spot.board.slice(0, 3));
-  const villain: Seat = spot.hero === spot.opener ? 'BB' : spot.opener;
+  const rareLine = opponentLineShare(L) < RARE_LINE;
   const facts: SpotFacts = {
     rangeEquity: { hero: r3(eq.heroEquity), villain: r3(1 - eq.heroEquity) },
     nutShare: { hero: r3(nut(heroRange, th)), villain: r3(nut(villRange, tv)) },
     heroHandClass: hc.label,
     heroHandGroup: group,
     heroEquity: r3(Number.isFinite(heroEq) ? heroEq : 0),
-    boardType,
-    boardTypeName: BOARD_TYPE_NAMES.get(boardType) ?? boardType,
-    spr: r2(behind / spot.pot),
-    handPlan: handPlanOf(group, bestId, Number.isFinite(heroEq) ? heroEq : 0),
-    nodeAggregate,
-    model: 'solver',
-    solverExploitability: r3(L.file.exploitabilityPct),
-    solverData: L.dataVersion,
-    opponentLineShare: r3(lineShare),
   };
-  if (uncertainWhy) facts.uncertainWhy = uncertainWhy;
-  const signals = responseSignals(L, td, heroCombo, e.tokens);
   facts.coach = {
-    comparison: uncertainWhy ? undefined : comparisonHand(e, td, eq.heroCombo),
     villainRange: describeRange(td.prep, villRange, L.board, heroCombo, 0),
     beatNow: shareBeatenNow(td.prep, villRange, heroCombo),
-    actions: signals,
-    otherBet: uncertainWhy ? undefined : otherBet(L, td, heroCombo, spot),
+    ...currentHands(L, td, villRange, heroCombo),
+    actions: responseSignals(L, td, heroCombo, e.tokens),
+    comparison: rareLine ? undefined : comparisonHand(e, td, eq.heroCombo),
   } satisfies CoachFacts;
-  const eqVsCont: Record<string, number> = {};
-  for (const [id, sg] of Object.entries(signals)) if (sg.eqCont !== undefined) eqVsCont[id] = sg.eqCont;
-  if (Object.keys(eqVsCont).length) facts.eqVsCont = eqVsCont;
   if (spot.toCall > 0) facts.potOdds = r3(spot.toCall / (spot.pot + spot.toCall));
-
-  // Reasons (rendered by the explanation templates). First the reasoning in words, then the numbers.
-  const byId = new Map(actions.map((a) => [a.id, a]));
-  const heroMix = mixText(actions.map((a) => [a.label, a.freq]));
-  const rangeMixText = mixText(node.actions.map((t, a) => [byId.get(e.tokens.get(t)!)!.label, mix[a]]));
-  const aggrTokens = node.actions.map((t, a) => ({ id: e.tokens.get(t)!, f: mix[a] })).filter((x) => actionKind(x.id) === 'aggressive');
-  const mainAggr = aggrTokens.sort((x, y) => y.f - x.f)[0];
-  const lastVillain = [...spot.history.filter((h) => h.street !== 'preflop')].reverse().find((h) => h.seat !== spot.hero && ['bet', 'raise', 'allin'].includes(h.action.kind));
-  // When facing a bet or raise: how much of the opponent's range took that exact bet or raise.
-  let villainAggrShare = 0;
-  if (spot.toCall > 0) {
-    for (let k = L.line.length - 1; k >= 0; k--) {
-      const prev = L.flop.nodes.get(L.line.slice(0, k).join(' ')) ?? L.turn?.nodes.get(L.line.slice(0, k).join(' '));
-      if (!prev || prev.player === heroP) continue;
-      const a = prev.actions.indexOf(L.line[k]);
-      villainAggrShare = a >= 0 ? rangeMix(prev)[a] : 0;
-      break;
-    }
-  }
-  const villainAllIn = Math.min(st.stacks[spot.opener], st.stacks.BB) <= 1e-6 || spot.toCall >= (st.stacks[spot.hero] ?? Infinity) - 1e-6;
-  const reasoning = solverReasoning({
-    hero: spot.hero,
-    villain,
-    villainAggrShare,
-    made: !['ace_high', 'king_high', 'no_pair', 'board_plays'].includes(hc.made),
-    noMoreBetting: spot.toCall > 0 && villainAllIn,
-    villainAction: lastVillain ? (lastVillain.action.kind === 'bet' ? 'betting' : lastVillain.action.kind === 'raise' ? 'raising' : 'all-in') : 'betting',
-    heroIsRaiser: spot.hero === spot.opener,
-    facing: spot.toCall > 0,
-    checkEndsStreet: spot.toCall === 0 && spot.hero === spot.opener,
-    street: spot.board.length === 3 ? 'flop' : 'turn',
-    boardType,
-    hand: hc.label.charAt(0).toUpperCase() + hc.label.slice(1),
-    group,
-    heroEq: Number.isFinite(heroEq) ? heroEq : 0,
-    outs: hc.outs,
-    rangeEq: eq.heroEquity,
-    heroNut: nut(heroRange, th),
-    villainNut: nut(villRange, tv),
-    rangeAggr: aggrTokens.reduce((x, y) => x + y.f, 0),
-    rangeMainSize: mainAggr ? sizeLabel(byId.get(mainAggr.id)?.label ?? '') : '',
-    potOdds: spot.toCall > 0 ? spot.toCall / (spot.pot + spot.toCall) : undefined,
-    actions,
-    bestId,
-    signals,
-    noise: EV_NOISE,
-  });
-  facts.handRole = reasoning.role;
-  facts.whyNot = reasoning.whyNot;
-  const reasons: Reason[] = [...reasoning.reasons];
-  const evs = actions.map((a) => a.ev);
-  const spread = Math.max(...evs) - Math.min(...evs);
-  const sz = sizeGap(actions, bestId);
-  // Fourth bullet: the bet size when there is a choice of sizes, else a note when every option is close.
-  const pure = confidence === 'clear';
-  if (sz && bestId === sz.best.id && reasoning.whyNot[sz.other.id]) reasons.push({ key: reasoning.whyNot[sz.other.id].key, level: 'short', vars: reasoning.whyNot[sz.other.id].vars });
-  else if (actions.length > 1 && spread <= acceptableLoss(spot.pot) && !pure) reasons.push({ key: 'solver_all_close', level: 'short', vars: { spread: spread.toFixed(2) } });
-  if (actions.length > 1 && spread <= acceptableLoss(spot.pot) && pure) reasons.push({ key: 'solver_all_close_pure', level: 'detail', vars: { spread: spread.toFixed(2) } });
-  reasons.push({ key: 'range_solver', level: 'detail', vars: { hero: spot.hero, villain, heq: Math.round(eq.heroEquity * 100), veq: Math.round((1 - eq.heroEquity) * 100) } });
-  reasons.push({ key: 'nut_solver', level: 'detail', vars: { hero: spot.hero, villain, hnut: Math.round(nut(heroRange, th) * 100), vnut: Math.round(nut(villRange, tv) * 100) } });
-  reasons.push({ key: 'solver_hand', level: 'detail', vars: { hand: hc.label, eq: Math.round((Number.isFinite(heroEq) ? heroEq : 0) * 100), villain } });
-  reasons.push({ key: heroMix.includes(',') ? 'solver_hand_mix' : 'solver_hand_pure', level: 'detail', vars: { mix: heroMix || actions[0].label } });
-  if (actions.length > 1 && spread > acceptableLoss(spot.pot)) {
-    const top = byId.get(bestId)!;
-    const other = actions.filter((a) => actionKind(a.id) !== actionKind(top.id)).sort((a, b) => b.ev - a.ev)[0];
-    const gap = decisionGap(actions, bestId);
-    if (other && gap > EV_NOISE) reasons.push({ key: 'solver_gap', level: 'detail', vars: { best: top.label, second: other.label, gap: gap.toFixed(2) } });
-    if (sz) reasons.push({ key: sz.gap <= EV_NOISE ? 'solver_size_close' : 'solver_size_gap', level: 'detail', vars: { best: sz.best.label, second: sz.other.label, gap: sz.gap.toFixed(2) } });
-  }
-  for (const [id, resp] of Object.entries(villainResponse)) {
-    const parts = Object.entries(resp)
-      .filter(([, f]) => f >= 0.01)
-      .map(([k, f]) => `${k === 'raise:3x' ? 'raises' : k === 'allin' ? 'goes all-in' : k === 'fold' ? 'folds' : k === 'call' ? 'calls' : k} ${Math.round(f * 100)}%`);
-    if (parts.length) reasons.push({ key: 'solver_villain_response', level: 'detail', vars: { villain, action: byId.get(id)?.label ?? id, list: parts.join(', ') } });
-  }
-  reasons.push({ key: 'solver_range_mix', level: 'detail', vars: { hero: spot.hero, mix: rangeMixText } });
-  reasons.push({ key: 'solver_evs', level: 'detail', vars: { list: actions.map((a) => `${a.label} ${a.ev >= 0 ? '+' : ''}${a.ev.toFixed(2)} (${Math.round(a.freq * 100)}%)`).join(', ') } });
-  if (uncertainWhy) reasons.push({ key: 'uncertain_solver_rare_line', level: 'short', vars: { villain, share: Math.max(0.1, Math.round(lineShare * 1000) / 10) } });
 
   // Hand classes are invariant under suit permutations. Keep blockers and ranges in solver suits.
   const labels = rangeLabels(spot, L);
@@ -696,13 +497,11 @@ export async function solverStrategy(spot: Spot): Promise<StrategyResult | null>
     node: spot.node,
     actions,
     bestId,
-    confidence,
+    confidence: rareLine ? 'uncertain' : solverConfidence(actions, bestId),
     facts,
-    reasons,
     source: 'solver',
     contentVersion: CONTENT_VERSION,
     display,
-    aggregates: { heroRange: nodeAggregate, villainResponse },
   };
 }
 
@@ -718,9 +517,8 @@ function rangeLabels(spot: Spot, L: Located): { hero: string; villain: string } 
 // ---------------------------------------------------------------------------------------------
 // Node context for the spot generator
 
-export async function solverNodeContext(req: NodeContextRequest): Promise<NodeContext | null> {
+export async function solverNodeContext(req: NodeContextRequest): Promise<NodeContext> {
   const L = await locate(req.depth, req.opener, req.board, req.postflopHistory);
-  if (!L) return null;
   const td = treeData(L);
   const node = L.node;
   const p = node.player;
@@ -745,17 +543,11 @@ export async function solverNodeContext(req: NodeContextRequest): Promise<NodeCo
   // Ids of the node's actions: from the legal menu at the node.
   const probe = {
     id: '', node: req.node, depth: req.depth, opener: req.opener, defender: 'BB' as Seat, hero: heroSeat, heroCards: [0, 1] as [Card, Card], board: req.board,
-    history: [...preflopOf(req), ...req.postflopHistory], pot: 0, stacks: {}, toCall: 0,
+    history: [...srpPreflopHistory(configFor(req.depth), req.opener), ...req.postflopHistory], pot: 0, stacks: {}, toCall: 0,
   };
   for (const l of legalActions(probe)) {
     const k = node.actions.indexOf(token({ street: 'flop', seat: heroSeat, action: l.action }));
     if (k >= 0) heroActionFreqs[l.id] = mix[k];
   }
   return { heroSeat, heroRange, villainRange, heroActionFreqs, heroGroups };
-}
-
-function preflopOf(req: NodeContextRequest): HistoryItem[] {
-  const cfg = configFor(req.depth);
-  // Same preflop line as every trained postflop spot: the opener opens, the BB calls.
-  return srpPreflop(cfg, req.opener);
 }

@@ -48,19 +48,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,json,woff2}'],
         navigateFallback: `${base}index.html`,
-        // Solver answers are too many to precache: each file is cached the first time it is used.
-        // File paths carry the data version, so a new data set never serves stale files.
-        runtimeCaching: [
-          {
-            // Workbox serializes this callback without the surrounding Vite config.
-            urlPattern: ({ url }) => {
-              const solver = new URL('solver/', self.location.href);
-              return url.href.startsWith(solver.href) && url.pathname.endsWith('.gz');
-            },
-            handler: 'CacheFirst',
-            options: { cacheName: 'solver-data', expiration: { maxEntries: 4000 } },
-          },
-        ],
+        // The app saves the solver's answers itself (src/data/solver-loader.ts): there are too many to precache.
       },
     }),
   ],

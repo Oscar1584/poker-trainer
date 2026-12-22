@@ -1,29 +1,25 @@
+import { gzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { fetchLoader } from '../src/data/solver-loader';
-import { gunzipSync, gzipSync } from 'node:zlib';
-import { flopFile, setSolverLoader } from '../src/strategy/solver/store';
 import { solvedDeck } from '../src/spots/solved';
+import { SolverUnavailableError } from '../src/strategy/errors';
+import { flopFile, setSolverLoader } from '../src/strategy/solver/store';
+import { FIXTURE, fileLoader } from './helpers/solver-data';
+
+afterEach(() => vi.unstubAllGlobals());
 
 it('retries the deck and individual files after temporary failures', async () => {
   const seen = new Set<string>();
-  setSolverLoader(async path => {
-    if (!seen.has(path)) {
-      seen.add(path);
-      throw new Error('offline');
-    }
-    const bytes = readFileSync('tests/fixtures/solver/' + path);
-    return new Uint8Array(path.endsWith('.gz') ? gunzipSync(bytes) : bytes).buffer;
+  const read = fileLoader(FIXTURE);
+  setSolverLoader(async (path) => {
+    if (seen.has(path)) return read(path);
+    seen.add(path);
+    throw new Error('offline');
   });
-  expect(await solvedDeck(30, 'BTN')).toBeNull();
+  await expect(solvedDeck(30, 'BTN')).rejects.toThrow(SolverUnavailableError);
   expect(await solvedDeck(30, 'BTN')).toBeTruthy();
-  expect(await flopFile(30, 'BTN', 'AsJh4d')).toBeNull();
-  expect(await flopFile(30, 'BTN', 'AsJh4d')).toBeTruthy();
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  setSolverLoader(null);
+  await expect(flopFile('BTN', 'AsJh4d')).rejects.toThrow(SolverUnavailableError);
+  expect(await flopFile('BTN', 'AsJh4d')).toBeTruthy();
 });
 
 it('unpacks gzip once and distinguishes absent data from temporary errors', async () => {

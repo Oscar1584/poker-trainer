@@ -4,9 +4,8 @@ import { parseCards, type Card } from '../src/core/cards';
 import { COMBO_CARDS, NUM_COMBOS, comboIndex } from '../src/core/hands';
 import { emptyRange, rangeFromClasses, rangeSize, type Range } from '../src/core/range';
 import { mulberry32, type Rng } from '../src/core/rng';
-import * as client from '../src/equity/client';
-import { equityRangeVsRange, handVsRange } from '../src/equity/sweep';
-import { SLOW } from './timing';
+import { equityRangeVsRange, handVsRange } from './helpers/reference-equity';
+import { SLOW } from './helpers/timing';
 
 // Independent reference: a different evaluator (lower = better) and a naive triple loop.
 const phe = createRequire(import.meta.url)('phe') as { evaluateCardCodes(codes: number[]): number };
@@ -198,19 +197,6 @@ describe('exact equity: properties and known values', () => {
     expect(hv.equity).toBeCloseTo(sweep.heroCombo[comboIndex(holding[0], holding[1])], 12);
     expect(hv.equity).toBeCloseTo(sweep.heroEquity, 12);
     expect(hv.win + hv.tie).toBeLessThanOrEqual(1);
-  });
-
-  it('client falls back to the in-process sweep without Worker', async () => {
-    const board = parseCards('Kh8s5c');
-    const rng = mulberry32(3);
-    const hero = randomRange(rng, 100, false);
-    const villain = randomRange(rng, 200, true);
-    const a = await client.equityRangeVsRange(board, hero, villain);
-    const b = equityRangeVsRange(board, hero, villain);
-    expect(a.heroEquity).toBe(b.heroEquity);
-    expect(compareArrays(a.heroCombo, b.heroCombo, 0)).toBe(0);
-    const h = await client.handVsRange(board, parseCards('AhKd') as [Card, Card], villain);
-    expect(h.equity).toBe(handVsRange(board, parseCards('AhKd') as [Card, Card], villain).equity);
   });
 });
 

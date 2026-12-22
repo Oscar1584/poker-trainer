@@ -20,7 +20,7 @@ import {
   rfiChart,
   rfiWeight,
 } from '../src/core/rangedata';
-import { SLOW } from './timing';
+import { SLOW } from './helpers/timing';
 
 const read = (name: string) => readFileSync(new URL(`../content/ranges/30bb/${name}`, import.meta.url), 'utf8');
 const RFI_TEXT = read('rfi.csv');

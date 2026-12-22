@@ -3,7 +3,6 @@ import {
   createEvent,
   isEvent,
   isEventLike,
-  mergeEventLists,
   resolveSettings,
   sortEvents,
   weightFor,
@@ -27,7 +26,7 @@ import {
 import { DIFFICULTY_CAP } from '../src/learn/difficulty';
 import { mulberry32, shuffle, type Rng } from '../src/core/rng';
 import type { Grade, Spot } from '../src/strategy/types';
-import { SLOW } from './timing';
+import { SLOW } from './helpers/timing';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -165,14 +164,10 @@ describe('events', () => {
     const a = randomLog(rng, 200, 10, { ...ctxA, device: 'A' }, 'A');
     const b = randomLog(rng, 150, 10, { ...ctxA, device: 'B' }, 'B');
     const shared = a.slice(0, 30); // already synced to B
-    const merged = mergeEventLists(a, [...b, ...shared]);
-    expect(merged.length).toBe(350);
-    expect(new Set(merged.map((e) => e.id)).size).toBe(350);
-    expect(mergeEventLists(b, a).map((e) => e.id)).toEqual(merged.map((e) => e.id));
-    // Merging is idempotent.
-    expect(mergeEventLists(merged, a, b).length).toBe(350);
-    // Derived state of the merge does not depend on which side merged.
-    expect(snapshot(deriveState(mergeEventLists(a, b)))).toBe(snapshot(deriveState(mergeEventLists(b, a))));
+    const merged = deriveState([...a, ...b, ...shared]);
+    expect(merged.decisions).toHaveLength(350);
+    // It does not matter which side merged.
+    expect(snapshot(deriveState([...shared, ...b, ...a]))).toBe(snapshot(merged));
   });
 
   it('settings: last writer wins by t then id', () => {

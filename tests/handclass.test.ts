@@ -4,7 +4,7 @@ import { cardToString, parseCards } from '../src/core/cards';
 import { categoryOf, classifyHand, type HandClass, handValue } from '../src/core/handclass';
 import { mulberry32, randInt } from '../src/core/rng';
 import { COMBO_CARDS, NUM_COMBOS } from '../src/core/hands';
-import { SLOW } from './timing';
+import { SLOW } from './helpers/timing';
 
 const require = createRequire(import.meta.url);
 const phe = require('phe') as { evaluateCards: (cards: string[]) => number; handRank: (v: number) => number };

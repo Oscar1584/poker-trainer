@@ -1,92 +1,74 @@
-import { cardsToString } from '../core/cards';
-import { configFor, replay, SEAT_ORDER } from '../strategy/game';
+import { cardsText } from '../core/cards';
+import { amount, applyAction, type ChipState, configFor, initialState, streetOfBoard } from '../strategy/game';
 import type { HistoryItem, Spot, Street } from '../strategy/types';
 
-/*
- * Plain-English lines for the action so far, e.g.
- *   ["Folds to BTN, BTN opens to 2.2bb", "SB folds, BB calls 1.2bb", "Flop A♠7♥2♦ (pot 5.9bb): BB checks, BTN bets 1.9bb"]
- */
-
-const fmt = (x: number): string => {
-  const r = Math.round(x * 10) / 10;
-  return Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1);
+const STREETS: Record<Street, { name: string; cards: [from: number, to: number] }> = {
+  preflop: { name: 'Preflop', cards: [0, 0] },
+  flop: { name: 'Flop', cards: [0, 3] },
+  turn: { name: 'Turn', cards: [3, 4] },
+  river: { name: 'River', cards: [4, 5] },
 };
 
-const SUIT_SYMBOL: Record<string, string> = { c: '♣', d: '♦', h: '♥', s: '♠' };
-export const prettyCards = (cards: readonly number[]): string =>
-  cardsToString(cards).replace(/([2-9TJQKA])([cdhs])/g, (_, r: string, s: string) => `${r}${SUIT_SYMBOL[s]}`);
-
-function verb(item: HistoryItem, toCall: number): string {
-  const a = item.action;
-  switch (a.kind) {
+function describe({ seat, street, action }: HistoryItem, before: ChipState, after: ChipState): string {
+  const total = after.streetBets[seat] ?? 0;
+  const already = before.street === street ? (before.streetBets[seat] ?? 0) : 0;
+  switch (action.kind) {
     case 'fold':
-      return 'folds';
+      return `${seat} folds`;
     case 'check':
-      return 'checks';
+      return `${seat} checks`;
     case 'call':
-      return `calls ${fmt(toCall)}bb`;
+      return `${seat} calls ${amount(total - already)}bb`;
     case 'bet':
-      return `bets ${fmt(a.to ?? 0)}bb`;
+      return `${seat} bets ${amount(total)}bb (${Math.round((total / before.pot) * 100)}% pot)`;
     case 'raise':
-      return item.street === 'preflop' && a.size === 'open' ? `opens to ${fmt(a.to ?? 0)}bb` : `raises to ${fmt(a.to ?? 0)}bb`;
+      if (action.size === 'open') return `${seat} opens to ${amount(total)}bb`;
+      if (action.size === '3bet') return `${seat} 3-bets to ${amount(total)}bb`;
+      return `${seat} raises to ${amount(total)}bb`;
     case 'allin':
-      return `goes all-in (${fmt(a.to ?? 0)}bb)`;
+      return `${seat} goes all-in (${amount(total)}bb)`;
   }
 }
 
-const STREET_NAME: Record<Street, string> = { preflop: 'Preflop', flop: 'Flop', turn: 'Turn', river: 'River' };
-const BOARD_LEN: Record<Street, number> = { preflop: 0, flop: 3, turn: 4, river: 5 };
-
+/**
+ * The action so far in words, one line per street:
+ *   "Preflop: folds to BTN, BTN opens to 2.2bb, SB folds, BB calls 1.2bb"
+ *   "Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks"
+ * A run of preflop folds becomes "folds to X". The hero's street gets a line even when nobody has
+ * acted on it yet.
+ */
 export function historyText(spot: Spot): string[] {
-  const cfg = configFor(spot.depth);
+  let state = initialState(configFor(spot.depth));
   const lines: string[] = [];
-  const pre = spot.history.filter((h) => h.street === 'preflop');
-  // Leading folds collapse into "Folds to X".
-  let i = 0;
-  while (i < pre.length && pre[i].action.kind === 'fold') i++;
-  const firstActor = i < pre.length ? pre[i].seat : spot.node === 'pf_rfi' ? spot.hero : null;
-  if (firstActor) {
-    const lead = i === 0 ? `${firstActor} is first to act` : `Folds to ${firstActor}`;
-    if (i < pre.length) {
-      const st = replay(cfg, spot.history.slice(0, spot.history.indexOf(pre[i])));
-      lines.push(`${lead}, ${firstActor} ${verb(pre[i], st.lastAggressorTo - (st.streetBets[firstActor] ?? 0))}`);
-      i++;
-    } else lines.push(firstActor === SEAT_ORDER[0] ? `${firstActor} is first to act` : `Folds to ${firstActor}`);
-  }
-  // Remaining preflop actions: later folds collapse into one phrase.
-  const rest: string[] = [];
-  const folds: string[] = [];
-  for (; i < pre.length; i++) {
-    const h = pre[i];
-    if (h.action.kind === 'fold') {
-      folds.push(h.seat);
+  const heroStreet = streetOfBoard(spot.board);
+  const header = (street: Street): string => {
+    const { name, cards } = STREETS[street];
+    return street === 'preflop' ? name : `${name} ${cardsText(spot.board.slice(...cards))} (pot ${amount(state.pot)}bb)`;
+  };
+  for (const street of Object.keys(STREETS) as Street[]) {
+    const items = spot.history.filter((h) => h.street === street);
+    if (!items.length) {
+      if (street === heroStreet) lines.push(`${header(street)}: ${spot.hero} is first to act`);
       continue;
     }
-    if (folds.length) {
-      rest.push(folds.length === 1 ? `${folds[0]} folds` : folds.length === 2 ? `${folds[0]} and ${folds[1]} fold` : `${folds.length} players fold`);
-      folds.length = 0;
+    const start = header(street);
+    const parts: string[] = [];
+    let folds: string[] = [];
+    const closeFolds = (next: string): void => {
+      if (folds.length) parts.push(folds.length === 1 ? `${folds[0]} folds` : `folds to ${next}`);
+      folds = [];
+    };
+    for (const item of items) {
+      const after = applyAction(state, item);
+      if (street === 'preflop' && item.action.kind === 'fold') folds.push(item.seat);
+      else {
+        closeFolds(item.seat);
+        parts.push(describe(item, state, after));
+      }
+      state = after;
     }
-    const st = replay(cfg, spot.history.slice(0, spot.history.indexOf(h)));
-    rest.push(`${h.seat} ${verb(h, st.lastAggressorTo - (st.streetBets[h.seat] ?? 0))}`);
-  }
-  if (folds.length) rest.push(folds.length === 1 ? `${folds[0]} folds` : folds.length === 2 ? `${folds[0]} and ${folds[1]} fold` : `${folds.length} players fold`);
-  if (rest.length) lines.push(rest.join(', '));
-
-  for (const street of ['flop', 'turn', 'river'] as Street[]) {
-    if (spot.board.length < BOARD_LEN[street]) break;
-    const items = spot.history.filter((h) => h.street === street);
-    const firstIdx = spot.history.findIndex((h) => h.street === street);
-    const before = firstIdx < 0 ? spot.history : spot.history.slice(0, firstIdx);
-    const pot = replay(cfg, before).pot;
-    const shown = street === 'flop' ? spot.board.slice(0, 3) : spot.board.slice(BOARD_LEN[street] - 1, BOARD_LEN[street]);
-    const head = `${STREET_NAME[street]} ${prettyCards(shown)} (pot ${fmt(pot)}bb)`;
-    const parts = items.map((h) => {
-      const st = replay(cfg, spot.history.slice(0, spot.history.indexOf(h)));
-      const sameStreet = st.street === street;
-      const toCall = sameStreet ? st.lastAggressorTo - (st.streetBets[h.seat] ?? 0) : 0;
-      return `${h.seat} ${verb(h, toCall)}`;
-    });
-    lines.push(parts.length ? `${head}: ${parts.join(', ')}` : head);
+    closeFolds(spot.hero);
+    lines.push(`${start}: ${parts.join(', ')}`);
   }
   return lines;
 }

@@ -5,9 +5,9 @@ import { COMBO_CARDS, NUM_COMBOS, comboIndex } from '../src/core/hands';
 import { emptyRange, rangeSize, type Range } from '../src/core/range';
 import { bbCallingRange, openingRange } from '../src/core/rangedata';
 import { mulberry32, type Rng } from '../src/core/rng';
-import { comboStrengthOnBoard, prepareBoard, preparedBytes, sweepPrepared, topShare } from '../src/equity/prepared';
-import { equityRangeVsRange, type RangeEquity } from '../src/equity/sweep';
-import { SLOW } from './timing';
+import { prepareBoard, type RangeEquity, sweepPrepared } from '../src/equity/prepared';
+import { equityRangeVsRange } from './helpers/reference-equity';
+import { SLOW } from './helpers/timing';
 
 function randomBoard(rng: Rng, len: number): Card[] {
   const out: Card[] = [];
@@ -157,38 +157,14 @@ describe('prepared board: structure and helpers', () => {
     }
   });
 
-  it('comboStrengthOnBoard is the made hand on the known cards', () => {
+  it('strengthNow is the made hand on the known cards', () => {
     const flop = prepareBoard(parseCards('Ah7d2c'));
     const turn = prepareBoard(parseCards('Ah7d2c9s'));
     const c = (s: string): number => comboIndex(...(parseCards(s) as [Card, Card]));
-    expect(comboStrengthOnBoard(flop, c('AsKs'))).toBe(evaluate(parseCards('Ah7d2cAsKs')));
-    expect(comboStrengthOnBoard(turn, c('9h9d'))).toBe(evaluate(parseCards('Ah7d2c9s9h9d')));
-    expect(comboStrengthOnBoard(flop, c('AhKs'))).toBe(0); // uses a board card
-    expect(comboStrengthOnBoard(flop, c('7c7h'))).toBeGreaterThan(comboStrengthOnBoard(flop, c('AsKs')));
-  });
-
-  it('topShare: nuts are always on top, air never, ties go in whole', () => {
-    const board = parseCards('Kc7d2h');
-    const prep = prepareBoard(board);
-    const top = topShare(prep, 0.05);
-    const c = (s: string): number => comboIndex(...(parseCards(s) as [Card, Card]));
-    expect(Number.isNaN(top[c('KcKd')])).toBe(true);
-    expect(top[c('KdKh')]).toBeGreaterThan(0.9); // top set
-    expect(top[c('4s3s')]).toBeLessThan(0.1);
-    expect(top[c('KdKh')]).toBeGreaterThan(top[c('7c7h')]);
-    const all = topShare(prep, 1);
-    const none = topShare(prep, 0);
-    for (let i = 0; i < NUM_COMBOS; i++) {
-      if (Number.isNaN(all[i])) continue;
-      expect(all[i]).toBe(1);
-      expect(none[i]).toBe(0);
-    }
-    // Average share is at least the fraction (tie groups straddling the cut go in whole).
-    let sum = 0;
-    let cnt = 0;
-    for (let i = 0; i < NUM_COMBOS; i++) if (!Number.isNaN(top[i])) { sum += top[i]; cnt++; }
-    expect(sum / cnt).toBeGreaterThanOrEqual(0.05);
-    expect(() => topShare(prep, 1.5)).toThrow();
+    expect(flop.strengthNow[c('AsKs')]).toBe(evaluate(parseCards('Ah7d2cAsKs')));
+    expect(turn.strengthNow[c('9h9d')]).toBe(evaluate(parseCards('Ah7d2c9s9h9d')));
+    expect(flop.strengthNow[c('AhKs')]).toBe(0); // uses a board card
+    expect(flop.strengthNow[c('7c7h')]).toBeGreaterThan(flop.strengthNow[c('AsKs')]);
   });
 });
 
@@ -207,7 +183,7 @@ describe('prepared board: performance', () => {
       let t0 = performance.now();
       const prep = prepareBoard(board);
       prepTimes.push(performance.now() - t0);
-      bytes = preparedBytes(prep);
+      bytes = prep.order.byteLength + prep.strengthNow.byteLength;
       for (let k = 0; k < 3; k++) sweepPrepared(prep, hero, villain); // warm up
       for (let k = 0; k < 10; k++) {
         t0 = performance.now();
@@ -225,9 +201,6 @@ describe('prepared board: performance', () => {
       turnPrep.push(performance.now() - t0);
     }
     const kc = prepareBoard(parseCards('Kc7d2h'));
-    let t0 = performance.now();
-    topShare(kc, 0.05);
-    const topMs = performance.now() - t0;
     // Smaller ranges: the scan of the stored order is fixed, the rest scales with the live union.
     const rng = mulberry32(11);
     const small = [randomRange(rng, 110), randomRange(rng, 330)];
@@ -247,7 +220,7 @@ describe('prepared board: performance', () => {
       `[prepared] ranges ${rangeSize(hero).toFixed(0)} vs ${rangeSize(villain).toFixed(0)} combos (weighted); ` +
         `flop prepare median ${median(prepTimes).toFixed(1)} ms; sweep median ${median(sweepTimes).toFixed(2)} ms; ` +
         `plain equityRangeVsRange median ${median(plainTimes).toFixed(1)} ms; turn prepare ${median(turnPrep).toFixed(1)} ms; ` +
-        `topShare ${topMs.toFixed(1)} ms; random ~100 vs ~300 sweep ${smallMs.toFixed(2)} ms; ` +
+        `random ~100 vs ~300 sweep ${smallMs.toFixed(2)} ms; ` +
         `random ~300 vs ~600 sweep ${bigMs.toFixed(2)} ms; prepared flop ${bytes} bytes`,
     );
     // Loose bounds so the suite does not flake on a busy machine.

@@ -15,13 +15,16 @@ import {
   turnConceptKey,
   turnConceptTag,
 } from '../src/spots/concepts';
-import { curriculum, curriculumIndex, fullCurriculum, getModule, registerModule } from '../src/spots/curriculum';
-import { createFakePostflopModel } from '../src/spots/fakeModel';
-import { buildPreflopSpot, exactRepeat, freshVariant, generateSpot, preflopHandWeights } from '../src/spots/generate';
+import { curriculum, curriculumIndex, fullCurriculum } from '../src/spots/curriculum';
+import { buildPreflopSpot, generateSpot, preflopHandWeights } from '../src/spots/generate';
 import { legalActions } from '../src/strategy/actions';
+import { UnsolvedSpotError } from '../src/strategy/errors';
 import { configFor, replay, round2, spotId, villainOf } from '../src/strategy/game';
 import { preflopInstructiveWeight } from '../src/strategy/preflop';
-import type { Spot } from '../src/strategy/types';
+import type { ActionId, Spot } from '../src/strategy/types';
+import { FAKE_DECK, fakeNodeContext, type RangeFreqs } from './helpers/fake-solver';
+
+const source = (freqs?: RangeFreqs) => ({ deck: async () => FAKE_DECK, nodeContext: fakeNodeContext(freqs) });
 
 /** Checks a generated spot is a legal, self-consistent decision. */
 function checkSpot(spot: Spot) {
@@ -140,28 +143,13 @@ describe('curriculum', () => {
     expect(types.size).toBe(BOARD_TYPE_IDS.length);
     expect(curriculumIndex('nope|x|y')).toBe(Infinity);
   });
-
-  it('later modules can register without reordering what is there', () => {
-    const original = [...fullCurriculum()];
-    const turn = getModule('turn')!;
-    // Start from the turn switched off (it is on once the model answers the turn).
-    registerModule({ ...turn, available: false });
-    const before = [...fullCurriculum()];
-    expect(before.some((k) => k.startsWith('turn_'))).toBe(false);
-    registerModule({ ...turn, available: true, entries: () => [{ key: turnConceptKey('turn_barrel', 'BTN', 'blank', 'value'), stage: 100, order: 0 }] });
-    const after = fullCurriculum();
-    expect(after.slice(0, before.length)).toEqual(before);
-    expect(after[after.length - 1]).toBe('turn_barrel|BTNvBB|blank|value');
-    registerModule(turn); // restore
-    expect(fullCurriculum()).toEqual(original);
-  });
 });
 
 describe('preflop generation', () => {
   it('is deterministic for a seed and deals legal spots', async () => {
     for (const concept of ['pf_rfi|UTG|suited_aces', 'pf_bb_vs_open|BTNvBB|offsuit_weak', 'pf_rfi|BTN|small_pairs']) {
-      const a = await generateSpot({ concept, rng: rngFromString(`x|${concept}`) });
-      const b = await generateSpot({ concept, rng: rngFromString(`x|${concept}`) });
+      const a = await generateSpot(concept, rngFromString(`x|${concept}`), source());
+      const b = await generateSpot(concept, rngFromString(`x|${concept}`), source());
       expect(a.spot).toEqual(b.spot);
       checkSpot(a.spot);
       const p = parseConceptKey(concept);
@@ -198,26 +186,15 @@ describe('preflop generation', () => {
     const avg = total / ow.hands.length;
     expect(ow.weights[ow.hands.indexOf('72o')]).toBeLessThan(avg);
   });
-
-  it('fresh variants change the cards, exact repeats keep the spot', async () => {
-    const g = await generateSpot({ concept: 'pf_rfi|HJ|suited_connectors', rng: rngFromString('fv') });
-    const v = await freshVariant(g, rngFromString('fv2'));
-    expect(v.conceptKey).toBe(g.conceptKey);
-    expect(v.spot.id).not.toBe(g.spot.id);
-    expect(exactRepeat(g)).toBe(g);
-  });
-
-  it('draws a concept from the filtered curriculum when none is given', async () => {
-    for (let i = 0; i < 20; i++) {
-      const g = await generateSpot({ rng: rngFromString(`any${i}`), filters: { modules: ['preflop'], positions: ['BB'] } });
-      expect(g.spot.node).toBe('pf_bb_vs_open');
-      expect(g.spot.hero).toBe('BB');
-    }
-  });
 });
 
-describe('postflop generation (stand-in model)', () => {
-  const model = createFakePostflopModel();
+describe('postflop generation', () => {
+  const solver = source();
+  /** Every allowed action equally often, the others never. */
+  const even = (legal: ActionId[], allowed: (id: ActionId) => boolean): Record<ActionId, number> => {
+    const played = legal.filter(allowed);
+    return Object.fromEntries(legal.map((id) => [id, played.includes(id) ? 1 / played.length : 0]));
+  };
   const concepts = [
     'flop_cbet|BTNvBB|ace_high_rainbow|value',
     'flop_bb_vs_cbet|UTGvBB|ace_high_rainbow|air',
@@ -228,14 +205,14 @@ describe('postflop generation (stand-in model)', () => {
   it('deals boards of the concept type, hero hands of the concept group, legal histories', async () => {
     for (const concept of concepts) {
       for (let i = 0; i < 4; i++) {
-        const g = await generateSpot({ concept, rng: rngFromString(`${concept}|${i}`), model });
+        const g = await generateSpot(concept, rngFromString(`${concept}|${i}`), solver);
         const p = parseConceptKey(concept);
         checkSpot(g.spot);
         expect(g.spot.node).toBe(p.node);
         expect(g.spot.board.length).toBe(3);
         expect(classifyFlop(g.spot.board)).toBe(p.boardType);
         expect(g.handGroup).toBe(p.group);
-        const ctx = await model.nodeContext({ depth: 30, opener: p.opener, board: g.spot.board, node: p.node, postflopHistory: g.spot.history.filter((h) => h.street !== 'preflop') });
+        const ctx = await solver.nodeContext({ depth: 30, opener: p.opener, board: g.spot.board, node: p.node, postflopHistory: g.spot.history.filter((h) => h.street !== 'preflop') });
         const ci = comboIndex(g.spot.heroCards[0], g.spot.heroCards[1]);
         expect(ctx.heroGroups[ci]).toBe(p.group);
         expect(ctx.heroRange[ci]).toBeGreaterThan(0);
@@ -262,52 +239,39 @@ describe('postflop generation (stand-in model)', () => {
 
   it('is deterministic for a seed', async () => {
     for (const concept of concepts) {
-      const a = await generateSpot({ concept, rng: rngFromString(`det|${concept}`), model });
-      const b = await generateSpot({ concept, rng: rngFromString(`det|${concept}`), model });
+      const a = await generateSpot(concept, rngFromString(`det|${concept}`), solver);
+      const b = await generateSpot(concept, rngFromString(`det|${concept}`), solver);
       expect(a.spot).toEqual(b.spot);
     }
   });
 
-  it('bet sizes follow the model frequencies', async () => {
-    const onlyLarge = createFakePostflopModel({
-      freqs: (req, legal) => Object.fromEntries(legal.map((id) => [id, req.node === 'flop_cbet' ? (id === 'bet:large' ? 1 : 0) : 1 / legal.length])),
-    });
+  it('bet sizes follow the frequencies of the range', async () => {
+    const onlyLarge = source((req, legal) => even(legal, (id) => req.node !== 'flop_cbet' || id === 'bet:large'));
     for (let i = 0; i < 5; i++) {
-      const g = await generateSpot({ concept: 'flop_bb_vs_cbet|BTNvBB|ace_high_rainbow|medium', rng: rngFromString(`L${i}`), model: onlyLarge });
+      const g = await generateSpot('flop_bb_vs_cbet|BTNvBB|ace_high_rainbow|medium', rngFromString(`L${i}`), onlyLarge);
       const bet = g.spot.history[g.spot.history.length - 1];
       expect(bet.action.size).toBe('large');
       expect(bet.action.to).toBe(round2(0.75 * 5.9));
     }
   });
 
-  it('never builds a line the model does not play', async () => {
-    const neverBets = createFakePostflopModel({
-      freqs: (req, legal) => Object.fromEntries(legal.map((id) => [id, req.node === 'flop_cbet' ? (id === 'check' ? 1 : 0) : 1 / legal.length])),
-    });
-    await expect(generateSpot({ concept: 'flop_bb_vs_cbet|BTNvBB|ace_high_rainbow|air', rng: rngFromString('nb'), model: neverBets })).rejects.toThrow(/Could not deal/);
-    const neverRaises = createFakePostflopModel({
-      freqs: (req, legal) => Object.fromEntries(legal.map((id) => [id, req.node === 'flop_bb_vs_cbet' ? (id.startsWith('raise') || id === 'allin' ? 0 : 0.5) : 1 / legal.length])),
-    });
-    await expect(generateSpot({ concept: 'flop_ip_vs_xr|BTNvBB|ace_high_rainbow|value', rng: rngFromString('nr'), model: neverRaises })).rejects.toThrow(/Could not deal/);
+  it('never builds a line that is not played', async () => {
+    const neverBets = source((req, legal) => even(legal, (id) => req.node !== 'flop_cbet' || id === 'check'));
+    await expect(generateSpot('flop_bb_vs_cbet|BTNvBB|ace_high_rainbow|air', rngFromString('nb'), neverBets)).rejects.toThrow(/Could not deal/);
+    const neverRaises = source((req, legal) => even(legal, (id) => req.node !== 'flop_bb_vs_cbet' || !/^(raise|allin)/.test(id)));
+    await expect(generateSpot('flop_ip_vs_xr|BTNvBB|ace_high_rainbow|value', rngFromString('nr'), neverRaises)).rejects.toThrow(/Could not deal/);
   });
 
   it('turn nodes chain flop and turn actions', async () => {
     for (const concept of ['turn_barrel|BTNvBB|blank|value', 'turn_bb_vs_barrel|UTGvBB|overcard|weak', 'turn_ip_vs_probe|HJvBB|board_pair|value', 'turn_delay|BTNvBB|flush_draw_appears|air']) {
-      const g = await generateSpot({ concept, rng: rngFromString(concept), model });
+      const g = await generateSpot(concept, rngFromString(concept), solver);
       checkSpot(g.spot);
       expect(g.spot.board.length).toBe(4);
       expect(turnConceptTag(g.spot.board.slice(0, 3), g.spot.board[3])).toBe(parseConceptKey(concept).turnTag);
     }
   });
 
-  it('fresh variants deal different cards for the same concept', async () => {
-    const g = await generateSpot({ concept: concepts[0], rng: rngFromString('fresh'), model });
-    const v = await freshVariant(g, rngFromString('fresh2'), model);
-    expect(v.conceptKey).toBe(g.conceptKey);
-    expect(v.spot.id).not.toBe(g.spot.id);
-  });
-
-  it('needs a model for postflop concepts', async () => {
-    await expect(generateSpot({ concept: concepts[0], rng: rngFromString('m') })).rejects.toThrow(/model/);
+  it('has nothing to deal without a solved board', async () => {
+    await expect(generateSpot(concepts[0], rngFromString('m'), { ...solver, deck: async () => null })).rejects.toThrow(UnsolvedSpotError);
   });
 });

@@ -4,12 +4,8 @@ import {
   allEvents,
   appendEvent,
   appendEvents,
-  cacheDelete,
-  cacheGet,
-  cachePut,
   closeDb,
   eventCount,
-  eventsSince,
   getDeviceId,
   getMeta,
   markSynced,
@@ -18,7 +14,7 @@ import {
   unsyncedEvents,
   unsyncedIds,
 } from '../src/data/db';
-import { createEvent, mergeEventLists, type PokerEvent } from '../src/data/events';
+import { createEvent, type PokerEvent } from '../src/data/events';
 
 let dbSeq = 0;
 const opened: string[] = [];
@@ -68,13 +64,6 @@ describe('IndexedDB store', () => {
     expect((await allEvents(name))[0]).toEqual(future);
   });
 
-  it('eventsSince is inclusive of t', async () => {
-    const name = freshDb();
-    await appendEvents([setting(10, 'a'), setting(20, 'b'), setting(20, 'b2'), setting(30, 'c')], { dbName: name });
-    expect((await eventsSince(20, name)).map((e) => e.id)).toEqual(['b', 'b2', 'c']);
-    expect((await eventsSince(31, name)).length).toBe(0);
-  });
-
   it('tracks unsynced local events; remote events never enter the outbox', async () => {
     const name = freshDb();
     await appendEvents([setting(1, 'l1'), setting(2, 'l2')], { dbName: name });
@@ -101,20 +90,16 @@ describe('IndexedDB store', () => {
     // Each device pulls the other's events.
     await appendEvents(await allEvents(b), { dbName: a, fromRemote: true });
     await appendEvents(await allEvents(a), { dbName: b, fromRemote: true });
-    const ids = mergeEventLists(logA, logB).map((e) => e.id);
+    const ids = ['a1', 'b1', 'a2', 'shared', 'b2'];
     expect((await allEvents(a)).map((e) => e.id)).toEqual(ids);
     expect((await allEvents(b)).map((e) => e.id)).toEqual(ids);
   });
 
-  it('meta and cache are key-value stores', async () => {
+  it('meta is a key-value store', async () => {
     const name = freshDb();
     expect(await getMeta('cursor', name)).toBeUndefined();
     await setMeta('cursor', { t: 123, id: 'x' }, name);
     expect(await getMeta('cursor', name)).toEqual({ t: 123, id: 'x' });
-    await cachePut('flop:AsKd2c', { eq: [0.55, 0.45] }, name);
-    expect(await cacheGet('flop:AsKd2c', name)).toEqual({ eq: [0.55, 0.45] });
-    await cacheDelete('flop:AsKd2c', name);
-    expect(await cacheGet('flop:AsKd2c', name)).toBeUndefined();
   });
 
   it('creates the device id once and persists it, even under concurrent calls', async () => {

@@ -1,26 +1,7 @@
 import { fmtBB } from '../format';
 import type { Card } from '../../core/cards';
-import type { Seat } from '../../strategy/types';
+import type { TableView } from '../../session/tableView';
 import { Cards, PlayingCard } from './PlayingCard';
-
-export interface SeatView {
-  seat: Seat;
-  stack: number;
-  folded: boolean;
-  bet: number; // chips in front this street
-  isHero: boolean;
-  isButton: boolean;
-  label?: string; // e.g. "checks", "calls"
-  cards?: readonly Card[] | 'back';
-}
-
-export interface TableView {
-  seats: SeatView[]; // in table order UTG..BB
-  board: readonly Card[];
-  boardSlots: number; // 3 for flop, 4 for turn (ghost slots shown for missing)
-  pot: number;
-  spr?: number;
-}
 
 /* Clockwise from the hero. Keep bets beside the board, including when the top seat bets. */
 const POS = [
@@ -34,8 +15,6 @@ const POS = [
   [95, 47, 78, 58],
   [86, 82, 82, 66],
 ] as const;
-
-export { fmtBB } from '../format';
 
 export function Table({ view, compact }: { view: TableView; compact?: boolean }) {
   const heroIdx = Math.max(0, view.seats.findIndex((s) => s.isHero));

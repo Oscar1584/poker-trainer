@@ -5,7 +5,6 @@ import {
   fsrsRating,
   isNew,
   newConceptState,
-  retrievability,
   scheduleConcept,
   type ConceptState,
 } from '../src/learn/fsrs';
@@ -99,14 +98,5 @@ describe('FSRS concept scheduling', () => {
     const due = dueConcepts([c, b, n, a], T0 + 20 * MIN);
     expect(due.map((s) => s.conceptKey)).toEqual(['a', 'b']);
     expect(dueConcepts(new Map([['a', a]]).values(), T0)).toEqual([]);
-  });
-
-  it('retrievability is high right after a review and falls over time', () => {
-    const s = run('r', ['best', 'best', 'best']);
-    const t = s.lastReview!;
-    const r1 = retrievability(s, t + DAY);
-    const r2 = retrievability(s, t + 60 * DAY);
-    expect(r1).toBeGreaterThan(r2);
-    expect(retrievability(newConceptState('x', T0), T0)).toBe(0);
   });
 });

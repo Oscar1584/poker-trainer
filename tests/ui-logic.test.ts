@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { bandPath, dailySeries, downsample, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
+import { bandPath, dailySeries, linePath, linearScale, niceStep, niceTicks, spreadIndices, tickLabel } from '../src/ui/chart';
 import {
   accuracy,
   bucketLabel,
@@ -89,7 +89,6 @@ describe('format', () => {
     );
   });
   it('labels answer sources honestly', () => {
-    expect(sourceLabel({ source: 'model-v1', node: 'flop_cbet' })).toBe('Estimate (model v1)');
     expect(sourceLabel({ source: 'chart', node: 'pf_bb_vs_open' })).toMatch(/unverified/);
     expect(sourceLabel({ source: 'chart', node: 'pf_rfi' })).toMatch(/^Chart answer/);
     expect(sourceLabel({ source: 'solver', node: 'flop_cbet' })).toBe('Solver output');
@@ -139,17 +138,12 @@ describe('chart maths', () => {
     expect(bandPath([0, 10], [1, 2], [5, 6])).toBe('M0 1L10 2L10 6L0 5Z');
     expect(bandPath([], [], [])).toBe('');
   });
-  it('spreads label indices and downsamples keeping both ends', () => {
+  it('spreads label indices keeping both ends', () => {
     expect(spreadIndices(3, 5)).toEqual([0, 1, 2]);
     const idx = spreadIndices(100, 5);
     expect(idx[0]).toBe(0);
     expect(idx[idx.length - 1]).toBe(99);
     expect(idx.length).toBe(5);
-    const xs = Array.from({ length: 1000 }, (_, i) => i);
-    const ds = downsample(xs, 240);
-    expect(ds.length).toBeLessThanOrEqual(240);
-    expect(ds[0]).toBe(0);
-    expect(ds[ds.length - 1]).toBe(999);
   });
 });
 

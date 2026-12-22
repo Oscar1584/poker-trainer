@@ -553,29 +553,6 @@ const DRAW_WORDS: Record<DrawKind, string> = {
   overcards: 'two overcards',
 };
 
-/** Words for a made kind, for menus and stats. */
-export const MADE_KIND_NAMES: Record<MadeKind, string> = {
-  straight_flush: 'straight flush',
-  quads: 'quads',
-  full_house: 'full house',
-  flush: 'flush',
-  straight: 'straight',
-  set: 'set',
-  trips: 'trips',
-  two_pair: 'two pair',
-  overpair: 'overpair',
-  top_pair: 'top pair',
-  pocket_pair_below_top: 'pocket pair below top card',
-  second_pair: 'second pair',
-  bottom_pair: 'bottom pair',
-  underpair: 'underpair',
-  ace_high: 'ace high',
-  king_high: 'king high',
-  no_pair: 'no pair',
-  board_plays: 'playing the board',
-};
-export const DRAW_KIND_NAMES = DRAW_WORDS;
-
 /**
  * Classify the hero's two cards on a 3, 4 or 5 card board.
  * Draws are only reported on the flop and turn; backdoor draws only on the flop.

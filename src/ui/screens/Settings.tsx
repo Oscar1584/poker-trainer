@@ -4,15 +4,20 @@ import { Modal, Seg, downloadText } from '../components/Controls';
 import { ReportButton } from '../components/ReportButton';
 import { appDetails } from '../../data/report';
 import { Cards } from '../components/PlayingCard';
+import { OfflineSection } from '../components/OfflineBoards';
 import { useSyncStatus } from '../components/SyncChip';
 import { invalidateData, loadData } from '../data';
 import { dateRange, fmtAgo, fmtDateTime, toDateInput } from '../format';
 import type { ExportFormat, ExportScope } from '../../data/export';
 import { sessionStore, settingsStore, toast, updateSettings, useStore } from '../store';
 
-export default function SettingsScreen() {
+export default function SettingsScreen({ query }: { query: URLSearchParams }) {
   const s = useStore(settingsStore);
   const sync = useSyncStatus();
+  const target = query.get('s');
+  useEffect(() => {
+    if (target) document.getElementById(`settings-${target}`)?.scrollIntoView({ block: 'start' });
+  }, [target, sync.mod]);
   return (
     <main class="page settings">
       <h1>Settings</h1>
@@ -69,6 +74,7 @@ export default function SettingsScreen() {
         </div>
       </section>
 
+      <OfflineSection />
       <SyncSection {...sync} />
       <ExportSection />
       <ImportSection />
@@ -78,6 +84,8 @@ export default function SettingsScreen() {
   );
 }
 
+type AccountMode = 'create' | 'signin';
+
 function SyncSection({ mod, status, available }: ReturnType<typeof useSyncStatus>) {
   const [pending, setPending] = useState<number | null>(null);
   useEffect(() => {
@@ -85,23 +93,76 @@ function SyncSection({ mod, status, available }: ReturnType<typeof useSyncStatus
     if (mod?.currentUser()) void mod.pendingSyncCount().then(n => active && setPending(n), () => active && setPending(null));
     return () => { active = false; };
   }, [mod, status]);
+  const [mode, setMode] = useState<AccountMode>('create');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  if (mod === undefined)
-    return (
-      <section class="panel">
-        <h2>Sync</h2>
-        <span class="spinner tiny" />
-      </section>
-    );
+  const [info, setInfo] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const user = mod?.currentUser();
+  const creating = mode === 'create';
+
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    if (!mod) return;
+    setBusy(true);
+    setErr(null);
+    setInfo(null);
+    try {
+      await (creating ? mod.createAccount : mod.signIn)(email, password);
+      setPassword('');
+      toast(creating ? 'Account created. Syncing…' : 'Signed in. Syncing…');
+    } catch (e2) {
+      setErr(String((e2 as Error)?.message ?? e2));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const forgot = async () => {
+    if (!mod) return;
+    setErr(null);
+    setInfo(null);
+    if (!email.trim()) {
+      setErr('Type your email above first, then press Forgot password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await mod.sendPasswordReset(email);
+      setInfo('If an account exists for that email, a link to choose a new password is on its way. Check your spam folder too.');
+    } catch (e2) {
+      setErr(String((e2 as Error)?.message ?? e2));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const removeAccount = async () => {
+    if (!mod) return;
+    setBusy(true);
+    setDeleteErr(null);
+    try {
+      await mod.deleteAccount(confirmPassword);
+      setDeleting(false);
+      toast('Account deleted. Your progress is still on this device.', { timeout: 6000 });
+    } catch (e2) {
+      setDeleteErr(String((e2 as Error)?.message ?? e2));
+    } finally {
+      setBusy(false);
+      setConfirmPassword('');
+    }
+  };
 
   return (
-    <section class="panel">
+    <section class="panel" id="settings-sync">
       <h2>Sync between devices</h2>
-      {!mod ? <p class="wrong">Could not load sync. Reload before resetting your progress.</p> : !available ? (
+      {mod === undefined ? (
+        <span class="spinner tiny" />
+      ) : !mod ? (
+        <p class="wrong">Could not load sync. Reload before resetting your progress.</p>
+      ) : !available ? (
         <p class="muted">
           Sync is not set up in this build, so your progress stays on this device. Use export and import to move it, or see{' '}
           <a href="#/help?s=sync">how to set up sync</a>.
@@ -138,44 +199,87 @@ function SyncSection({ mod, status, available }: ReturnType<typeof useSyncStatus
             </button>
             <button class="btn ghost" onClick={() => void mod.signOut()}>Sign out</button>
           </div>
+          <p class="note">
+            <button class="link-btn" onClick={() => { setConfirmPassword(''); setDeleteErr(null); setDeleting(true); }}>
+              Delete account
+            </button>
+          </p>
+          {deleting && (
+            <Modal title="Delete your sync account?" onClose={() => (busy ? undefined : setDeleting(false))}>
+              <p>
+                This deletes your account and the copy of your training history stored for syncing. Progress on this device stays, but your other
+                devices stop syncing. It cannot be undone.
+              </p>
+              <label>
+                Your password
+                <input type="password" autocomplete="current-password" value={confirmPassword} onInput={(e) => setConfirmPassword((e.target as HTMLInputElement).value)} />
+              </label>
+              {deleteErr && <p class="wrong" role="alert">{deleteErr}</p>}
+              <div class="row modal-actions">
+                <span class="spacer" />
+                <button class="btn ghost" disabled={busy} onClick={() => setDeleting(false)}>
+                  Cancel
+                </button>
+                <button class="btn danger-btn" disabled={!confirmPassword || busy} onClick={() => void removeAccount()}>
+                  {busy ? <span class="spinner tiny" /> : 'Delete account'}
+                </button>
+              </div>
+            </Modal>
+          )}
         </>
       ) : (
-        <form
-          class="col"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setErr(null);
-            try {
-              await mod.signIn(email, password);
-              setPassword('');
-              toast('Signed in. Syncing…');
-            } catch (e2) {
-              setErr(String((e2 as Error)?.message ?? e2));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <p class="note">Sign in with the email and password of your sync account to keep all your devices in step.</p>
-          <label>
-            Email
-            <input type="email" autocomplete="username" value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} required />
-          </label>
-          <label>
-            Password
-            <input type="password" autocomplete="current-password" value={password} onInput={(e) => setPassword((e.target as HTMLInputElement).value)} required />
-          </label>
-          {err && <p class="wrong">{err}</p>}
-          <div class="row">
-            <button class="btn primary" type="submit" disabled={busy}>
-              {busy ? <span class="spinner tiny light" /> : 'Sign in'}
-            </button>
-            <a href="#/help?s=sync" class="small-link">
-              How to set up sync
-            </a>
-          </div>
-        </form>
+        <>
+          <ol class="bullets">
+            <li>Create an account here with an email and password.</li>
+            <li>Open the trainer on your other device and sign in with the same details.</li>
+            <li>That's it: it syncs by itself while the app is open.</li>
+          </ol>
+          <p class="note">
+            Sync is optional: without an account everything still works on this device. An account stores your email and your training history,
+            used only for syncing. Other players can't see them.
+          </p>
+          <form class="col" onSubmit={submit}>
+            <Seg<AccountMode>
+              label="Account"
+              value={mode}
+              onChange={(m) => { setMode(m); setErr(null); setInfo(null); }}
+              options={[
+                { id: 'create', label: 'Create account' },
+                { id: 'signin', label: 'Sign in' },
+              ]}
+            />
+            <label>
+              Email
+              <input type="email" autocomplete={creating ? 'email' : 'username'} value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} required />
+            </label>
+            <label>
+              Password{creating ? ' (at least 8 characters)' : ''}
+              <input
+                type="password"
+                autocomplete={creating ? 'new-password' : 'current-password'}
+                minLength={creating ? 8 : undefined}
+                value={password}
+                onInput={(e) => setPassword((e.target as HTMLInputElement).value)}
+                required
+              />
+            </label>
+            {err && <p class="wrong" role="alert">{err}</p>}
+            {info && <p class="note" role="status">{info}</p>}
+            <div class="row">
+              <button class="btn primary" type="submit" disabled={busy}>
+                {busy ? <span class="spinner tiny light" /> : creating ? 'Create account' : 'Sign in'}
+              </button>
+              {!creating && (
+                <button class="link-btn" type="button" disabled={busy} onClick={() => void forgot()}>
+                  Forgot password?
+                </button>
+              )}
+              <a href="#/help?s=sync" class="small-link">
+                How sync works
+              </a>
+            </div>
+          </form>
+        </>
       )}
     </section>
   );
@@ -192,7 +296,7 @@ function ExportSection() {
   const [lastSession, setLastSession] = useState<{ id: string; t: number } | null>(null);
 
   useEffect(() => {
-    if (active && !active.demo) {
+    if (active) {
       setLastSession({ id: active.controller.sessionId, t: active.startedAt });
       return;
     }

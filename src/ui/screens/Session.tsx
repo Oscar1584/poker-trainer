@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { Feedback, PresentedSpot, SessionController } from '../../session/types';
+import type { TrainerSession } from '../../session/controller';
+import type { Feedback, PresentedSpot } from '../../session/types';
 import type { ActionId } from '../../strategy/types';
 import { Modal, copyText, shortcutsBlocked } from '../components/Controls';
 import { ReportButton } from '../components/ReportButton';
 import { Table } from '../components/Table';
 import { invalidateData } from '../data';
-import { fmtClock, fmtLoss } from '../format';
+import { fmtClock, fmtLoss, plural } from '../format';
 import { GRADE_LABEL } from '../names';
 import { openClaudeUrl, spotReviewPrompt } from '../../data/aiprompt';
 import { navigate } from '../router';
-import { extras } from '../session-adapter';
 import { type ActiveSession, sessionStore, toast, useStore } from '../store';
 import { FeedbackPanel } from './Feedback';
 import { continuationNote, HandEndPanel } from './HandEnd';
@@ -35,7 +35,6 @@ export default function SessionScreen() {
     return (
       <SummaryView
         summary={active.summary}
-        demo={active.demo}
         onHome={() => {
           sessionStore.set(null);
           navigate('home');
@@ -46,13 +45,12 @@ export default function SessionScreen() {
 }
 
 function Running({ active }: { active: ActiveSession }) {
-  const c: SessionController = active.controller;
+  const c: TrainerSession = active.controller;
   const rated = active.options.mode === 'rated';
 
   const [presented, setPresented] = useState<PresentedSpot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [strategyState, setStrategyState] = useState<'computing' | 'ready' | 'failed'>('computing');
   // guided questions
   const [gIdx, setGIdx] = useState(0);
   const [gAnswers, setGAnswers] = useState<Record<string, string>>({});
@@ -67,7 +65,6 @@ function Running({ active }: { active: ActiveSession }) {
   /** Set when the engine has nothing to deal but the session is not over (see EmptyQueue). */
   const [empty, setEmpty] = useState<{ kind: 'rate' | 'done'; more: number } | null>(null);
   const actStart = useRef(0);
-  const spotSeq = useRef(0);
   const current = useCallback(() => {
     const session = sessionStore.get();
     return session?.controller === c && !session.summary;
@@ -100,7 +97,6 @@ function Running({ active }: { active: ActiveSession }) {
   // Left by any other route (browser back, a link): end it too, so there is never an open session.
   useEffect(
     () => () => {
-      spotSeq.current++;
       const s = sessionStore.get();
       if (s && s.controller === c && !s.summary) {
         sessionStore.set(null);
@@ -121,16 +117,15 @@ function Running({ active }: { active: ActiveSession }) {
       const p = await c.next();
       if (!current()) return;
       if (!p) {
-        const st = extras(c).status?.();
-        if (st && !st.ended && (st.nothingToRate || st.exhausted)) {
-          setEmpty({ kind: st.nothingToRate ? 'rate' : 'done', more: extras(c).moreNewAvailable?.() ?? 0 });
+        const st = c.status();
+        if (!st.ended && (st.nothingToRate || st.exhausted)) {
+          setEmpty({ kind: st.nothingToRate ? 'rate' : 'done', more: c.moreNewAvailable() });
           return;
         }
         await finish();
         return;
       }
       setEmpty(null);
-      const seq = ++spotSeq.current;
       setPresented(p);
       setGIdx(0);
       setGAnswers({});
@@ -139,15 +134,7 @@ function Running({ active }: { active: ActiveSession }) {
       setFeedback(null);
       setShowDetail(false);
       setShowRanges(false);
-      setStrategyState('computing');
       actStart.current = performance.now();
-      c.strategy().then(
-        () => seq === spotSeq.current && setStrategyState('ready'),
-        (err) => {
-          console.warn('Strategy failed', err);
-          if (seq === spotSeq.current) setStrategyState('failed');
-        },
-      );
       window.scrollTo(0, 0);
     } catch (err) {
       if (!current()) return;
@@ -257,7 +244,6 @@ function Running({ active }: { active: ActiveSession }) {
         {feedback && [GRADE_LABEL[feedback.grade.grade], feedback.grade.grade !== 'best' && fmtLoss(feedback.grade.evLoss), feedback.explanation.headline].filter(Boolean).join(' ')}
       </div>
       <SessionHeader active={active} index={presented?.index ?? 0} hand={presented?.fullHand} onEnd={() => void finish()} onBack={() => void leave()} ending={ending} />
-      {active.demo && <p class="demo-banner">Demo session: these spots and numbers are made up, and nothing is saved.</p>}
       {error && (
         <div class="page">
           <section class="panel">
@@ -284,8 +270,7 @@ function Running({ active }: { active: ActiveSession }) {
           more={empty.more}
           answered={presented !== null}
           onContinue={() => {
-            const added = extras(c).continueWithNew?.() ?? 0;
-            if (added > 0) void loadNext();
+            if (c.continueWithNew() > 0) void loadNext();
             else setEmpty({ ...empty, more: 0 });
           }}
           onEnd={() => void finish()}
@@ -327,7 +312,6 @@ function Running({ active }: { active: ActiveSession }) {
                 <div class="row">
                   <h2>Your action</h2>
                   <span class="spacer" />
-                  {strategyState === 'computing' && <span class="spinner tiny" title="Working out the answer in the background" />}
                 </div>
                 <div class="actions">
                   {presented.legal.map((a, i) => (
@@ -346,12 +330,6 @@ function Running({ active }: { active: ActiveSession }) {
                   <p class="note row">
                     <span class="spinner tiny" /> Grading…
                   </p>
-                )}
-                {strategyState === 'failed' && !chosen && <p class="note wrong">The answer for this spot could not be computed. You can still answer or skip it.</p>}
-                {strategyState === 'failed' && !chosen && (
-                  <button class="btn small ghost" onClick={() => void loadNext()}>
-                    {presented.fullHand ? 'Skip the rest of this hand' : 'Skip this spot'}
-                  </button>
                 )}
               </section>
             )}
@@ -485,6 +463,7 @@ function SessionHeader({
     return () => clearInterval(t);
   }, []);
   const o = active.options;
+  const { offlineBoards } = active.controller.status();
   const elapsed = now - active.startedAt;
   return (
     <header class="topbar session-bar">
@@ -502,6 +481,11 @@ function SessionHeader({
         {fmtClock(elapsed)}
       </span>
       <span class={`chip ${o.mode === 'rated' ? 'close' : ''}`}>{o.mode === 'rated' ? 'Rated' : 'Practice'}</span>
+      {offlineBoards !== undefined && (
+        <span class="chip close" title="No connection: flops and turns are dealt from the boards saved on this device">
+          Offline{offlineBoards > 0 && ` · ${plural(offlineBoards, 'board')}`}
+        </span>
+      )}
       <span class="spacer" />
       <button class="btn small" onClick={onEnd} disabled={ending}>
         {ending ? <span class="spinner tiny" /> : 'End'}

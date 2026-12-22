@@ -2,7 +2,7 @@ rules_version = '2';
 
 // Firestore rules for Poker Trainer: sync and problem reports.
 //
-// Sync: only the owner's account may read or write, and only its own logs:
+// Sync: an email and password account may read and write only its own logs:
 //   users/{uid}/logs/{yyyy-mm-dd}_{deviceId}[_{part}]
 // Each document holds one device's events for one day:
 //   { device, day, events: { [eventId]: eventJson }, updatedAt, count }
@@ -13,16 +13,17 @@ rules_version = '2';
 //   reports/{autoId}: { category, title, text, details, github?, spot?, createdAt }
 //   reportLimits/{uid}: { last, reportId }
 //
-// OWNER_UID_HERE and REPORTS_BOT_UID_HERE are placeholders. Replace them with the real uids
-// (Firebase console > Authentication > Users) when publishing these rules in the Firebase console.
-// Do not commit the real uids to the repo.
+// REPORTS_BOT_UID_HERE is a placeholder. Replace it with the reports bot's uid (Firebase console >
+// Authentication > Users) when publishing these rules. Do not commit the real uid to the repo.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isOwner(uid) {
+    // A player signed in with an email and password may use only their own folder. Anonymous
+    // accounts (used for reports) have a different sign-in provider and are shut out.
+    function ownsFolder(uid) {
       return request.auth != null
         && request.auth.uid == uid
-        && uid == 'OWNER_UID_HERE';
+        && request.auth.token.firebase.sign_in_provider == 'password';
     }
 
     function validLog(docId) {
@@ -31,9 +32,10 @@ service cloud.firestore {
         && d.keys().hasAll(['device', 'day', 'events', 'updatedAt'])
         && d.device is string && d.device.matches('^[A-Za-z0-9-]{1,64}$')
         && d.day is string && d.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && docId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_[A-Za-z0-9-]{1,64}(_[0-9]{1,4})?$')
         && docId.matches('^' + d.day + '_' + d.device + '(_[0-9]{1,4})?$')
         && d.events is map && d.events.size() <= 2500
-        && (!('count' in d) || (d.count is int && d.count >= 0))
+        && (!('count' in d) || (d.count is int && d.count >= 0 && d.count <= 100000))
         // updatedAt must be the server's time: the pull cursor relies on it.
         && d.updatedAt == request.time;
     }
@@ -79,10 +81,10 @@ service cloud.firestore {
     }
 
     match /users/{uid}/logs/{docId} {
-      allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid) && validLog(docId);
-      // The app deletes only when you reset your data (Settings > Reset).
-      allow delete: if isOwner(uid);
+      allow read: if ownsFolder(uid);
+      allow create, update: if ownsFolder(uid) && validLog(docId);
+      // The app deletes only on Settings > Reset and when an account is deleted.
+      allow delete: if ownsFolder(uid);
     }
 
     // Everything else is closed.

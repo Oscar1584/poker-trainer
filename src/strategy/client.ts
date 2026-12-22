@@ -1,70 +1,60 @@
-import type { NodeContext, NodeContextRequest } from './postflop/context';
-import type { ActionEval, ActionId, Spot, StrategyResult } from './types';
+import { strategyError } from './errors';
+import type { NodeContext, NodeContextRequest } from './node-context';
+import type { Spot, SpotActions, StrategyResult } from './types';
 
-/** The acting player's options at a spot without facts or explanations (see postflopActions). */
-export interface SpotActions {
-  actions: ActionEval[];
-  bestId: ActionId;
-}
-
-/** Messages between the strategy client and its worker (postflop model). */
-export type StrategyRequest =
-  | { id: number; fn: 'strategy'; spot: Spot }
-  | { id: number; fn: 'actions'; spot: Spot }
-  | { id: number; fn: 'nodeContext'; req: NodeContextRequest };
-
-export type StrategyResponse =
-  | { id: number; ok: true; result: StrategyResult | NodeContext | SpotActions }
-  | { id: number; ok: false; error: string };
-
-/**
- * Promise-based access to the postflop model. In the browser it runs in one shared module worker
- * (which keeps the solved boards cached); where Worker does not exist (Node, tests) the model is
- * loaded and run in-process. The model is imported lazily either way, so it stays out of the
- * main bundle and never runs on the main thread in the app.
+/*
+ * Postflop answers for the main thread. In the browser they come from one shared worker, which keeps
+ * the opened solver files in memory. Where Worker does not exist (Node, tests) the same code runs
+ * in-process.
  */
 
-type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
-type Pending = { resolve: (v: StrategyResult | NodeContext | SpotActions) => void; reject: (e: Error) => void };
+/** What the worker can do: request type -> answer type. */
+interface Calls {
+  strategy: [Spot, StrategyResult];
+  actions: [Spot, SpotActions];
+  nodeContext: [NodeContextRequest, NodeContext];
+}
+export type StrategyRequest = { [K in keyof Calls]: { id: number; fn: K; input: Calls[K][0] } }[keyof Calls];
+export type StrategyResponse =
+  | { id: number; ok: true; result: Calls[keyof Calls][1] }
+  | { id: number; ok: false; name: string; message: string };
+
+interface Pending {
+  resolve(result: unknown): void;
+  reject(error: unknown): void;
+}
 
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 
-function failAll(err: Error): void {
-  for (const p of pending.values()) p.reject(err);
-  pending.clear();
+function getWorker(): Worker {
+  if (worker) return worker;
+  const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  w.onmessage = ({ data }: MessageEvent<StrategyResponse>) => {
+    const call = pending.get(data.id);
+    pending.delete(data.id);
+    if (data.ok) call?.resolve(data.result);
+    else call?.reject(strategyError(data.name, data.message));
+  };
+  w.onerror = (e) => {
+    const error = new Error(e.message || 'The strategy worker failed');
+    for (const call of pending.values()) call.reject(error);
+    pending.clear();
+    w.terminate();
+    worker = null;
+  };
+  worker = w;
+  return w;
 }
 
-function getWorker(): Worker | null {
-  if (typeof Worker === 'undefined') return null;
-  if (!worker) {
-    const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<StrategyResponse>) => {
-      const res = e.data;
-      const p = pending.get(res.id);
-      if (!p) return;
-      pending.delete(res.id);
-      if (res.ok) p.resolve(res.result);
-      else p.reject(new Error(res.error));
-    };
-    w.onerror = (e) => {
-      failAll(new Error(e.message || 'Strategy worker failed'));
-      w.terminate();
-      worker = null;
-    };
-    worker = w;
-  }
-  return worker;
-}
-
-function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyResult | NodeContext | SpotActions> {
-  const w = getWorker()!;
+async function ask<K extends keyof Calls>(fn: K, input: Calls[K][0]): Promise<Calls[K][1]> {
+  if (typeof Worker === 'undefined') return (await import('./answers')).answers[fn](input as never);
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve: resolve as Pending['resolve'], reject });
     try {
-      w.postMessage({ ...req, id });
+      getWorker().postMessage({ id, fn, input });
     } catch (error) {
       pending.delete(id);
       reject(error);
@@ -72,41 +62,16 @@ function call(req: DistributiveOmit<StrategyRequest, 'id'>): Promise<StrategyRes
   });
 }
 
-/**
- * Postflop answer for a flop or turn spot (model v1), from the acting player's point of view: the
- * spot's hero can be either player, at any modelled node (also the untrained follow-ups such as the
- * BB facing an all-in over its check-raise). result.actions[].freq is the model's frequency for
- * the hero's exact combo.
- */
-export async function postflopStrategy(spot: Spot): Promise<StrategyResult> {
-  if (!getWorker()) return (await import('./postflop/router')).strategyAny(spot);
-  return (await call({ fn: 'strategy', spot })) as StrategyResult;
-}
+/** The full answer for a flop or turn spot, from the acting player's side. */
+export const postflopStrategy = (spot: Spot): Promise<StrategyResult> => ask('strategy', spot);
 
-/**
- * Only the acting player's options for a spot (EVs and EV-derived frequencies for its exact combo,
- * best first): the same numbers as postflopStrategy(spot).actions, without facts, reasons or range
- * grids. Cheaper; meant for sampling the villain's action in a full hand.
- */
-export async function postflopActions(spot: Spot): Promise<SpotActions> {
-  if (!getWorker()) return (await import('./postflop/router')).actionsAny(spot);
-  return (await call({ fn: 'actions', spot })) as SpotActions;
-}
+/** Only the acting player's options, for playing a hand on: the same numbers, without facts or range grids. */
+export const postflopActions = (spot: Spot): Promise<SpotActions> => ask('actions', spot);
 
-/** Ranges and frequencies reaching a postflop node (for the spot generator). */
-export async function nodeContext(req: NodeContextRequest): Promise<NodeContext> {
-  if (!getWorker()) return (await import('./postflop/router')).nodeContextAny(req);
-  return (await call({ fn: 'nodeContext', req })) as NodeContext;
-}
+/** Ranges and frequencies at a decision point (for the spot generator). */
+export const nodeContext = (req: NodeContextRequest): Promise<NodeContext> => ask('nodeContext', req);
 
-/** Starts the worker early (it loads the model code and tables on start), so the first spot is quicker. */
+/** Starts the worker early, so the first spot is quicker. */
 export function warmStrategyWorker(): void {
-  getWorker();
-}
-
-/** Stop the worker (it restarts on the next call, with an empty cache). */
-export function terminateStrategyWorker(): void {
-  failAll(new Error('Strategy worker terminated'));
-  worker?.terminate();
-  worker = null;
+  if (typeof Worker !== 'undefined') getWorker();
 }

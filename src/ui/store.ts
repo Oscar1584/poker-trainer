@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from 'preact/hooks';
 import type { Mode, SessionOptions, SessionSummary, Style } from '../session/types';
-import type { SessionController } from '../session/types';
+import type { TrainerSession } from '../session/controller';
 
 export interface Store<T> {
   get(): T;
@@ -226,8 +226,7 @@ export function dismissToast(id: number): void {
 // ---- active session ----
 
 export interface ActiveSession {
-  controller: SessionController;
-  demo: boolean;
+  controller: TrainerSession;
   options: SessionOptions;
   startedAt: number;
   /** Set when the session is over. */

@@ -147,10 +147,6 @@ export function ageRating(player: GlickoRating, periods: number): GlickoRating {
 /** Whole idle days between two times (one rating period per day of inactivity). */
 export const idlePeriods = (lastT: number, now: number): number => (now > lastT ? Math.floor((now - lastT) / DAY_MS) : 0);
 
-/** The rating as it stands at `now`, given it was last updated at `lastT` (for display). */
-export const ratingAt = (player: GlickoRating, lastT: number, now: number): GlickoRating =>
-  ageRating(player, idlePeriods(lastT, now));
-
 /** Score for a graded decision: best 1, acceptable 0.75, mistake 0. */
 export function gradeScore(grade: 'best' | 'acceptable' | 'mistake'): number {
   return grade === 'best' ? 1 : grade === 'acceptable' ? 0.75 : 0;

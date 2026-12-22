@@ -9,8 +9,9 @@
 import solverData from '../../content/solver-data.json';
 import version from '../../content/version.json';
 import { cardToString } from '../core/cards';
+import { historyText } from '../session/historyText';
 import type { Feedback } from '../session/types';
-import { historyLines, spotSummary } from './aiprompt';
+import { spotSummary } from './aiprompt';
 
 export const REPO = 'Oscar1584/poker-trainer';
 export const ISSUES_URL = `https://github.com/${REPO}/issues`;
@@ -71,8 +72,8 @@ export function spotDetails(fb: Feedback): string {
   const label = (id: string) => result.actions.find((a) => a.id === id)?.label ?? id;
   const lines = [
     spotSummary(spot),
-    ...historyLines(spot),
-    `Answer: ${result.source === 'solver' ? 'solver output' : result.source === 'chart' ? 'preflop chart' : 'estimate model'}, confidence ${result.confidence}`,
+    ...historyText(spot),
+    `Answer: ${result.source === 'solver' ? 'solver output' : 'preflop chart'}, confidence ${result.confidence}`,
     `Options: ${result.actions.map((a) => `${a.label} ${sign(a.ev)}bb (${Math.round(a.freq * 100)}%)`).join(' | ')}`,
     `Chosen: ${label(grade.chosen)}, graded ${grade.grade}${grade.evLoss > 0 ? ` (−${grade.evLoss.toFixed(2)}bb)` : ''}. Best: ${label(grade.bestId)}.`,
     `Spot id: ${spot.id}`,

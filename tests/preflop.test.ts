@@ -9,11 +9,11 @@ import { hashString } from '../src/core/rng';
 import { legalActions } from '../src/strategy/actions';
 import { gradeAction } from '../src/strategy/grade';
 import { getStrategy } from '../src/strategy/index';
-import { evaluateBb, evaluateRfi, explainPreflop, openWidth, preflopStrategy } from '../src/strategy/preflop';
+import { evaluateBb, evaluateRfi, openWidth, preflopStrategy } from '../src/strategy/preflop';
 import type { Card } from '../src/core/cards';
 import type { StrategyResult } from '../src/strategy/types';
 import { buildPreflopSpot } from '../src/spots/generate';
-import { SLOW } from './timing';
+import { SLOW } from './helpers/timing';
 
 const RFI_ID = { raise: 'raise:open', fold: 'fold' } as const;
 const BB_ID = { allin: 'allin', raise: 'raise:3bet', call: 'call', fold: 'fold' } as const;
@@ -22,7 +22,6 @@ const firstCombo = (hand: string): [Card, Card] => {
   const [a, b] = COMBO_CARDS[CLASS_COMBOS.get(hand)![0]];
   return [a, b];
 };
-const bb2 = (x: number) => (Math.round(x * 100) / 100).toFixed(2);
 const cards = (s: string): [Card, Card] => [parseCard(s.slice(0, 2)), parseCard(s.slice(2, 4))];
 
 function checkConsistency(res: StrategyResult, accepted: string[], best: string, pot: number) {
@@ -177,106 +176,6 @@ describe('known hands', () => {
   });
 });
 
-describe('preflop explanations', () => {
-  it('agree with the grade, quote real numbers and leave no placeholder unfilled', () => {
-    let n = 0;
-    for (const node of ['pf_rfi', 'pf_bb_vs_open'] as const)
-      for (const seat of RFI_SEATS)
-        for (const hand of ALL_CLASSES) {
-          const spot = buildPreflopSpot(node, seat, firstCombo(hand));
-          const res = preflopStrategy(spot);
-          for (const a of res.actions) {
-            const g = gradeAction(res, a.id, spot.pot);
-            const ex = explainPreflop(res, g, spot);
-            n++;
-            const all = [ex.headline, ...ex.short, ...ex.detail, ex.yourChoice, ...ex.caveats];
-            for (const s of all) expect(s, `${node} ${seat} ${hand} ${a.id}: ${s}`).not.toMatch(/\{\w+\}|undefined|NaN/);
-            expect(ex.short.length).toBeGreaterThanOrEqual(2);
-            expect(ex.short.length).toBeLessThanOrEqual(4);
-            expect(ex.headline.toLowerCase()).toContain(g.grade === 'best' ? 'you chose it' : g.grade);
-            if (g.grade !== 'best') expect(ex.headline).toContain(bb2(g.evLoss));
-            expect(ex.caveats).toContain('Chart answer; bb loss is a rough estimate.');
-            if (node === 'pf_bb_vs_open') {
-              expect(ex.caveats).toContain('BB defence ranges are unverified.');
-              expect(ex.detail.join(' ')).toContain('20.3%');
-            } else expect(ex.detail.join(' ')).toContain(`${seat} opens about`);
-            expect(ex.rule).toBeTruthy();
-            expect(ex.short.join(' ')).not.toContain('%');
-            if (g.grade === 'mistake') expect(ex.yourChoice).toContain(bb2(g.evLoss));
-          }
-        }
-    expect(n).toBe(6 * 169 * 2 + 6 * 169 * 4);
-  });
-  it('explains an action shown at 35% that is still graded a mistake (HJ JTs call)', () => {
-    const spot = buildPreflopSpot('pf_bb_vs_open', 'HJ', firstCombo('JTs'));
-    const res = preflopStrategy(spot);
-    const g = gradeAction(res, 'call', spot.pot);
-    expect(g.grade).toBe('mistake');
-    const ex = explainPreflop(res, g, spot);
-    expect(ex.detail.join(' ')).toMatch(/35% cut-off/);
-  });
-  it('argues size against size when the wrong re-raise is chosen', () => {
-    let n = 0;
-    for (const op of RFI_SEATS)
-      for (const hand of ALL_CLASSES) {
-        const spot = buildPreflopSpot('pf_bb_vs_open', op, firstCombo(hand));
-        const res = preflopStrategy(spot);
-        const other = res.bestId === 'allin' ? 'raise:3bet' : res.bestId === 'raise:3bet' ? 'allin' : null;
-        if (!other) continue;
-        const g = gradeAction(res, other, spot.pot);
-        if (g.grade !== 'mistake') continue;
-        const ex = explainPreflop(res, g, spot);
-        expect(ex.yourChoice, `${op} ${hand}`).toMatch(/stack-to-pot ratio/);
-        expect(ex.yourChoice).not.toMatch(/you have only|seeing a flop/);
-        n++;
-      }
-    expect(n).toBeGreaterThan(50);
-  });
-  it('BB call maths in the explanation reproduces the displayed call EV', () => {
-    let n = 0;
-    for (const op of RFI_SEATS)
-      for (const hand of ALL_CLASSES) {
-        const spot = buildPreflopSpot('pf_bb_vs_open', op, firstCombo(hand));
-        const res = preflopStrategy(spot);
-        const r = res.reasons.find((x) => x.key === 'bb_call_math' || x.key === 'bb_call_math_implied');
-        if (!r) continue;
-        const v = r.vars as Record<string, string | number>;
-        const implied = r.key === 'bb_call_math_implied' ? Number(v.implied) : 0;
-        const calc = (Number(v.eq) / 100) * (Number(v.realisation) / 100) * Number(v.pot) - Number(v.toCall) + implied;
-        const shown = res.actions.find((a) => a.id === 'call')!.ev;
-        expect(Math.abs(calc - shown), `${op} ${hand}`).toBeLessThan(0.08);
-        expect(Math.abs(Number(String(v.evCall).replace('+', '')) - shown)).toBeLessThan(0.006);
-        n++;
-      }
-    expect(n).toBeGreaterThan(400);
-    // AQo vs UTG: the implied-odds term is spelled out.
-    const aq = preflopStrategy(buildPreflopSpot('pf_bb_vs_open', 'UTG', firstCombo('AQo')));
-    expect(aq.reasons.some((x) => x.key === 'bb_call_math_implied')).toBe(true);
-  });
-  it('a low-frequency chart action graded a mistake says why (UTG AQo 3-bet)', () => {
-    const spot = buildPreflopSpot('pf_bb_vs_open', 'UTG', firstCombo('AQo'));
-    const res = preflopStrategy(spot);
-    const g = gradeAction(res, 'raise:3bet', spot.pot);
-    expect(g.grade).toBe('mistake');
-    expect(explainPreflop(res, g, spot).yourChoice).toMatch(/about 5% of the time, but only answers played at least 35%.*call/);
-  });
-  it('a hand one step above the edge is not called comfortably inside, nor clear (HJ A9o)', () => {
-    const spot = buildPreflopSpot('pf_rfi', 'HJ', firstCombo('A9o'));
-    const res = preflopStrategy(spot);
-    expect(res.confidence).toBe('standard');
-    const ex = explainPreflop(res, gradeAction(res, 'raise:open', spot.pot), spot);
-    expect(ex.short.join(' ')).toContain('close to the edge: HJ opens offsuit aces down to A8o');
-    const far = buildPreflopSpot('pf_rfi', 'HJ', firstCombo('AJo'));
-    expect(explainPreflop(preflopStrategy(far), gradeAction(preflopStrategy(far), 'raise:open', far.pot), far).short.join(' ')).toContain('comfortably inside');
-  });
-  it('names the range edge concretely', () => {
-    const spot = buildPreflopSpot('pf_rfi', 'UTG', firstCombo('K7s'));
-    const ex = explainPreflop(preflopStrategy(spot), gradeAction(preflopStrategy(spot), 'raise:open', 2.5), spot);
-    expect(ex.short.join(' ')).toContain('UTG opens suited kings only down to K8s');
-    expect(ex.yourChoice).toMatch(/Opening loses about 0\.\d\dbb: K7s is outside the UTG range/);
-  });
-});
-
 describe('preflop timing', () => {
   it('evaluates all 2028 chart decisions quickly', () => {
     const t0 = performance.now();
@@ -285,20 +184,4 @@ describe('preflop timing', () => {
     console.log(`preflopStrategy x1014 (BB, warm caches after the grading tests): ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(2000 * SLOW);
   });
-});
-
-it('counts combinations removed by one or two aces', () => {
-  for (const [hand, remaining] of [['AsKd', '3'], ['AsAd', '1']]) {
-    const s = buildPreflopSpot('pf_bb_vs_open', 'BTN', cards(hand));
-    const r = preflopStrategy(s);
-    expect(explainPreflop(r, gradeAction(r, 'fold', s.pot), s).short.join(' ')).toContain('from 6 to ' + remaining);
-  }
-});
-
-it('compares the opening and calling ranges when a big blind shove is a mistake', () => {
-  const s = buildPreflopSpot('pf_bb_vs_open', 'UTG', cards('7c2d'));
-  const r = preflopStrategy(s);
-  const explain = (id: string) => explainPreflop(r, gradeAction(r, id, s.pot), s).short.join(' ');
-  expect(explain('allin')).toMatch(/28bb.*4.7bb.*opening range.*call a shove/);
-  expect(explain('call')).not.toContain('28bb');
 });

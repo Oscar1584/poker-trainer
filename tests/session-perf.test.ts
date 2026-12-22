@@ -5,11 +5,10 @@ import { createEvent, weightFor, type DecisionEvent } from '../src/data/events';
 import { createSession } from '../src/session/controller';
 import { fullCurriculum } from '../src/spots/curriculum';
 import { buildPreflopSpot } from '../src/spots/generate';
-import { createFakePostflopModel } from '../src/spots/fakeModel';
 import { parseConceptKey } from '../src/spots/concepts';
-import { getStrategy } from '../src/strategy/index';
 import { parseCards } from '../src/core/cards';
-import { SLOW } from './timing';
+import { fakeSolver } from './helpers/fake-solver';
+import { SLOW } from './helpers/timing';
 
 const T0 = Date.UTC(2026, 9, 1);
 const N = 4000;
@@ -29,7 +28,7 @@ it(`answering stays fast with a ${N}-decision log`, async () => {
   }
   await appendEvents(evs, { dbName });
   let t = T0 + N * 600_000 + DAY;
-  const s = createSession({ mode: 'practice', style: 'quick', modules: ['preflop'], newPerDay: 10, maxSpots: 10 }, { getStrategy, model: createFakePostflopModel(), db: { append: (e) => appendEvent(e, { dbName }), all: () => allEvents(dbName) }, now: () => t, seed: 1 });
+  const s = createSession({ mode: 'practice', style: 'quick', modules: ['preflop'], newPerDay: 10, maxSpots: 10 }, { ...fakeSolver(), db: { append: (e) => appendEvent(e, { dbName }), all: () => allEvents(dbName) }, now: () => t, seed: 1 });
   const t0 = performance.now();
   await s.ready();
   const tReady = performance.now() - t0;

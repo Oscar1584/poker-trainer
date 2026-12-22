@@ -85,7 +85,7 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
           </li>
           <li>
             At the end you see the opponent's cards, the whole line and the EV lost in that hand. The board isn't run out after an all-in: judge the
-            decisions, not the cards that come. A hand in progress always finishes, even when the session time is up.
+            decisions, not the cards that come.
           </li>
         </ul>
       </section>
@@ -94,14 +94,15 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
         <h2>Grades and confidence</h2>
         <ul class="bullets">
           <li>
-            <b class="grade-s best">Best</b>: the option with the highest EV.
+            <b class="grade-s best">Best</b>: the option with the highest EV. When several are practically equal, the one the solver plays most.
           </li>
           <li>
-            <b class="grade-s acceptable">Acceptable</b>: played at least 25% of the time in the strategy, or within max(0.1bb, 2% of the pot) of the best.
-            Preflop, the chart decides which options are acceptable.
+            <b class="grade-s acceptable">Acceptable</b>: also a good play. The solver uses it at least 25% of the time, or it costs very little (up to 0.1bb, or 2%
+            of a big pot). Preflop, the chart decides.
           </li>
           <li>
-            <b class="grade-s mistake">Mistake</b>: anything else. The bb amount shows how big it was.
+            <b class="grade-s mistake">Mistake</b>: anything else. The bb amount shows how big it was. A kind of play (fold, check or call, bet or raise) the solver
+            almost never uses with your hand is a mistake even when it costs little, because the habit is what matters.
           </li>
         </ul>
         <p>
@@ -117,34 +118,21 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
           ))}
         </ul>
         <p>
-          On solver answers the level says how consistently the solver plays your hand: clear-cut when it takes the same kind of action (check or bet;
-          fold, call or raise) at least 90% of the time, standard at 70-90%, close when it mixes. Solver EV differences are often only cents, so how
-          often the solver does something is the better guide to what to learn as a rule. The bet size is rated separately in the explanation.
-        </p>
-        <p>
-          Grading on solver answers works the same way. Choosing a kind of play the solver uses 10% of the time or less with your hand is a mistake,
-          even when it costs only a fraction of a big blind (anything above 0.02bb), because the habit is what matters. A different bet size of the right kind of play is
-          judged by its cost alone. The explanation says what job your hand is doing (value, protection, bluff, pot control, bluff-catching) and why
-          the other plays are worse, using who folds and who calls against each one.
+          On flops and turns the level says how consistently the solver plays your hand: clear-cut when it takes the same kind of action at least 90% of
+          the time, standard at 70-90%, close when it mixes. EV differences are often tiny, so how often the solver does something is the better guide to
+          what to learn as a rule.
         </p>
       </section>
 
       <section class="panel" id="help-ev">
         <h2>Where the answers come from</h2>
-        <p>Every answer is labelled with where it comes from: solver output, an estimate from the trainer's model, or the preflop chart.</p>
+        <p>Every answer is labelled with where it comes from: solver output or the preflop chart. The trainer never guesses: it only deals spots it has an answer for.</p>
         <ul class="bullets">
           <li>
-            <b>Postflop on solved boards (labelled "Solver output").</b> A few hundred flops per matchup, each with a set of turn cards, were solved ahead of
+            <b>Flop and turn (labelled "Solver output").</b> A few hundred flops per matchup, each with a set of turn cards, were solved ahead of
             time on exactly the betting options the trainer offers (flop bets of 33% and 75%, turn bets of 60% and 85%, raises to 3x, and all-in). The
             river is solved with the turn's sizes. Flop and turn spots and full hands are dealt from these boards, and the EVs and frequencies shown are the
             solver's for your exact hand.
-          </li>
-          <li>
-            <b>Postflop elsewhere (labelled "Estimate (model v1)").</b> Used when a spot has no solver answer, such as a board that is not solved yet or a
-            hand that the solver never plays to that point. The model computes exact equities for the real ranges on the real board, then estimates the
-            value of each option from pot odds, how often the opponent folds, your equity when called, and how much of that equity your hand usually
-            realises in position or out of position. The frequencies shown come from the EVs: options that are nearly as good as the best get a share, clearly
-            worse ones get 0%. The grade, the frequencies and the explanation all come from the same numbers, so they cannot disagree.
           </li>
           <li>
             <b>Preflop (labelled "Chart answer").</b> The right answer is the range chart: 30bb opening ranges corrected for a 2.2bb open, and big blind
@@ -154,18 +142,24 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
             <b>Big blind defence ranges are unverified.</b> Treat close big blind decisions with some caution.
           </li>
           <li>
-            <b>Corrections.</b> If an answer looks wrong, use "Flag / I disagree" and say why. When the content is corrected, "Re-grade history" on the Flags
-            screen grades your past decisions again with the new answers and shows what changed. Your original grades are kept in the log.
+            <b>Corrections.</b> If an answer looks wrong, use "Flag / I disagree" and say why. When the content is corrected, the app grades your past decisions again in the
+            background, and your stats and exports use the new grades. The Flags screen shows how it is going and what changed. Your original grades stay in the log.
           </li>
         </ul>
       </section>
 
       <section class="panel" id="help-install">
         <h2>Install the app</h2>
-        <p>Installed, the trainer opens full screen and works offline.</p>
+        <p>
+          Installed, the trainer opens full screen like any other app. Preflop always works offline. For flops and turns, save boards first in{' '}
+          <a href="#/settings?s=offline">Settings, Train offline</a>.
+        </p>
         <ul class="bullets">
           <li>
             <b>iPad / iPhone:</b> open the site in Safari, tap the Share button, then <b>Add to Home Screen</b>.
+          </li>
+          <li>
+            <b>Android:</b> open the site in Chrome, open the menu, then tap <b>Install app</b>.
           </li>
           <li>
             <b>Laptop (Edge or Chrome):</b> click the install icon at the right of the address bar (or the browser menu, then <b>Install</b>).
@@ -176,16 +170,26 @@ export default function HelpScreen({ query }: { query: URLSearchParams }) {
 
       <section class="panel" id="help-sync">
         <h2>Sync setup</h2>
-        <p>
-          Sync keeps your iPad, phone and laptop in step. It needs a build of the app that includes the sync project settings. In such a build:
-        </p>
+        <p>Sync is optional. It keeps your phone, tablet and laptop in step, and everything works without it on one device.</p>
         <ol class="bullets">
-          <li>Open Settings, then Sync between devices.</li>
-          <li>Sign in with the email and password of your sync account. Use the same account on every device.</li>
-          <li>The app syncs by itself every so often while open, and you can press Sync now at any time.</li>
+          <li>
+            Open <a href="#/settings?s=sync">Settings, Sync between devices</a> and choose Create account. Enter an email and a password of at least 8
+            characters.
+          </li>
+          <li>Open the trainer on your other device, choose Sign in and use the same email and password.</li>
+          <li>That's it. Your history syncs by itself while the app is open, and Sync now does it on the spot.</li>
         </ol>
         <p class="note">
-          Without sync everything still works on one device. To move your history by hand, export a Backup in Settings and import it on the other device.
+          Your account stores your email and your training history in the app's Firebase database. Other players can't see them, and they are used
+          only for syncing. Forgot
+          your password? Choose Sign in, type your email and press Forgot password. Delete account in Settings removes the account and its
+          synced copy for good, and keeps the progress on your device.
+        </p>
+        <p class="note">
+          To move your history by hand instead, export a Backup in Settings and import it on the other device.
+        </p>
+        <p class="note">
+          Running your own copy of the app? Sync needs your own free Firebase project: see the setup steps in the README on GitHub.
         </p>
       </section>
 

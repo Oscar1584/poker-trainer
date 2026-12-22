@@ -24,7 +24,7 @@ const { release, sha256 } = JSON.parse(readFileSync(join(root, 'content', 'solve
 const installed = existsSync(marker) ? readFileSync(marker, 'utf8').trim() : existsSync(join(target, 'index.json')) ? 'unknown' : null;
 
 if (!release) {
-  console.log('Solver data: none pinned in content/solver-data.json. Postflop answers come from the estimate model.');
+  console.log('Solver data: none pinned in content/solver-data.json, so only preflop can be trained.');
   process.exit(0);
 }
 if (installed === release && existsSync(join(target, 'index.json'))) {
@@ -32,7 +32,7 @@ if (installed === release && existsSync(join(target, 'index.json'))) {
   process.exit(0);
 }
 if (ifInstalled && !installed) {
-  console.log('Solver data: not installed, so flop and turn answers use the estimate model. Run "npm run solver-data" to download it (about 210 MB).');
+  console.log('Solver data: not installed, so only preflop can be trained. Run "npm run solver-data" to download it (about 210 MB).');
   process.exit(0);
 }
 

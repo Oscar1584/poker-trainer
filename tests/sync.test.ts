@@ -173,6 +173,18 @@ describe('sync helpers', () => {
     expect(syncErrorMessage(new Error('boom'))).toBe('boom');
   });
 
+  it('has friendly text for account creation and limits', () => {
+    const msg = (code: string) => syncErrorMessage({ code });
+    expect(msg('auth/email-already-in-use')).toMatch(/already exists/);
+    expect(msg('auth/weak-password')).toMatch(/8 characters/);
+    expect(msg('auth/invalid-email')).toMatch(/email address/);
+    expect(msg('auth/wrong-password')).toBe('Wrong email or password.');
+    expect(msg('auth/too-many-requests')).toMatch(/Too many/);
+    expect(msg('auth/operation-not-allowed')).toMatch(/turned off/);
+    expect(msg('auth/admin-restricted-operation')).toBe(msg('auth/operation-not-allowed'));
+    expect(msg('resource-exhausted')).toMatch(/quota/);
+  });
+
   it('is available only with both a Firebase config and IndexedDB', () => {
     expect(syncAvailable()).toBe(firebaseConfig !== null && typeof indexedDB !== 'undefined');
   });
@@ -347,6 +359,19 @@ describe('sync engine', () => {
     const one = new TextEncoder().encode(JSON.stringify(evs[0])).length + evs[0].id.length + 16;
     await pushOutbox({ remote: r2, uid: 'u1', dbName: c, limits: { partMaxBytes: one * 2 + 10 } });
     expect(r2.docs.size).toBe(4);
+  });
+
+  it('moves the whole history to a new account, once', async () => {
+    const remote = new FakeRemote();
+    const db = freshDb();
+    const events = [0, 1, 2].map((i) => decision('dev', T0 + i * DAY));
+    await appendEvents(events, { dbName: db });
+    expect((await syncOnce({ remote, uid: 'old', dbName: db })).pushed).toBe(3);
+    expect((await syncOnce({ remote, uid: 'new', dbName: db })).pushed).toBe(3);
+    expect((await syncOnce({ remote, uid: 'new', dbName: db })).pushed).toBe(0);
+    const other = freshDb();
+    await syncOnce({ remote, uid: 'new', dbName: other });
+    expect(await allEvents(other)).toEqual(await allEvents(db));
   });
 
   it('keeps users apart and skips corrupt entries', async () => {

@@ -89,8 +89,4 @@ export function legalActions(spot: Spot): LegalAction[] {
   return out;
 }
 
-export function findLegal(spot: Spot, id: ActionId): LegalAction | undefined {
-  return legalActions(spot).find((a) => a.id === id);
-}
-
 export type { GameConfig };

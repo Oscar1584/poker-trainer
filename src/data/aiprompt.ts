@@ -1,12 +1,14 @@
 /**
  * "Copy for AI Review": a self-contained text describing one spot, the trainer's answer and the
- * player's choice, to paste into a chat for a second opinion. Also the spot-in-words helpers the
- * Markdown export shares.
+ * player's choice, to paste into a chat for a second opinion. Also the spot-in-words helpers
+ * the Markdown export and problem reports share.
  */
-import { rankOf, suitOf, RANKS, SUIT_SYMBOLS, type Card } from '../core/cards';
+import { cardsText } from '../core/cards';
+import { historyText } from '../session/historyText';
 import { legalActions } from '../strategy/actions';
-import { applyAction, configFor, initialState, villainOf, type ChipState } from '../strategy/game';
-import type { ActionId, Confidence, Grade, HistoryItem, NodeId, Spot, StrategyResult, Street } from '../strategy/types';
+import { amount, configFor, villainOf } from '../strategy/game';
+import { confidenceForChoice } from '../strategy/grade';
+import type { ActionId, Confidence, Grade, NodeId, Spot, StrategyResult } from '../strategy/types';
 import type { Feedback } from '../session/types';
 
 /** Prompt length cap (characters). */
@@ -32,17 +34,7 @@ export const CONFIDENCE_TEXT: Record<Confidence, string> = {
   clear: 'clear-cut',
   standard: 'standard',
   close: 'close (either option is fine)',
-  uncertain: 'uncertain (the model is extrapolating here)',
-};
-
-/** "A♠" (ten as "T"). */
-export const cardText = (c: Card): string => RANKS[rankOf(c)] + SUIT_SYMBOLS[suitOf(c)];
-export const cardsText = (cs: readonly Card[], sep = ' '): string => cs.map(cardText).join(sep);
-
-/** Number in bb with at most one decimal: 2.2, 27.8, 3. */
-export const bb = (x: number): string => {
-  const r = Math.round(x * 10) / 10;
-  return Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1);
+  uncertain: 'rare spot (the line hardly ever happens with good play)',
 };
 
 const signed = (x: number): string => {
@@ -61,95 +53,6 @@ export function actionLabelFor(spot: Spot, id: ActionId, result?: StrategyResult
     // Unknown depth or malformed spot: fall back to the id.
   }
   return id;
-}
-
-const STREET_NAMES: Record<Street, string> = { preflop: 'Preflop', flop: 'Flop', turn: 'Turn', river: 'River' };
-
-function streetBoard(spot: Spot, street: Street): Card[] {
-  if (street === 'flop') return spot.board.slice(0, 3);
-  if (street === 'turn') return spot.board.slice(3, 4);
-  if (street === 'river') return spot.board.slice(4, 5);
-  return [];
-}
-
-function describeItem(h: HistoryItem, before: ChipState, after: ChipState): string {
-  const already = before.street === h.street ? (before.streetBets[h.seat] ?? 0) : 0;
-  const put = (after.streetBets[h.seat] ?? 0) - already;
-  const total = after.streetBets[h.seat] ?? 0;
-  const potBefore = before.pot;
-  switch (h.action.kind) {
-    case 'fold':
-      return `${h.seat} folds`;
-    case 'check':
-      return `${h.seat} checks`;
-    case 'call':
-      return `${h.seat} calls ${bb(put)}bb`;
-    case 'bet':
-      return `${h.seat} bets ${bb(total)}bb (${Math.round((total / potBefore) * 100)}% pot)`;
-    case 'raise':
-      if (h.street === 'preflop' && h.action.size === 'open') return `${h.seat} opens to ${bb(total)}bb`;
-      if (h.street === 'preflop' && h.action.size === '3bet') return `${h.seat} 3-bets to ${bb(total)}bb`;
-      return `${h.seat} raises to ${bb(total)}bb`;
-    case 'allin':
-      return `${h.seat} goes all-in (${bb(total)}bb)`;
-  }
-}
-
-/**
- * The action so far in words, one line per street, e.g.
- * "Preflop: folds to BTN, BTN opens to 2.2bb, BB calls 1.2bb" and
- * "Flop A♥ 7♣ 2♦ (pot 5.9bb): BB checks". The street the hero is on gets a line even when nobody
- * has acted on it yet.
- */
-export function historyLines(spot: Spot): string[] {
-  let st: ChipState;
-  try {
-    st = initialState(configFor(spot.depth));
-  } catch {
-    return [];
-  }
-  const lines: string[] = [];
-  let street: Street | null = null;
-  let parts: string[] = [];
-  let header = '';
-  // Preflop folds are collapsed: one fold is named, a run of folds becomes "folds to X".
-  let folds: string[] = [];
-  const foldText = (next: string): string => (folds.length === 1 ? `${folds[0]} folds` : `folds to ${next}`);
-  const flush = () => {
-    if (folds.length) parts.push(foldText(spot.hero));
-    folds = [];
-    if (street) lines.push(`${header}: ${parts.length ? parts.join(', ') : 'no action yet'}`);
-    parts = [];
-  };
-  for (const h of spot.history) {
-    if (h.street !== street) {
-      flush();
-      street = h.street;
-      const board = streetBoard(spot, h.street);
-      // The pot at the start of a postflop street holds every earlier bet.
-      header = h.street === 'preflop' ? 'Preflop' : `${STREET_NAMES[h.street]} ${cardsText(board)} (pot ${bb(st.pot)}bb)`;
-    }
-    const next = applyAction(st, h);
-    if (h.street === 'preflop' && h.action.kind === 'fold') {
-      folds.push(h.seat);
-    } else {
-      if (folds.length) parts.push(foldText(h.seat));
-      folds = [];
-      parts.push(describeItem(h, st, next));
-    }
-    st = next;
-  }
-  flush();
-  const heroStreet: Street = spot.board.length === 0 ? 'preflop' : spot.board.length === 3 ? 'flop' : spot.board.length === 4 ? 'turn' : 'river';
-  if (heroStreet !== street) {
-    const board = streetBoard(spot, heroStreet);
-    lines.push(
-      heroStreet === 'preflop'
-        ? `Preflop: ${spot.hero} is first to act`
-        : `${STREET_NAMES[heroStreet]} ${cardsText(board)} (pot ${bb(spot.pot)}bb): ${spot.hero} to act first`,
-    );
-  }
-  return lines;
 }
 
 /** One-line spot description: "BTN vs BB, flop c-bet. BTN holds A♠ K♦ on A♥ 7♣ 2♦." */
@@ -181,28 +84,20 @@ const clip = (s: string, max: number): string => (s.length <= max ? s : s.slice(
 /**
  * A self-contained prompt (at most PROMPT_MAX_CHARS characters) about one answered spot: the game
  * setting, positions, stacks, pot, board, hand, action so far, the trainer's options with EVs and
- * frequencies, its best answer, the grade, the player's choice and the short explanation.
+ * frequencies, its best answer, the grade, the player's choice and the explanation.
  */
 export function spotReviewPrompt(feedback: Feedback): string {
   const { presented, result, grade, explanation } = feedback;
   const spot = presented.spot;
   const ctx = presented.context;
   const villain = villainOf(spot);
-  let cfg: ReturnType<typeof configFor> | null = null;
-  try {
-    cfg = configFor(spot.depth);
-  } catch {
-    cfg = null;
-  }
-  const open = cfg ? (cfg.openSize as Record<string, number>)[spot.opener] : undefined;
+  const cfg = configFor(spot.depth);
   const effective = Math.min(...[spot.stacks[spot.hero], spot.stacks[villain]].filter((x): x is number => typeof x === 'number'));
   const spr = presented.table?.spr ?? (spot.board.length && Number.isFinite(effective) && spot.pot > 0 ? effective / spot.pot : undefined);
-  const isChart = result.source === 'chart';
-  const isSolver = result.source === 'solver';
 
   const setting =
-    `Game: 8-max MTT, everyone starts with ${spot.depth}bb. Blinds ${cfg ? `${cfg.blinds.sb}/${cfg.blinds.bb}` : '0.5/1'} ` +
-    `with a ${cfg ? cfg.ante.amount : 1}bb big-blind ante paid by the BB. Opens are ${open !== undefined ? bb(open) : '2.2'}bb. ` +
+    `Game: 8-max MTT, everyone starts with ${spot.depth}bb. Blinds ${cfg.blinds.sb}/${cfg.blinds.bb} ` +
+    `with a ${cfg.ante.amount}bb big-blind ante paid by the BB. Opens are ${amount((cfg.openSize as Record<string, number>)[spot.opener])}bb. ` +
     (spot.node.startsWith('pf_') ? '' : `Single-raised pot: ${spot.opener} opened and the BB called, so ${spot.opener} is in position.`);
 
   const roleWord = spot.hero === spot.opener ? 'the preflop raiser' : 'the big blind';
@@ -215,29 +110,26 @@ export function spotReviewPrompt(feedback: Feedback): string {
     `Me: ${spot.hero} (${roleWord}) with ${cardsText(spot.heroCards)}. Villain: ${villain}.`,
   ];
   if (spot.board.length) head.push(`Board: ${cardsText(spot.board)}${boardName ? ` (${boardName})` : ''}.`);
-  const history = historyLines(spot);
+  const history = historyText(spot);
   head.push('Action so far:', ...history.map((l) => `- ${l}`));
   const stacks = [spot.hero, villain]
     .filter((s) => typeof spot.stacks[s] === 'number')
-    .map((s) => `${s} ${bb(spot.stacks[s]!)}bb`)
+    .map((s) => `${s} ${amount(spot.stacks[s]!)}bb`)
     .join(', ');
   head.push(
-    `Now: pot ${bb(spot.pot)}bb, ${spot.toCall > 0 ? `${bb(spot.toCall)}bb to call` : 'nothing to call'}. Stacks behind: ${stacks}.` +
+    `Now: pot ${amount(spot.pot)}bb, ${spot.toCall > 0 ? `${amount(spot.toCall)}bb to call` : 'nothing to call'}. Stacks behind: ${stacks}.` +
       (spr !== undefined ? ` SPR ${spr.toFixed(1)}.` : ''),
   );
 
-  const label = isSolver
-    ? 'from solver output'
-    : isChart
-      ? "the answer comes from the trainer's preflop chart; EVs are rough estimates from the trainer's model, not solver output"
-      : "estimates from the trainer's model, not solver output";
+  const label =
+    result.source === 'solver' ? 'from solver output' : "the answer comes from the trainer's preflop chart; EVs are rough estimates, not solver output";
   const options: string[] = ['', `Trainer's options (EV in bb vs folding now, frequency; ${label}):`];
   for (const a of result.actions) {
     options.push(`- ${a.label}: EV ${signed(a.ev)}, ${pct(a.freq)}${a.id === result.bestId ? ' (best)' : ''}`);
   }
   const bestLabel = actionLabelFor(spot, result.bestId, result);
   const chosenLabel = actionLabelFor(spot, grade.chosen, result);
-  options.push(`Trainer's best answer: ${bestLabel}. Confidence: ${CONFIDENCE_TEXT[result.confidence]}.`);
+  options.push(`Trainer's best answer: ${bestLabel}. Confidence: ${CONFIDENCE_TEXT[confidenceForChoice(result, grade)]}.`);
   options.push(`My choice: ${chosenLabel}, graded ${gradeText(grade.grade, grade.evLoss)}.`);
   const facts = factsLine(result);
 
@@ -246,7 +138,8 @@ export function spotReviewPrompt(feedback: Feedback): string {
     'Explain why the best play is right, whether you agree with the trainer, and what concept I should learn; be concrete.',
   ];
 
-  const explain = [...explanation.short, ...(explanation.rule ? [`Rule: ${explanation.rule}`] : [])].map((s) => `- ${clip(s, 640)}`);
+  const points = [explanation.why, ...(explanation.other ? [explanation.other] : []), { title: 'Takeaway', text: explanation.takeaway }];
+  const explain = points.map((p) => `- ${p.title}${p.title.endsWith('?') ? '' : ':'} ${clip(p.text, 640)}`);
   const build = (factsOn: boolean, bullets: string[]): string =>
     [
       ...head,

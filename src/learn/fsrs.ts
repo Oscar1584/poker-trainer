@@ -101,9 +101,3 @@ export function dueConcepts(states: Iterable<ConceptState>, now: number): Concep
   out.sort((a, b) => a.due - b.due || (a.conceptKey < b.conceptKey ? -1 : a.conceptKey > b.conceptKey ? 1 : 0));
   return out;
 }
-
-/** Probability of recalling the concept at `now` (0 for never-reviewed concepts). */
-export function retrievability(state: ConceptState, now: number): number {
-  if (isNew(state)) return 0;
-  return scheduler.get_retrievability(state.card, new Date(now), false);
-}

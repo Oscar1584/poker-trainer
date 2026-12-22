@@ -32,8 +32,6 @@ export function parseCards(s: string): Card[] {
 
 export const cardToString = (c: Card): string => RANKS[rankOf(c)] + SUITS[suitOf(c)];
 export const cardsToString = (cs: readonly Card[]): string => cs.map(cardToString).join('');
-export const rankChar = (r: number): string => RANKS[r];
-
 /** Bitmask over 52 cards as two 26-bit halves would be awkward; use a bigint-free pair of numbers. */
 export class CardSet {
   lo = 0; // cards 0..25
@@ -52,4 +50,6 @@ export class CardSet {
   }
 }
 
-export const FULL_DECK: readonly Card[] = Array.from({ length: 52 }, (_, i) => i);
+/** "A♠" (ten as "T"). */
+export const cardText = (c: Card): string => RANKS[rankOf(c)] + SUIT_SYMBOLS[suitOf(c)];
+export const cardsText = (cards: readonly Card[], separator = ' '): string => cards.map(cardText).join(separator);
