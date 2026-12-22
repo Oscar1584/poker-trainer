@@ -6,10 +6,6 @@ coverage/
 .env
 .env.*
 *.local
-firebase-config.local.json
-progress/
-scratch/
-tests/zz-*
 
 # Solver data downloaded for local development (see CONTRIBUTING.md)
 public/solver/
