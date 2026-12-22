@@ -1,0 +1,292 @@
+/* The looks other than the base one, loaded when one is chosen.
+   A look sets the app's colours (the names in styles.css) and the shapes below. The shared rules use :where,
+   so they weigh the same as the rules they change and states such as .on and .correct still win. */
+@import './look-fonts.css';
+
+[data-look="today"] { --bg-2: #161d24; --accent-2: #246e54; --felt: #12402c; }
+
+/* Shapes a look can change. */
+:root[data-look] { --text-3: var(--text-2); }
+[data-look] {
+  --display: var(--font); --display-weight: 700; --display-stretch: 100%; --display-size: 1; --display-space: 0; --caps: none; --label-space: 0; --adjust: none; --btn-weight: 600;
+  --edge: 1px; --edge-color: var(--line); --drop: none; --panel-tex: none; --band-h: 0px; --pad-x: 0.9rem; --rule: 1px solid var(--line);
+  --floor: none; --floor-color: var(--bg); --head: var(--bg-2); --on-head: var(--text); --head-tex: none; --head-h: 0px;
+  --sw-fill: var(--bg-3); --sw-shadow: inset 0 0 0 1px var(--line); --track-gap: 0px;
+  --key-fill: none; --key-shadow: 0 0 #0000; --key-stretch: 100%; --key-caps: none; --key-size: 1em; --pill-shadow: 0 0 #0000; --pill-tex: none;
+  --btn-fill: var(--bg-3); --btn-shadow: none; --start: var(--accent-2); --on-start: var(--on-accent); --start-radius: var(--radius-key); --start-shadow: var(--btn-shadow);
+  --felt-tex: none; --on-felt: #fff; --rail-w: 9px; --rail-tex: none; --table-radius: 170px; --table-shadow: none; --seat-fill: #0003; --me: var(--accent-2); --on-me: var(--on-accent);
+  --card-corner: 12% / 9%;
+}
+
+/* page */
+html:where([data-look]) { background: var(--floor), var(--floor-color); }
+:where([data-look]) body { background: none; font-size-adjust: var(--adjust); }
+:where([data-look]) :is(.topbar .title, h1, h2, .start-btn, .grade) { font-family: var(--display); font-weight: var(--display-weight); font-stretch: var(--display-stretch); letter-spacing: calc(var(--display-space) * 1em); text-transform: var(--caps); font-synthesis: none; }
+:where([data-look]) :is(.topbar .title, h2) { font-size: calc(1.1rem * var(--display-size)); }
+:where([data-look]) h1 { font-size: calc(1.35rem * var(--display-size)); }
+:where([data-look]) h3 { text-transform: var(--caps); letter-spacing: calc(var(--label-space) * 1em); }
+:where([data-look]) .topbar { padding-bottom: calc(0.6rem + var(--head-h)); border: 0; background: var(--head-tex), var(--head); color: var(--on-head); }
+:where([data-look]) :is(.topbar .title, .nav a, .nav a.on, .nav a:hover, .sb-time) { color: var(--on-head); }
+:where([data-look]) .nav a.on { background: none; border-radius: 0; box-shadow: inset 0 -3px 0 currentColor; }
+:where([data-look]) .topbar :is(.look-btn, .btn) { background: none; border: 1px solid currentColor; box-shadow: none; color: inherit; }
+:where([data-look]) .topbar :focus-visible { outline-color: var(--on-head); }
+
+/* Words outside a panel get a plate of their own, so the pattern behind them never gets in the way. */
+:where([data-look]) :is(.page > :not(.panel, div, section), .home-head, .tabs, .end-row, .spot-meta, .table-col > .history, .act-col > p) { padding: 0.45rem 0.8rem; border-radius: var(--radius-key); background: var(--bg-2); }
+:where([data-look]) .home-head h1 { margin: 0; }
+:where([data-look]) .fb-actions { padding-inline: 0.8rem; background: var(--bg-2); }
+
+/* panels */
+:where([data-look]) .panel { padding: calc(0.9rem + var(--band-h)) var(--pad-x) 0.9rem; border: var(--edge) solid var(--edge-color); background: var(--panel-tex), var(--bg-2); box-shadow: var(--drop); }
+:where([data-look]) table.data :is(th, td) { border-bottom: var(--rule); }
+
+/* buttons */
+:where([data-look]) :is(.btn, .chipbtn, .look-btn, .look-choice, .action-btn) { border-width: max(1px, var(--edge)); border-radius: var(--radius-key); background: var(--btn-fill); box-shadow: var(--btn-shadow); font-weight: var(--btn-weight); }
+:where([data-look]) .action-btn { border-width: 3px; }
+:where([data-look]) .action-btn .kbd-hint { color: inherit; }
+:where([data-look]) .btn.primary { border-color: var(--accent-2); background: var(--accent-2); }
+:where([data-look]) .btn.primary .kbd { border-color: currentColor; color: inherit; }
+:where([data-look]) .btn.start-btn { border: var(--edge) solid var(--edge-color); border-radius: var(--start-radius); background: var(--start); box-shadow: var(--start-shadow); color: var(--on-start); font-weight: var(--display-weight); font-size: calc(1.35rem * var(--display-size)); }
+:where([data-look]) .chipbtn.on { background: var(--accent-2); }
+
+/* switches */
+:where([data-look]) .seg { flex-wrap: wrap; gap: var(--track-gap); border: 0; background: var(--sw-fill); box-shadow: var(--sw-shadow); overflow: visible; }
+:where([data-look]) .seg button { border: 0; border-radius: var(--radius-key); background: var(--key-fill); box-shadow: var(--key-shadow); font-size: var(--key-size); font-weight: var(--btn-weight); font-stretch: var(--key-stretch); text-transform: var(--key-caps); }
+:where([data-look]) .seg button.on { background: var(--pill-tex), var(--accent-2); box-shadow: var(--key-shadow), var(--pill-shadow); }
+
+/* table */
+:where([data-look]) .table { border: 0; border-radius: var(--table-radius); background: var(--rail-tex), var(--rail); box-shadow: var(--table-shadow); }
+:where([data-look]) .table::before { content: ''; position: absolute; inset: var(--rail-w); border-radius: max(0px, calc(var(--table-radius) - var(--rail-w))); background: var(--felt-tex), var(--felt); }
+:where([data-look]) .table :is(.pot, .spr) { color: var(--on-felt); text-shadow: none; }
+:where([data-look]) .seat { padding: 0.15em 0.4em; border-radius: min(var(--radius-key), 10px); background: linear-gradient(var(--seat-fill) 0 0), var(--felt); color: var(--on-felt); }
+:where([data-look]) .seat.hero { background: var(--me); color: var(--on-me); }
+:where([data-look]) :is(.seat .name, .seat.hero .name, .seat .stack, .seat .act) { background: none; color: inherit; }
+:where([data-look]) .seat .act { font-weight: 700; }
+:where([data-look]) .betchip { background: var(--card-bg); color: var(--suit-s); }
+:where([data-look]) .pcard { border-radius: var(--card-corner); }
+
+/* Overlapping ringed discs, round everything, one fat italic. */
+[data-look="carpet"] {
+  color-scheme: dark;
+  --bg: #35190f; --bg-2: #48230f; --bg-3: #2b140b; --line: #8a4a1e; --text: #fbe9c6; --text-2: #e2bd86; --accent: #ee8434; --accent-2: #e6a91f; --on-accent: #2b140b;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #17706c; --rail: #d2601f; --card-bg: #fff8e6; --suit-s: #35190f; --suit-h: #c8401a; --card-back: #d2601f; --card-back-2: #e6a91f; --chip-body: #d2601f; --chip-spot: #fbe9c6; --chip-ink: #fbe9c6; --suit-d: #c8401a; --suit-c: #35190f;
+  --radius: 26px; --radius-key: 23px; --font: Cabin, "Trebuchet MS", sans-serif; --display: Shrikhand, "Cooper Black", Georgia, serif; --display-weight: 400;
+  --display-size: 1.12; --edge: 0px; --floor-color: #7a3413; --head: #e6a91f; --on-head: #2b140b; --sw-shadow: inset 0 0 0 2px var(--line); --btn-fill: #6b3516;
+  --start: #d9661f; --on-start: #2b140b; --start-radius: 31px; --rail-w: 13px; --table-shadow: 0 0 0 5px #35190f; --seat-fill: #0d4f4c;
+  --floor: radial-gradient(circle at 50% 50%, #e6a91f 0 6px, #35190f 6.5px 10px, #d2601f 10.5px 20px, #35190f 20.5px 24px, #e6a91f 24.5px 29px, #0000 29.5px) 0 0/72px 72px, radial-gradient(circle at 50% 50%, #fbe9c6 0 4px, #17706c 4.5px 14px, #35190f 14.5px 18px, #17706c 18.5px 22px, #0000 22.5px) 36px 36px/72px 72px;
+}
+
+/* A scalloped awning over each panel. */
+[data-look="riviera"] {
+  color-scheme: light;
+  --bg: #eef6f8; --bg-2: #ffffff; --bg-3: #d8ebf2; --line: #a9cfdd; --text: #0f3349; --text-2: #41647a; --accent: #0a6d9b; --accent-2: #d23a24; --on-accent: #ffffff;
+  --good: #126447; --ok: #466714; --warn: #815400; --bad: #ad2623; --suit-h-text: #c8202b; --suit-d-text: #c8202b;
+  --felt: #0b76a8; --rail: #ffffff; --card-bg: #ffffff; --suit-s: #0f3349; --suit-h: #d23a24; --card-back: #d23a24; --card-back-2: #ffffff; --chip-body: #f4b531; --chip-spot: #0f3349; --chip-ink: #0f3349; --suit-d: #d23a24; --suit-c: #0f3349;
+  --radius: 3px 3px 14px 14px; --radius-key: 8px; --font: Jost, "Century Gothic", Futura, sans-serif; --display-weight: 600; --display-size: 1.12; --adjust: .47;
+  --edge: 0px; --drop: 0 2px 0 #b9d9e4; --band-h: 24px; --floor-color: #cfe6ee; --head: #0b6592; --on-head: #ffffff; --sw-shadow: none; --start: #0b6592;
+  --on-start: #ffffff; --table-shadow: inset 0 0 0 1px #a9cfdd, 0 2px 0 #a3c9d6; --rail-w: 14px; --seat-fill: #0b5a82;
+  --panel-tex: radial-gradient(circle at 25% 0, #d23a24 10.6px, #0000 11.2px) 0 14px/44px 12px round no-repeat, linear-gradient(90deg, #d23a24 50%, #0000 50%) 0 0/44px 14px round no-repeat;
+  --felt-tex: repeating-radial-gradient(ellipse 60px 14px at 50% 0, #0000 0 11px, #ffffff1c 11.5px 13px, #0000 13.5px 14px) 0 0/60px 22px;
+}
+
+/* The colour plate sits a few pixels off the key line. */
+[data-look="print"] {
+  color-scheme: light;
+  --bg: #f8f5ec; --bg-2: #ffcd1a; --bg-3: #fff3c4; --line: #17130f; --text: #17130f; --text-2: #51430c; --accent: #1b4fc0; --accent-2: #d7261e; --on-accent: #ffffff;
+  --good: #126447; --ok: #436313; --warn: #7c5100; --bad: #a62422; --suit-h-text: #b01c26; --suit-d-text: #b01c26;
+  --felt: #1b4fc0; --rail: #d7261e; --card-bg: #ffffff; --suit-s: #17130f; --suit-h: #d7261e; --card-back: #1b4fc0; --card-back-2: #ffcd1a; --chip-body: #d7261e; --chip-spot: #ffffff; --chip-ink: #ffffff; --suit-d: #d7261e; --suit-c: #17130f;
+  --radius: 0px; --radius-key: 0px; --font: Archivo, "Arial", sans-serif; --display-weight: 900; --display-stretch: 125%; --display-size: 1; --display-space: -.02;
+  --btn-weight: 700; --edge: 2.5px; --band-h: 4px; --drop: 6px 6px 0 #ffcd1a; --head: #d7261e; --on-head: #ffffff; --sw-fill: none; --sw-shadow: none; --track-gap: 7px;
+  --key-shadow: inset 0 0 0 2.5px #17130f; --pill-shadow: 4px 4px 0 #d7261e; --btn-fill: #ffffff; --start: #d7261e; --on-start: #ffffff; --start-shadow: 6px 6px 0 #d7261e;
+  --rail-w: 12px; --table-shadow: 0 0 0 3px #17130f; --seat-fill: #17130f; --card-corner: 4px; --rule: 2px solid #17130f; --key-fill: var(--bg-3);
+  --panel-tex: linear-gradient(var(--floor-color) 0 0) 0 0/100% 6px no-repeat, linear-gradient(var(--floor-color) 0 0) 0 0/6px 100% no-repeat;
+  --floor: radial-gradient(circle, #1b4fc0 0 1.6px, #0000 2.1px) 0 0/9px 9px, radial-gradient(circle, #1b4fc0 0 1.6px, #0000 2.1px) 4.5px 4.5px/9px 9px;
+  --felt-tex: radial-gradient(circle, #ffffff2e 0 1.4px, #0000 1.9px) 0 0/10px 10px, radial-gradient(circle, #ffffff2e 0 1.4px, #0000 1.9px) 5px 5px/10px 10px;
+}
+
+/* Lattice outside, two fine rules inside, small capitals. */
+[data-look="cardbox"] {
+  color-scheme: light;
+  --bg: #fdfcfa; --bg-2: #ffffff; --bg-3: #f4e4e3; --line: #d9a3a5; --text: #1d2340; --text-2: #555a75; --accent: #b41e2d; --accent-2: #b41e2d; --on-accent: #ffffff;
+  --good: #126447; --ok: #466714; --warn: #815400; --bad: #ad2623; --suit-h-text: #c8202b; --suit-d-text: #c8202b;
+  --felt: #22418c; --rail: #ffffff; --card-bg: #ffffff; --suit-s: #1d2340; --suit-h: #b41e2d; --card-back: #b41e2d; --card-back-2: #ffffff; --chip-body: #b41e2d; --chip-spot: #ffffff; --chip-ink: #ffffff; --suit-d: #b41e2d; --suit-c: #1d2340;
+  --radius: 9px; --radius-key: 4px; --font: "Alegreya Sans", "Gill Sans", "Trebuchet MS", sans-serif; --display: "Alegreya SC", Georgia, serif; --display-weight: 800;
+  --display-size: 1.12; --display-space: .02; --adjust: .5; --btn-weight: 700; --edge: 2px; --edge-color: #b41e2d; --drop: inset 0 0 0 3px #ffffff, inset 0 0 0 4px #b41e2d;
+  --floor-color: #b41e2d; --head: #ffffff; --on-head: #b41e2d; --sw-fill: #ffffff; --sw-shadow: inset 0 0 0 1px #b41e2d, 0 0 0 2px #ffffff, 0 0 0 3px #b41e2d;
+  --btn-fill: #ffffff; --start-radius: 4px; --start-shadow: inset 0 0 0 3px #b41e2d, inset 0 0 0 4px #ffffff; --rail-w: 11px; --table-radius: 60px;
+  --table-shadow: inset 0 0 0 2px #b41e2d, inset 0 0 0 6px #ffffff, inset 0 0 0 7px #b41e2d; --seat-fill: #16306d; --rule: 1px solid #d9a3a5;
+  --floor: repeating-linear-gradient(45deg, #ffffffd9 0 1.6px, #0000 2px 12px), repeating-linear-gradient(-45deg, #ffffffd9 0 1.6px, #0000 2px 12px);
+}
+
+/* Windows with thick rubber seals set in red paint. */
+[data-look="bus"] {
+  color-scheme: dark;
+  --bg: #a80f1d; --bg-2: #14204a; --bg-3: #0a1130; --line: #3b4a80; --text: #fff6dc; --text-2: #ffd9b8; --accent: #ffc61a; --accent-2: #ffc61a; --on-accent: #0a1130;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #23459e; --rail: #ffc61a; --card-bg: #fffaf0; --suit-s: #0a1130; --suit-h: #c41f2c; --card-back: #14204a; --card-back-2: #ffc61a; --chip-body: #c41f2c; --chip-spot: #fff6dc; --chip-ink: #fff6dc; --suit-d: #c41f2c; --suit-c: #0a1130;
+  --radius: 18px; --radius-key: 3px; --font: Cabin, "Gill Sans", "Trebuchet MS", sans-serif; --display-weight: 700; --display-size: 1.15; --btn-weight: 600; --edge: 0px;
+  --drop: inset 0 0 0 5px #070b1c, inset 0 0 0 6px #5a688f; --band-h: 5px; --floor: linear-gradient(#fff1cf 0 0) 0 calc(100% - 4px)/100% 6px no-repeat;
+  --floor-color: #b91322; --head: #070b1c; --on-head: #ffc61a; --sw-shadow: none; --btn-fill: #2a3a70; --rail-w: 10px; --table-radius: 48px;
+  --table-shadow: 0 0 0 3px #070b1c; --seat-fill: #14204a;
+  --felt-tex: conic-gradient(from 270deg at 13px 4px, #b8354d 25%, #0000 0) 5px 6px/42px 28px, conic-gradient(from 270deg at 4px 12px, #3c60bd 25%, #0000 0) 26px 16px/42px 28px, conic-gradient(from 270deg at 13px 4px, #3c60bd 25%, #0000 0) 5px 11px/42px 28px;
+}
+
+/* Separate keys with a lip under them, screws in the corners. */
+[data-look="drum"] {
+  color-scheme: light;
+  --bg: #cbc6ba; --bg-2: #dcd8cd; --bg-3: #efece4; --line: #a19b8c; --text: #22201c; --text-2: #514d44; --accent: #9e3b05; --accent-2: #f07a1c; --on-accent: #22201c;
+  --good: #126447; --ok: #466714; --warn: #815400; --bad: #ad2623; --suit-h-text: #b01c26; --suit-d-text: #b01c26;
+  --felt: #34332f; --rail: #f0bd2b; --card-bg: #f7f3e8; --suit-s: #22201c; --suit-h: #c43815; --card-back: #f0bd2b; --card-back-2: #34332f; --chip-body: #f07a1c; --chip-spot: #f7f3e8; --chip-ink: #22201c; --suit-d: #c43815; --suit-c: #22201c;
+  --radius: 6px; --radius-key: 5px; --font: Archivo, "Helvetica Neue", Arial, sans-serif; --display-weight: 700; --display-size: .95; --display-stretch: 112%;
+  --btn-weight: 600; --edge: 0px; --drop: inset 0 0 0 1px #b3ad9e; --band-h: 10px; --floor-color: #bdb7a9; --head: #22201c; --on-head: #f4efe2; --head-h: 5px;
+  --sw-fill: none; --sw-shadow: none; --track-gap: 5px; --key-shadow: 0 4px 0 #8c8678, inset 0 0 0 1px #8c867899, inset 0 2px 0 #ffffff8c; --pill-shadow: 0 0 #0000;
+  --btn-fill: #efece4; --btn-shadow: 0 3px 0 #8c8678; --start: #f0bd2b; --on-start: #22201c; --start-shadow: 0 5px 0 #a87f10; --rail-w: 7px; --table-radius: 14px;
+  --seat-fill: #56544d; --key-fill: var(--bg-3);
+  --panel-tex: radial-gradient(circle at 9px 9px, #8c8678 0 3.4px, #0000 3.9px) 0 0/18px 18px no-repeat, radial-gradient(circle at 9px 9px, #8c8678 0 3.4px, #0000 3.9px) 100% 0/18px 18px no-repeat, radial-gradient(circle at 9px 9px, #8c8678 0 3.4px, #0000 3.9px) 0 100%/18px 18px no-repeat, radial-gradient(circle at 9px 9px, #8c8678 0 3.4px, #0000 3.9px) 100% 100%/18px 18px no-repeat;
+  --head-tex: linear-gradient(90deg, #d2401a 0 25%, #f07a1c 25% 50%, #f0bd2b 50% 75%, #f7f3e8 75%) 0 100%/100% 5px no-repeat;
+  --felt-tex: linear-gradient(#ffffff12 1px, #0000 1px) 0 0/22px 22px, linear-gradient(90deg, #ffffff12 1px, #0000 1px) 0 0/22px 22px;
+}
+
+/* Cloth on the floor, grained walnut on top, sights along the rail. */
+[data-look="pool"] {
+  color-scheme: dark;
+  --bg: #13517c; --bg-2: #3a2416; --bg-3: #26160c; --line: #6f4a2e; --text: #f7ecda; --text-2: #e0cbb0; --accent: #8fc6e6; --accent-2: #9bcbe8; --on-accent: #17242e;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #1a6da5; --rail: #4a2d1a; --card-bg: #faf4e8; --suit-s: #26160c; --suit-h: #b52a24; --card-back: #4a2d1a; --card-back-2: #9a6a3f; --chip-body: #f1e7d2; --chip-spot: #1a6da5; --chip-ink: #26160c; --suit-d: #b52a24; --suit-c: #26160c;
+  --radius: 5px; --radius-key: 6px; --font: "Zilla Slab", Rockwell, Georgia, serif; --display-weight: 700; --display-size: 1.15; --adjust: .47; --btn-weight: 600;
+  --edge: 0px; --drop: inset 0 2px 0 #6f4a2e, 0 3px 0 #0c3652; --floor-color: #17608f; --head: #26160c; --on-head: #f7ecda;
+  --sw-shadow: inset 0 3px 0 #150b05, inset 0 0 0 1px #150b05; --btn-fill: #5a3a23; --rail-w: 20px; --table-radius: 14px;
+  --felt-tex: repeating-linear-gradient(45deg, #ffffff0d 0 1px, #0000 1px 3px); --seat-fill: #0f4a72; --table-shadow: 0 4px 0 #0c3652, inset 0 2px 0 #7d5233;
+  --panel-tex: repeating-linear-gradient(1.2deg, #0000 0 9px, #1a0d0540 10px 11px, #0000 13px 27px, #8a5a3329 28px 30px, #0000 31px 38px, #1a0d052e 39px 40px, #0000 42px 59px), repeating-linear-gradient(-.7deg, #0000 0 17px, #1a0d0526 18px 21px, #0000 23px 47px);
+  --floor: repeating-linear-gradient(45deg, #ffffff0a 0 1px, #0000 1px 3px), repeating-linear-gradient(-45deg, #00000012 0 1px, #0000 1px 3px);
+  --pill-tex: radial-gradient(circle at 30% 40%, #ffffff40 0 1px, #0000 1.5px) 0 0/7px 9px, radial-gradient(circle, #3f86ad40 0 1px, #0000 1.5px) 3px 4px/11px 7px;
+  --rail-tex: radial-gradient(circle at 50% 10px, #f1e7d2 0 3px, #0000 3.6px) 0 0/25% 20px repeat-x, radial-gradient(circle at 50% 10px, #f1e7d2 0 3px, #0000 3.6px) 0 100%/25% 20px repeat-x, radial-gradient(circle at 10px 50%, #f1e7d2 0 3px, #0000 3.6px) 0 0/20px 33.33% repeat-y, radial-gradient(circle at 10px 50%, #f1e7d2 0 3px, #0000 3.6px) 100% 0/20px 33.33% repeat-y;
+}
+
+/* Paper bag with a scalloped edge, candy stripe trim. */
+[data-look="sweets"] {
+  color-scheme: light;
+  --bg: #cfe5b5; --bg-2: #fff4d6; --bg-3: #f7dfd6; --line: #e3b7ae; --text: #4a1f2b; --text-2: #744651; --accent: #bf1f57; --accent-2: #bf1f57; --on-accent: #fff6e2;
+  --good: #126447; --ok: #466714; --warn: #815400; --bad: #ad2623; --suit-h-text: #c01f29; --suit-d-text: #c01f29;
+  --felt: #a9d07f; --rail: #bf1f57; --card-bg: #fffaf0; --suit-s: #4a1f2b; --suit-h: #cf1f4f; --card-back: #bf1f57; --card-back-2: #f3a6b8; --chip-body: #bf1f57; --chip-spot: #fff4d6; --chip-ink: #fff4d6; --suit-d: #cf1f4f; --suit-c: #4a1f2b;
+  --radius: 14px 14px 0 0; --radius-key: 23px; --font: "M PLUS Rounded 1c", "Arial Rounded MT Bold", "Trebuchet MS", sans-serif; --display-weight: 800; --display-size: 1.08;
+  --btn-weight: 700; --edge: 0px; --drop: none; --floor-color: #cfe5b5; --head: #fff4d6; --on-head: #a3164a; --head-h: 10px; --sw-shadow: none; --btn-fill: #f7dfd6;
+  --start-radius: 31px; --rail-tex: repeating-conic-gradient(#fff4d6 0 5deg, #bf1f57 5deg 15deg); --rail-w: 13px; --on-felt: #3d1722; --seat-fill: #d7ecbd;
+  --panel-tex: radial-gradient(circle at 50% 100%, var(--floor-color) 0 7px, #0000 7.6px) 50% 100%/22px 8px repeat-x;
+  --head-tex: repeating-linear-gradient(115deg, #bf1f57 0 10px, #fff4d6 10px 18px, #f3a6b8 18px 22px, #fff4d6 22px 30px) 0 100%/100% 10px no-repeat;
+}
+
+/* No boxes: rules, space and one block of red. */
+[data-look="swiss"] {
+  color-scheme: light;
+  --bg: #ffffff; --bg-2: #ffffff; --bg-3: #ededed; --line: #111111; --text: #111111; --text-2: #555555; --accent: #d01f0e; --accent-2: #111111; --on-accent: #ffffff;
+  --good: #126447; --ok: #466714; --warn: #815400; --bad: #ad2623; --suit-h-text: #c8202b; --suit-d-text: #c8202b;
+  --felt: #d9200f; --rail: #d9200f; --card-bg: #ffffff; --suit-s: #111111; --suit-h: #d9200f; --card-back: #111111; --card-back-2: #ffffff; --chip-body: #111111; --chip-spot: #ffffff; --chip-ink: #ffffff; --suit-d: #d9200f; --suit-c: #111111;
+  --radius: 0px; --radius-key: 0px; --font: Archivo, "Helvetica Neue", Helvetica, Arial, sans-serif; --display-weight: 800; --display-size: 1.5; --display-space: -.045;
+  --btn-weight: 600; --edge: 0px; --drop: inset 0 5px 0 #111111; --band-h: 5px; --head: #ffffff; --on-head: #111111; --sw-fill: none; --sw-shadow: inset 0 -2px 0 #111111;
+  --btn-fill: #ededed; --start: #d9200f; --on-start: #ffffff; --table-radius: 0px; --rail-w: 0px; --seat-fill: #0000; --card-corner: 0; --rule: 1px solid #111111;
+  --pad-x: 0px;
+}
+
+/* The panel is a net: white tape on top, mesh below. */
+[data-look="court"] {
+  color-scheme: dark;
+  --bg: #a2401f; --bg-2: #14432f; --bg-3: #0c2f20; --line: #3f7a5e; --text: #ffffff; --text-2: #ffe3cf; --accent: #f3c9a0; --accent-2: #ffffff; --on-accent: #14432f;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #bb4f27; --rail: #14432f; --card-bg: #ffffff; --suit-s: #14432f; --suit-h: #bb3d1c; --card-back: #14432f; --card-back-2: #ffffff; --chip-body: #ffffff; --chip-spot: #14432f; --chip-ink: #14432f; --suit-d: #bb3d1c; --suit-c: #14432f;
+  --radius: 0px; --radius-key: 2px; --font: Archivo, "Helvetica Neue", Arial, sans-serif; --display-weight: 600; --display-stretch: 88%; --display-size: 1.2;
+  --btn-weight: 500; --edge: 0px; --band-h: 9px; --floor-color: #bb4f27; --head: #0c2f20; --on-head: #ffffff; --sw-shadow: inset 0 0 0 2px #ffffff; --btn-fill: #1f5c42;
+  --rail-w: 9px; --table-radius: 0px; --table-shadow: inset 0 0 0 3px #ffffff; --seat-fill: #8c3517;
+  --panel-tex: linear-gradient(#ffffff 0 0) 0 0/100% 9px no-repeat, linear-gradient(#ffffff0f 1.5px, #0000 1.5px) 0 0/11px 11px, linear-gradient(90deg, #ffffff0f 1.5px, #0000 1.5px) 0 0/11px 11px;
+  --felt-tex: linear-gradient(#ffffff 0 0) 0 30px/100% 3px no-repeat, linear-gradient(#ffffff 0 0) 0 calc(100% - 30px)/100% 3px no-repeat;
+}
+
+/* Perforated edges, tear-off dividers. */
+[data-look="ticket"] {
+  color-scheme: light;
+  --bg: #d5dccb; --bg-2: #f6bcc0; --bg-3: #fbd9d9; --line: #7a3b40; --text: #21110f; --text-2: #5f2d31; --accent: #21110f; --accent-2: #21110f; --on-accent: #fbd9d9;
+  --good: #116044; --ok: #3e5b12; --warn: #724a00; --bad: #9f2320; --suit-h-text: #a01a22; --suit-d-text: #a01a22;
+  --felt: #2e5f63; --rail: #21110f; --card-bg: #fff7f0; --suit-s: #21110f; --suit-h: #b01c2c; --card-back: #21110f; --card-back-2: #f6bcc0; --chip-body: #b01c2c; --chip-spot: #fbd9d9; --chip-ink: #fbd9d9; --suit-d: #b01c2c; --suit-c: #21110f;
+  --radius: 0px; --radius-key: 2px; --font: "Zilla Slab", Rockwell, Georgia, serif; --display: "Alfa Slab One", Rockwell, Georgia, serif; --display-weight: 400;
+  --display-size: 1.02; --adjust: .47; --btn-weight: 700; --edge: 0px; --floor-color: #d5dccb; --head: #21110f; --on-head: #fbd9d9; --sw-shadow: inset 0 0 0 2px #21110f;
+  --key-shadow: inset -1px 0 0 #21110f; --btn-fill: #fbd9d9; --btn-shadow: inset 0 0 0 1.5px #21110f; --start-shadow: inset 0 0 0 4px #21110f, inset 0 0 0 5.5px #fbd9d9;
+  --rail-w: 6px; --table-radius: 26px; --table-shadow: inset 0 0 0 2px #21110f; --seat-fill: #1c4346; --rule: 2px dotted #7a3b40;
+  --panel-tex: radial-gradient(circle at 0 50%, var(--floor-color) 0 4px, #0000 4.6px) 0 0/8px 13px repeat-y, radial-gradient(circle at 100% 50%, var(--floor-color) 0 4px, #0000 4.6px) 100% 0/8px 13px repeat-y;
+}
+
+/* Split flaps: narrow capitals with a seam across the middle. */
+[data-look="tote"] {
+  color-scheme: dark;
+  --bg: #1b1b19; --bg-2: #262623; --bg-3: #121211; --line: #4a4a43; --text: #f3eddc; --text-2: #c3bda9; --accent: #f5a81c; --accent-2: #f3eddc; --on-accent: #161614;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #46772f; --rail: #b98d5c; --card-bg: #f8f3e6; --suit-s: #161614; --suit-h: #c22e1c; --card-back: #161614; --card-back-2: #f5a81c; --chip-body: #f5a81c; --chip-spot: #161614; --chip-ink: #161614; --suit-d: #c22e1c; --suit-c: #161614;
+  --radius: 0px; --radius-key: 2px; --font: Archivo, "Arial Narrow", Arial, sans-serif; --display-weight: 700; --display-stretch: 62%; --display-size: 1.4;
+  --caps: uppercase; --display-space: .03; --label-space: .04; --btn-weight: 700; --edge: 0px; --edge-color: #0c0c0b; --panel-tex: none; --floor-color: #30302c;
+  --head: #0c0c0b; --on-head: #f3eddc; --sw-fill: none; --sw-shadow: none; --track-gap: 4px; --key-stretch: 72%; --key-caps: uppercase; --key-size: 1.14em;
+  --key-shadow: inset 0 0 0 1px #4a4a43; --pill-tex: linear-gradient(#1616141f 0 50%, #0000 50%); --btn-fill: #3a3a35;
+  --start: linear-gradient(#1616141f 0 50%, #0000 50%), #f5a81c; --on-start: #161614; --felt-tex: repeating-linear-gradient(90deg, #ffffff12 0 34px, #0000 34px 68px);
+  --rail-w: 17px; --seat-fill: #161614; --card-corner: 3px; --floor: repeating-linear-gradient(#0000 0 22px, #0c0c0b 22px 24px); --table-shadow: inset 0 0 0 4px #f3eddc;
+  --key-fill: var(--bg-3);
+}
+
+/* Pressed into thick paper, no outlines; the top edge is a chip seen from the side. */
+[data-look="clay"] {
+  color-scheme: light;
+  --bg: #ddd6c8; --bg-2: #e8e2d6; --bg-3: #d3cbbb; --line: #b4aa97; --text: #2b2a33; --text-2: #585462; --accent: #6b2f63; --accent-2: #2b558a; --on-accent: #ffffff;
+  --good: #116044; --ok: #405f12; --warn: #774d00; --bad: #9f2320; --suit-h-text: #a81b24; --suit-d-text: #a81b24;
+  --felt: #6b2f63; --rail: #efe9dd; --card-bg: #faf7f0; --suit-s: #2b2a33; --suit-h: #b52a35; --card-back: #2b558a; --card-back-2: #e8e2d6; --chip-body: #ad2f3b; --chip-spot: #fbf5e6; --chip-ink: #fbf5e6; --suit-d: #b52a35; --suit-c: #2b2a33;
+  --radius: 18px; --radius-key: 15px; --font: "M PLUS Rounded 1c", "Trebuchet MS", sans-serif; --display-weight: 800; --display-size: 1.02; --btn-weight: 700; --edge: 0px;
+  --drop: inset 0 -4px 0 #c5bca9; --band-h: 16px; --floor-color: #cbc2b0; --head: #e8e2d6; --on-head: #2b2a33; --sw-shadow: inset 0 3px 0 #b3a997, inset 0 -2px 0 #ece6da;
+  --pill-shadow: inset 0 2px 0 #ffffff40, inset 0 -4px 0 #00000033; --btn-fill: #f3eee3; --btn-shadow: inset 0 -3px 0 #c5bca9; --start: #1c6648; --on-start: #ffffff;
+  --start-radius: 20px; --start-shadow: inset 0 2px 0 #ffffff40, inset 0 -5px 0 #00000033; --rail-w: 16px; --table-shadow: inset 0 -5px 0 #c5bca9; --seat-fill: #4d1f47;
+  --floor: none;
+  --panel-tex: linear-gradient(#0000 11px, #00000033 11px) 0 0/100% 14px no-repeat, repeating-linear-gradient(90deg, #0000 0 26px, #fbf5e6 26px 46px, #0000 46px 54px, #fbf5e6 54px 60px, #0000 60px 98px) 0 0/98px 14px round no-repeat, linear-gradient(var(--chip-body) 0 0) 0 0/100% 14px no-repeat;
+}
+
+/* An enamel tag: wide inner line and a punched hole. */
+[data-look="fob"] {
+  color-scheme: dark;
+  --bg: #0f2145; --bg-2: #1c3768; --bg-3: #132750; --line: #6480b3; --text: #f8efd8; --text-2: #c9d0dd; --accent: #d8a24a; --accent-2: #f8efd8; --on-accent: #132750;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #fbf4e2; --rail: #1c3768; --card-bg: #fffaf0; --suit-s: #132750; --suit-h: #b7352b; --card-back: #1c3768; --card-back-2: #d8a24a; --chip-body: #d8a24a; --chip-spot: #132750; --chip-ink: #132750; --suit-d: #b7352b; --suit-c: #132750;
+  --radius: 30px; --radius-key: 23px 5px 23px 5px; --font: Jost, "Century Gothic", Futura, sans-serif; --display-weight: 500; --display-size: 1.05; --display-space: .08;
+  --caps: uppercase; --label-space: .06; --adjust: .47; --btn-weight: 500; --edge: 0px; --drop: inset 0 0 0 5px #1c3768, inset 0 0 0 7px #f8efd8; --band-h: 24px;
+  --panel-tex: radial-gradient(circle at 50% 22px, #0b1935 0 6px, #d8a24a 6.5px 10px, #0000 10.6px); --floor-color: #ece0c3; --head: #132750; --on-head: #f8efd8;
+  --sw-shadow: inset 0 0 0 1.5px #f8efd8; --btn-fill: #2b4a80; --start-radius: 31px; --on-felt: #132750; --rail-w: 12px; --table-shadow: inset 0 0 0 2px #d8a24a;
+  --seat-fill: #0000; --me: #132750; --on-me: #f8efd8;
+}
+
+/* Stepped chrome trim round every window. */
+[data-look="fruit"] {
+  color-scheme: dark;
+  --bg: #0b5e68; --bg-2: #0a4650; --bg-3: #062e36; --line: #3d8790; --text: #f4fbf8; --text-2: #bfe3e0; --accent: #ff9a86; --accent-2: #d0213a; --on-accent: #ffffff;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff8989; --suit-d-text: #ff8989;
+  --felt: #b81c33; --rail: #dfe8e8; --card-bg: #ffffff; --suit-s: #062e36; --suit-h: #d0213a; --card-back: #0f8a94; --card-back-2: #dff3f0; --chip-body: #ffd35c; --chip-spot: #d0213a; --chip-ink: #7a0f20; --suit-d: #d0213a; --suit-c: #062e36;
+  --radius: 14px; --radius-key: 12px; --font: Archivo, "Helvetica Neue", Arial, sans-serif; --display-weight: 800; --display-stretch: 125%; --display-size: .98;
+  --btn-weight: 600; --edge: 0px; --band-h: 6px; --floor-color: #14909a; --floor: repeating-linear-gradient(90deg, #0000 0 26px, #0b7a84 26px 29px); --head: #d0213a;
+  --on-head: #ffffff; --head-tex: linear-gradient(#f3f8f8 0 2px, #93a9ac 2px 5px, #f3f8f8 5px) 0 100%/100% 7px no-repeat; --head-h: 7px;
+  --sw-shadow: inset 0 7px 0 #03191e, inset 0 -5px 0 #03191e, 0 0 0 2px #dfe8e8; --btn-fill: #14646f; --start: #ffd35c; --on-start: #3a0a12;
+  --start-shadow: inset 0 -5px 0 #d79a1c; --rail-w: 12px; --table-shadow: inset 0 0 0 3px #93a9ac, inset 0 0 0 5px #ffffff; --seat-fill: #7d1022; --me: #ffd35c;
+  --on-me: #3a0a12;
+  --drop: inset 0 0 0 2px #f3f8f8, inset 0 0 0 5px #93a9ac, inset 0 0 0 6px #f3f8f8, inset 0 0 0 7px #4d6568;
+}
+
+/* Small brass plates on leather. */
+[data-look="cardroom"] {
+  color-scheme: dark;
+  --bg: #2c0b13; --bg-2: #451320; --bg-3: #29090f; --line: #8a6a35; --text: #f6e8d2; --text-2: #dcbf9f; --accent: #d1a856; --accent-2: #cba04c; --on-accent: #29090f;
+  --good: #5fd3a6; --ok: #b4d96c; --warn: #f0bb55; --bad: #ff8f88; --suit-h-text: #ff7f7f; --suit-d-text: #ff7f7f;
+  --felt: #7c1d30; --rail: #29120c; --card-bg: #fbf3e4; --suit-s: #29120c; --suit-h: #a81f30; --card-back: #451320; --card-back-2: #cba04c; --chip-body: #f6e8d2; --chip-spot: #7c1d30; --chip-ink: #7c1d30; --suit-d: #a81f30; --suit-c: #29120c;
+  --radius: 3px; --radius-key: 3px; --font: "Alegreya Sans", "Gill Sans", "Trebuchet MS", sans-serif; --display: "Alegreya SC", Georgia, serif; --display-weight: 700;
+  --display-size: 1.18; --display-space: .03; --adjust: .5; --btn-weight: 700; --edge: 0px; --drop: inset 0 0 0 1px #8a6a35, 0 2px 0 #1a0509; --floor-color: #380f1a;
+  --head: #1f070c; --on-head: #e3bd6c; --head-tex: linear-gradient(#8a6a35 0 0) 0 100%/100% 2px no-repeat; --sw-shadow: inset 0 0 0 1px #8a6a35; --btn-fill: #5c1c2b;
+  --rail-w: 18px; --table-shadow: inset 0 0 0 5px #29120c, inset 0 0 0 7px #cba04c; --seat-fill: #56111f;
+  --panel-tex: radial-gradient(circle at 10px 10px, #d1a856 0 2.6px, #0000 3.1px) 0 0/20px 20px no-repeat, radial-gradient(circle at 10px 10px, #d1a856 0 2.6px, #0000 3.1px) 100% 0/20px 20px no-repeat, radial-gradient(circle at 10px 10px, #d1a856 0 2.6px, #0000 3.1px) 0 100%/20px 20px no-repeat, radial-gradient(circle at 10px 10px, #d1a856 0 2.6px, #0000 3.1px) 100% 100%/20px 20px no-repeat;
+  --pill-shadow: inset 0 1px 0 #f3d999, inset 0 -2px 0 #8f6c2a, inset 0 0 0 3px #cba04c, inset 0 0 0 4px #8f6c2a;
+  --start-shadow: inset 0 1px 0 #f3d999, inset 0 -3px 0 #8f6c2a, inset 0 0 0 5px #cba04c, inset 0 0 0 6px #8f6c2a;
+  --floor: radial-gradient(circle, #8a6a35 0 2px, #0000 2.6px) 0 0/34px 48px, radial-gradient(circle, #8a6a35 0 2px, #0000 2.6px) 17px 24px/34px 48px, linear-gradient(54.7deg, #0000 49%, #17040a 49% 51%, #0000 51%) 0 0/34px 48px, linear-gradient(-54.7deg, #0000 49%, #17040a 49% 51%, #0000 51%) 0 0/34px 48px;
+}
+
+/* Four-colour deck on light panels. */
+.four-color:is([data-look="riviera"], [data-look="print"], [data-look="cardbox"], [data-look="drum"], [data-look="sweets"], [data-look="swiss"], [data-look="ticket"], [data-look="clay"]) { --suit-d-text: #0f4596; --suit-c-text: #0b5222; }

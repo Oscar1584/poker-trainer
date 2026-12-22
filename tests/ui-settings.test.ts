@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/** Minimal browser globals for the settings store (theme classes and the localStorage mirror). */
+/** Minimal browser globals for the settings store (the look on the page and the localStorage mirror). */
 function stubBrowser(): Map<string, string> {
   const mem = new Map<string, string>();
   vi.stubGlobal('localStorage', {
@@ -15,7 +15,7 @@ function stubBrowser(): Map<string, string> {
   });
   const classes = new Set<string>();
   vi.stubGlobal('document', {
-    documentElement: { classList: { toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)) } },
+    documentElement: { classList: { toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)) }, setAttribute() {}, removeAttribute() {} },
     querySelector: () => null,
   });
   return mem;

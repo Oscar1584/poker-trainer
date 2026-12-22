@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { playMotion } from '../switch-motion';
 
 /** Move within a single-choice control, skipping disabled options. */
 export function moveChoice(e: KeyboardEvent) {
@@ -29,8 +30,16 @@ export function Seg<T extends string>({
   onChange: (v: T) => void;
   label: string;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const index = options.findIndex((o) => o.id === value);
+  const shown = useRef(index);
+  useLayoutEffect(() => {
+    const from = shown.current;
+    shown.current = index;
+    if (root.current && from >= 0 && index >= 0 && from !== index) playMotion(root.current, from, index);
+  }, [index]);
   return (
-    <div class="seg" role="radiogroup" onKeyDown={moveChoice} aria-label={label}>
+    <div class="seg" ref={root} role="radiogroup" onKeyDown={moveChoice} aria-label={label}>
       {options.map((o) => (
         <button
           key={o.id}

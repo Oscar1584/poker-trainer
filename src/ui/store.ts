@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Mode, SessionOptions, SessionSummary, Style } from '../session/types';
 import type { TrainerSession } from '../session/controller';
+import { loadMotion } from './switch-motion';
 
 export interface Store<T> {
   get(): T;
@@ -49,6 +50,10 @@ export const TRAIN_MODES: { id: TrainMode; label: string }[] = [
 ];
 
 export interface Settings {
+  /** Ids from looks.ts. 'today' is the base look, the only one with a dark and a light theme. */
+  look: string;
+  chip: string;
+  motion: string;
   theme: 'dark' | 'light';
   fourColor: boolean;
   defaultMode: TrainMode;
@@ -60,6 +65,9 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  look: 'today',
+  chip: 'auto',
+  motion: 'tilt-roll',
   theme: 'dark',
   fourColor: false,
   defaultMode: 'practice',
@@ -94,7 +102,11 @@ export function sanitizeSettings(x: unknown): Settings {
   const o = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
   const d = DEFAULT_SETTINGS;
   const strArr = (v: unknown, def: string[]) => (Array.isArray(v) && v.every((s) => typeof s === 'string') ? (v as string[]) : def);
+  const id = (v: unknown, def: string) => (typeof v === 'string' && /^[a-z-]{1,20}$/.test(v) ? v : def);
   return {
+    look: id(o.look, d.look),
+    chip: id(o.chip, d.chip),
+    motion: id(o.motion, d.motion),
     theme: o.theme === 'light' ? 'light' : o.theme === 'dark' ? 'dark' : d.theme,
     fourColor: typeof o.fourColor === 'boolean' ? o.fourColor : d.fourColor,
     defaultMode: TRAIN_MODES.find((m) => m.id === o.defaultMode)?.id ?? d.defaultMode,
@@ -105,19 +117,28 @@ export function sanitizeSettings(x: unknown): Settings {
   };
 }
 
+/** Whether the Look panel is open. */
+export const lookPanel = createStore(false);
+
 export const settingsStore = createStore<Settings>(readLocalSettings());
 
-/** Applies theme and deck classes on <html>. */
-export function applyAppearance(s: Pick<Settings, 'theme' | 'fourColor'>): void {
+/** Applies the look, chip colour and deck on <html>. Resolves once the look's styles are in (at once for the base look). */
+export async function applyAppearance(s: Settings): Promise<void> {
   const el = document.documentElement;
-  el.classList.toggle('light', s.theme === 'light');
+  const base = s.look === 'today';
+  if (!base) await import('./looks.css').catch(() => undefined);
+  // Another choice was made while the styles loaded.
+  if (s !== settingsStore.get()) return;
+  el.classList.toggle('light', base && s.theme === 'light');
   el.classList.toggle('four-color', s.fourColor);
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', s.theme === 'light' ? '#f4f6f8' : '#0f1419');
+  if (base) el.removeAttribute('data-look');
+  else el.setAttribute('data-look', s.look);
+  el.setAttribute('data-chip', s.chip);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(el).getPropertyValue('--bg').trim());
 }
 
 /** Keys that are synced as setting events (the Home set-up stays local to the device). */
-const SYNCED_KEYS: (keyof Settings)[] = ['theme', 'fourColor', 'defaultMode', 'defaultStyle'];
+const SYNCED_KEYS: (keyof Settings)[] = ['look', 'chip', 'motion', 'theme', 'fourColor', 'defaultMode', 'defaultStyle'];
 
 /**
  * Updates settings: mirrors to localStorage at once, and records synced keys as setting events in
@@ -132,7 +153,8 @@ export function updateSettings(patch: Partial<Settings>, opts: { record?: boolea
   } catch {
     /* private mode: settings live for this visit only */
   }
-  applyAppearance(next);
+  void applyAppearance(next);
+  void loadMotion(next.motion);
   if (opts.record === false) return;
   const changed = SYNCED_KEYS.filter((k) => k in patch && JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
   if (!changed.length) return;

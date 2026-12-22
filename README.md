@@ -32,6 +32,8 @@ The **Weak spots** mode deals more of what costs you the most, and the **Train**
 
 Open **https://oscar1584.github.io/poker-trainer/** and press **Start**. Your progress is saved in your browser. To keep several devices in step, create an account under **Settings > Sync between devices**. The app shows the steps.
 
+To change how the app looks, press **Look** at the top. There are 17 looks, a choice of chip colours, and ten animations for the switches.
+
 Preflop always works offline. To train flops and turns without a connection, save boards first under **Settings > Train offline**.
 
 ## How the answers work
@@ -85,6 +87,8 @@ To get started, read [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Licence
 
 Free for personal, noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). For commercial use, ask me first.
+
+The fonts of the looks are separate works under the SIL Open Font License. They come from the `@fontsource` packages in `package.json`, which include each licence.
 
 ## Contact
 

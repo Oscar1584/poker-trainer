@@ -24,6 +24,15 @@
     "ts-fsrs": "5.4.2"
   },
   "devDependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource-variable/cabin": "5.3.1",
+    "@fontsource-variable/jost": "5.3.1",
+    "@fontsource/alegreya-sans": "5.3.1",
+    "@fontsource/alegreya-sc": "5.3.1",
+    "@fontsource/alfa-slab-one": "5.3.1",
+    "@fontsource/m-plus-rounded-1c": "5.3.1",
+    "@fontsource/shrikhand": "5.3.1",
+    "@fontsource/zilla-slab": "5.3.1",
     "@preact/preset-vite": "2.10.6",
     "@types/node": "22.20.8",
     "fake-indexeddb": "6.2.9",

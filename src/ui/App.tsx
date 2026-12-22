@@ -2,7 +2,7 @@ import type { ComponentType } from 'preact';
 import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
 import { Home } from './screens/Home';
 import { type RouteName, useRoute } from './router';
-import { dismissToast, toastStore, useStore } from './store';
+import { dismissToast, lookPanel, toast, toastStore, useStore } from './store';
 
 type Loader = () => Promise<{ default: ComponentType<{ query: URLSearchParams }> }>;
 
@@ -61,8 +61,30 @@ function TopBar({ route }: { route: RouteName }) {
           </a>
         ))}
       </nav>
+      <button type="button" class="look-btn" aria-haspopup="dialog" onClick={() => lookPanel.set(true)}>
+        <span class="chip-disc" aria-hidden="true" /> Look
+      </button>
     </header>
   );
+}
+
+/** The Look panel, loaded when it is first opened. */
+function LookHost() {
+  const open = useStore(lookPanel);
+  const [Panel, setPanel] = useState<ComponentType<{ onClose: () => void }> | null>(null);
+  useEffect(() => {
+    if (!open || Panel) return;
+    void (async () => {
+      try {
+        const { default: Loaded } = await import('./components/LookPanel');
+        setPanel(() => Loaded);
+      } catch {
+        lookPanel.set(false);
+        toast('The looks could not be loaded. Check your connection.');
+      }
+    })();
+  }, [open]);
+  return open && Panel ? <Panel onClose={() => lookPanel.set(false)} /> : null;
 }
 
 function Toasts() {
@@ -104,6 +126,7 @@ export function App() {
     const name = route.name === 'home' ? 'Train' : route.name.charAt(0).toUpperCase() + route.name.slice(1);
     document.title = name + ' · Poker Trainer';
     window.scrollTo(0, 0);
+    lookPanel.set(false);
   }, [route.name]);
   return (
     <>
@@ -116,6 +139,7 @@ export function App() {
       }}>Skip to content</button>}
       {route.name !== 'session' && <TopBar route={route.name} />}
       <Screen key={route.name} name={route.name} query={route.query} />
+      <LookHost />
       <Toasts />
     </>
   );

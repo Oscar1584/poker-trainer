@@ -4,20 +4,21 @@ import { setSolverLoader } from './strategy/solver/store';
 import { App } from './ui/App';
 import { invalidateData, startAutoRegrade } from './ui/data';
 import { applyAppearance, flushPendingSettings, settingsStore, toast } from './ui/store';
+import { loadMotion } from './ui/switch-motion';
 import './ui/styles.css';
 
 setSolverLoader(fetchLoader);
 
-// Theme and deck colours first, from the localStorage mirror, so there is no flash of the wrong theme.
-applyAppearance(settingsStore.get());
-
-render(<App />, document.getElementById('app')!);
+// The look first, from the localStorage mirror, so there is no flash of the wrong one.
+void applyAppearance(settingsStore.get()).then(() => render(<App />, document.getElementById('app')!));
 
 const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 300));
 
 idle(() => {
   // Setting changes made just before the page last closed still need to reach the event log.
   flushPendingSettings();
+
+  void loadMotion(settingsStore.get().motion);
 
   // Background sync between devices, when this build has it and the user is signed in.
   void import('./data/sync').then(sync => {

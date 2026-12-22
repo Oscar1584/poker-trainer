@@ -1,0 +1,14 @@
+/* Fonts of the looks, Latin letters only. A browser fetches a file when text on screen uses it. All under the SIL Open Font License. */
+@font-face { font-family: Archivo; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url('@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2') format('woff2'); }
+@font-face { font-family: Cabin; font-weight: 400 700; font-display: swap; src: url('@fontsource-variable/cabin/files/cabin-latin-wght-normal.woff2') format('woff2'); }
+@font-face { font-family: Jost; font-weight: 100 900; font-display: swap; src: url('@fontsource-variable/jost/files/jost-latin-wght-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 400; font-display: swap; src: url('@fontsource/alegreya-sans/files/alegreya-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 700; font-display: swap; src: url('@fontsource/alegreya-sans/files/alegreya-sans-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya SC'; font-weight: 700; font-display: swap; src: url('@fontsource/alegreya-sc/files/alegreya-sc-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya SC'; font-weight: 800; font-display: swap; src: url('@fontsource/alegreya-sc/files/alegreya-sc-latin-800-normal.woff2') format('woff2'); }
+@font-face { font-family: 'M PLUS Rounded 1c'; font-weight: 500; font-display: swap; src: url('@fontsource/m-plus-rounded-1c/files/m-plus-rounded-1c-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'M PLUS Rounded 1c'; font-weight: 800; font-display: swap; src: url('@fontsource/m-plus-rounded-1c/files/m-plus-rounded-1c-latin-800-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Zilla Slab'; font-weight: 400; font-display: swap; src: url('@fontsource/zilla-slab/files/zilla-slab-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Zilla Slab'; font-weight: 700; font-display: swap; src: url('@fontsource/zilla-slab/files/zilla-slab-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alfa Slab One'; font-display: swap; src: url('@fontsource/alfa-slab-one/files/alfa-slab-one-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: Shrikhand; font-display: swap; src: url('@fontsource/shrikhand/files/shrikhand-latin-400-normal.woff2') format('woff2'); }

@@ -20,15 +20,18 @@ for (const base of ['/', '/poker-trainer/']) {
   const workbox = {
     precacheAndRoute(entries) { precached = entries.map(e => e.url); },
     registerRoute() {},
+    clientsClaim() {},
     cleanupOutdatedCaches() {},
     createHandlerBoundToURL() {},
     NavigationRoute: class {},
+    CacheFirst: class {},
   };
   runInNewContext(worker, { URL, self, define: self.define, location }, { timeout: 1000 });
   assert(precached.includes(entry));
   // The board list is part of the offline copy. The boards themselves are saved from Settings.
   if (existsSync(new URL('solver/index.json', dist))) assert(precached.includes('solver/index.json'));
-  assert(!precached.some(path => path.endsWith('.gz')));
+  // Solver files and the fonts of the looks load when they are needed.
+  assert(!precached.some(path => /\.(gz|woff2)$/.test(path)));
   for (const icon of ['icon.svg', 'icon-192.png']) {
     assert.equal(precached.filter(url => url === icon).length, 1, icon);
   }

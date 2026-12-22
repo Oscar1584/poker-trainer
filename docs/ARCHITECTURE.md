@@ -13,7 +13,7 @@ Vite + Preact + TypeScript (strict), hosted on GitHub Pages, with a service work
 | `learn/` | FSRS scheduling, Glicko-2 ratings, spot difficulty, EV-loss stats and weakness scores. All of it is derived by replaying the event log (`derive.ts`). |
 | `data/` | The append-only, versioned event log in IndexedDB, saved boards for offline training (`boards.ts`), Firebase sync, exports, the Copy for AI Review text, re-grading and problem reports (`report.ts` builds a report and its pre-filled GitHub issue link; `report-send.ts` saves it to Firestore, and `scripts/reports-to-issues.mjs`, run by a GitHub Action on a schedule, turns saved reports into issues). |
 | `session/` | The session controller (practice/rated, focused practice, guided/quick, full hands, summary; sessions run until the player stops). |
-| `ui/` | Screens and components. Heavy code is loaded on demand; the main entry is about 19 kB of gzipped JS. After building, `npm run check:build` checks the 20 KiB entry budget and service worker caches. |
+| `ui/` | Screens and components. Heavy code is loaded on demand; the main entry is about 20 kB of gzipped JS. After building, `npm run check:build` checks the 20 KiB entry budget and service worker caches. Looks are listed in `looks.ts`: the base look is in `styles.css`, the others are sets of CSS variables in `looks.css`, loaded with their fonts only when one is chosen. `motion/` draws the switch animations in a temporary layer over a `Seg`, so the real buttons never change. |
 
 `core`, `equity`, `strategy` and `learn` are pure TypeScript with no DOM or storage access, so they run the same in the app, in the worker and in the tests.
 

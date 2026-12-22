@@ -9,7 +9,7 @@ import { useSyncStatus } from '../components/SyncChip';
 import { invalidateData, loadData } from '../data';
 import { dateRange, fmtAgo, fmtDateTime, toDateInput } from '../format';
 import type { ExportFormat, ExportScope } from '../../data/export';
-import { sessionStore, settingsStore, toast, TRAIN_MODES, type TrainMode, updateSettings, useStore } from '../store';
+import { lookPanel, sessionStore, settingsStore, toast, TRAIN_MODES, type TrainMode, updateSettings, useStore } from '../store';
 
 export default function SettingsScreen({ query }: { query: URLSearchParams }) {
   const s = useStore(settingsStore);
@@ -25,16 +25,8 @@ export default function SettingsScreen({ query }: { query: URLSearchParams }) {
       <section class="panel">
         <h2>Appearance</h2>
         <div class="setting-row">
-          <span>Theme</span>
-          <Seg<'dark' | 'light'>
-            label="Theme"
-            value={s.theme}
-            onChange={(v) => updateSettings({ theme: v })}
-            options={[
-              { id: 'dark', label: 'Dark' },
-              { id: 'light', label: 'Light' },
-            ]}
-          />
+          <span>Look</span>
+          <button class="btn" aria-haspopup="dialog" onClick={() => lookPanel.set(true)}>Change look, chips and animation</button>
         </div>
         <div class="setting-row">
           <label class="inline switch">

@@ -30,8 +30,12 @@ export default defineConfig({
       registerType: 'prompt',
       manifest: false,
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,json,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,json}'],
         navigateFallback: `${base}index.html`,
+        // Take over the first visit too, so a font chosen there is saved.
+        clientsClaim: true,
+        // Only the fonts of a chosen look, saved the first time they are used.
+        runtimeCaching: [{ urlPattern: /\.woff2$/, handler: 'CacheFirst', options: { cacheName: 'fonts' } }],
         // The app saves the solver's answers itself (src/data/solver-loader.ts): there are too many to precache.
       },
     }),

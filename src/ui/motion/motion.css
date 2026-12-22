@@ -1,0 +1,16 @@
+/* A copy of the switch plays the animation. The real one keeps its place, focus and clicks underneath. */
+.seg.moving { min-width: 0; z-index: 3; overflow: visible !important; background: none !important; border-color: transparent !important; box-shadow: none !important; }
+.seg.moving > button { opacity: 0 !important; }
+.seg-stage { position: absolute; z-index: 1; padding: 0 !important; pointer-events: none; isolation: isolate; }
+.seg-stage, .seg-stage * { box-sizing: border-box; }
+.seg-word { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; white-space: pre; }
+.seg-word i { flex: none; font-style: inherit; }
+
+/* playing cards */
+.seg-card { position: absolute; inset: 0; background: var(--card-bg); border-radius: var(--card-corner, 12%/9%); box-shadow: 0 0 0 .5px #0006, 0 1px 3px #0005; overflow: hidden; font-family: Georgia, 'Times New Roman', serif; line-height: 1; }
+.seg-card b { position: absolute; left: 9%; top: 5%; letter-spacing: -.06em; }
+.seg-card svg { position: absolute; right: 8%; bottom: 6%; }
+.seg-back { background: var(--card-back); }
+.seg-back::after { content: ''; position: absolute; inset: 7%; border: 1.5px solid var(--card-bg); border-radius: inherit; background: repeating-conic-gradient(from 45deg, var(--card-back-2) 0 25%, var(--card-back) 0 50%) 50%/8px 8px; }
+.seg-back.wide { border-radius: min(var(--radius-key), 9px); }
+.seg-back.wide::after { inset: 3px; border-radius: min(var(--radius-key), 6px); }
