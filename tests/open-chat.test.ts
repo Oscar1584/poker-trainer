@@ -18,8 +18,8 @@ describe('openChat', () => {
     const tab = emptyTab();
     const open = vi.fn(() => tab);
     vi.stubGlobal('window', { open });
-    openChat('https://claude.ai/new');
-    expect(open).toHaveBeenCalledWith('https://claude.ai/new', '_blank');
+    openChat('https://chat.example/new');
+    expect(open).toHaveBeenCalledWith('https://chat.example/new', '_blank');
     expect(tab.opener).toBeNull();
     tab.show(true);
     tab.show(false);
@@ -30,6 +30,6 @@ describe('openChat', () => {
 
   it('does nothing when the tab is blocked', () => {
     vi.stubGlobal('window', { open: () => null });
-    expect(() => openChat('https://claude.ai/new')).not.toThrow();
+    expect(() => openChat('https://chat.example/new')).not.toThrow();
   });
 });
