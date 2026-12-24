@@ -10,6 +10,7 @@ import { invalidateData } from '../data';
 import { fmtClock, fmtLoss, plural } from '../format';
 import { GRADE_LABEL, sessionLabel } from '../names';
 import { reviewChats, spotReviewPrompt } from '../../data/aiprompt';
+import { openChat } from '../open-chat';
 import { navigate } from '../router';
 import { type ActiveSession, sessionStore, toast, useStore } from '../store';
 import { FeedbackPanel } from './Feedback';
@@ -183,7 +184,7 @@ function Running({ active }: { active: ActiveSession }) {
     const text = spotReviewPrompt(feedback);
     void copyText(text).then((ok) => {
       if (!ok) return toast('Could not copy to the clipboard.');
-      const actions = reviewChats(text).map(({ label, url }) => ({ label, run: () => void window.open(url, '_blank', 'noopener,noreferrer') }));
+      const actions = reviewChats(text).map(({ label, url }) => ({ label, run: () => openChat(url) }));
       toast('Copied. Paste it into:', { timeout: 8000, actions });
     });
   };
